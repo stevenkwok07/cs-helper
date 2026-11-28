@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CS Inbox Helper + Sapaan + Auto Reply (LiveChat & Text)
 // @namespace    botmega-cs
-// @version      2.8.0
+// @version      2.8.1
 // @description  Tandai chat belum dibalas (biru/merah), jumlah Waiting, urut chat transfer, tutup chat Archived. + (LiveChat) sapaan otomatis pagi/siang/sore/malam ke chat baru & chat transfer ("Transferred - by ..."). + Cek withdraw ke panel + auto balas #dc/#wal + tombol Cek WD di header chat (jalur Bridge / 1 Profil, semua di belakang layar). + Tombol Cek TO (sisa Target TO + Promotion Turnover, gambar bisa di-copy). + Tombol Update tanpa refresh. + (LiveChat) catat nama CS yang membalas (disimpan lokal, disetor berkala ke Google Drive, double-click pesan agent = "Dibalas oleh").
 // @match        https://my.livechatinc.com/*
 // @match        https://*.text.com/app/*
@@ -2582,7 +2582,7 @@ Terima kasih atas pengertian dan kesabarannya, bossku ❤️`;
       for (const list of groups.values()) {
         list.sort((a, b) => a.ts - b.ts);
         const q = '?a=who&k=' + encodeURIComponent(WHO_KEY) + '&thread=' + encodeURIComponent(list[0].t)
-          + '&login=' + encodeURIComponent(list[0].a) + '&ts=' + list[0].ts;
+          + '&login=' + encodeURIComponent(list[0].a) + '&ts=' + list[0].ts + '&ts2=' + list[list.length - 1].ts;
         let r;
         try { r = await http('GET', WHO_URL + q); } catch (e) { log('cek teman gagal', e); continue; }
         if (!r || !r.ok) continue;
