@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CS Inbox Helper + Sapaan + Auto Reply (LiveChat & Text)
 // @namespace    botmega-cs
-// @version      2.6.4
+// @version      2.7.0
 // @description  Tandai chat belum dibalas (biru/merah), jumlah Waiting, urut chat transfer, tutup chat Archived. + (LiveChat) sapaan otomatis pagi/siang/sore/malam ke chat baru & chat transfer ("Transferred - by ..."). + Cek withdraw ke panel + auto balas #dc/#wal + tombol Cek WD di header chat (jalur Bridge / 1 Profil, semua di belakang layar). + Tombol Cek TO (sisa Target TO + Promotion Turnover, gambar bisa di-copy). + Tombol Update tanpa refresh. + (LiveChat) catat nama CS yang membalas (disimpan lokal, disetor berkala ke Google Drive, double-click pesan agent = "Dibalas oleh").
 // @match        https://my.livechatinc.com/*
 // @match        https://*.text.com/app/*
@@ -2356,7 +2356,7 @@ Terima kasih atas pengertian dan kesabarannya, bossku ❤️`;
       return r;
     }
     // IndexedDB 'csInboxWho2' (sama dengan Inbox Helper 1.7.x -> catatan lama tetap terbaca):
-    // {id, t thread, c chat, n nama CS, ts, a akun login, w nama web, m member, x isi, up 0|1}
+    // {id, t thread, c chat, n nama CS, ts, a akun login, w nama web, m member, x isi, q pesan member yg dibalas, up 0|1}
     const MEM = new Map();
     let db = null;
     const dbReady = new Promise((res) => {
@@ -2457,6 +2457,21 @@ Terima kasih atas pengertian dan kesabarannya, bossku ❤️`;
       if (!t && e.type === 'rich_message') { try { t = JSON.stringify(e.elements || e.template || '').replace(/[{}"[\]]/g, ' '); } catch (x) { /* */ } }
       return String(t).slice(0, 1000);
     };
+    // 2.7.0 (dari Inbox Helper 1.8.0): pesan member yang dibalas = pesan member SESUDAH balasan agent sebelumnya s/d balasan ini
+    // (maks 3 pesan). Tidak ada (CS kirim 2x berturut-turut) -> pesan member terakhir sebelum balasan ini. Dipakai untuk cek "balas asal" (AI).
+    const memberAsk = (evMap, e) => {
+      const ts = +e.timestampInMs || 0;
+      const all = Object.values(evMap || {}).filter((x) => x && !x.isDeleted && (+x.timestampInMs || 0) < ts
+        && (x.authorType === 'customer' || isAgentMsg(x))).sort((a, b) => a.timestampInMs - b.timestampInMs);
+      const out = [];
+      for (let i = all.length - 1; i >= 0 && out.length < 3; i--) {
+        const x = all[i];
+        if (x.authorType !== 'customer') { if (out.length) break; continue; }
+        if (x.type === 'message' && x.text) out.unshift(String(x.text));
+        else if (/^(file|attachment)$/.test(x.type)) out.unshift('[gambar/file]');
+      }
+      return out.join(' | ').slice(0, 600);
+    };
     const sameText = (ev, want) => {
       const t = norm(ev.text);
       if (!t || !want) return false;
@@ -2484,7 +2499,7 @@ Terima kasih atas pengertian dan kesabarannya, bossku ❤️`;
           try { th = S.entities.chats.threads[tid] || {}; } catch (x) { /* */ }
           const a = String(e.authorId || myLogin(S, tid) || '');
           out.push({ id: e.id, t: tid, c: th.chatId || '', n: L[1] || cfg.name || '(nama kosong)', ts, a,
-            w: webName(S, a), m: th.customerName || '', x: msgText(e), up: 0 });
+            w: webName(S, a), m: th.customerName || '', x: msgText(e), q: memberAsk(byIds[tid], e), up: 0 });
         }
         if (left.length) whoPend.set(tid, left); else whoPend.delete(tid);
       }
@@ -2517,7 +2532,7 @@ Terima kasih atas pengertian dan kesabarannya, bossku ❤️`;
         for (let i = 0; i < recs.length; i += 2000) {
           const part = recs.slice(i, i + 2000);
           const r = await http('POST', WHO_URL, JSON.stringify({ k: WHO_KEY,
-            rows: part.map((x) => [x.ts, x.id, x.t, x.c, x.n, x.m, x.w, x.a, x.x || '']) }));
+            rows: part.map((x) => [x.ts, x.id, x.t, x.c, x.n, x.m, x.w, x.a, x.x || '', x.q || '']) }));
           if (!r || !r.ok) throw new Error((r && r.err) || 'ditolak');
           putMany(part.map((x) => Object.assign({}, x, { up: 1 })));
         }
