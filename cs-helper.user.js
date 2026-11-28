@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CS Inbox Helper + Sapaan + Auto Reply (LiveChat & Text)
 // @namespace    botmega-cs
-// @version      2.7.0
+// @version      2.8.0
 // @description  Tandai chat belum dibalas (biru/merah), jumlah Waiting, urut chat transfer, tutup chat Archived. + (LiveChat) sapaan otomatis pagi/siang/sore/malam ke chat baru & chat transfer ("Transferred - by ..."). + Cek withdraw ke panel + auto balas #dc/#wal + tombol Cek WD di header chat (jalur Bridge / 1 Profil, semua di belakang layar). + Tombol Cek TO (sisa Target TO + Promotion Turnover, gambar bisa di-copy). + Tombol Update tanpa refresh. + (LiveChat) catat nama CS yang membalas (disimpan lokal, disetor berkala ke Google Drive, double-click pesan agent = "Dibalas oleh").
 // @match        https://my.livechatinc.com/*
 // @match        https://*.text.com/app/*
@@ -41,6 +41,15 @@
 
   // versi diambil dari @version di header (cukup ganti di satu tempat)
   const VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.script && GM_info.script.version) || '0';
+  // 2.8.0: pesan yang dikirim script sendiri (sapaan / auto reply / #dc / #wal) -> dicatat atas nama PC ini + " (otomatis)"
+  const AUTO_SENT = [];
+  function autoSent(action, payload) {
+    try {
+      if (action !== 'send_event' || !payload || !payload.event || !payload.event.text) return;
+      AUTO_SENT.push({ c: payload.chat_id, t: String(payload.event.text), at: Date.now() });
+      if (AUTO_SENT.length > 300) AUTO_SENT.splice(0, 100);
+    } catch (e) { /* */ }
+  }
 
   // #####################################################################
   // APP = seluruh isi script. Bisa dicopot (stop) & dipasang ulang versi baru tanpa refresh.
@@ -288,6 +297,7 @@ https://webaman.com/mega288`
     }
 
     function rtm(action, payload, timeout = 15000) {
+      autoSent(action, payload);
       return new Promise((res, rej) => {
         if (stopped || !sock || sock.readyState !== 1) return rej(new Error('koneksi belum siap'));
         const id = 'sapa_' + ++reqN + '_' + Date.now();
@@ -616,6 +626,7 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
     }
 
     function rtm(action, payload, timeout = 15000) {
+      autoSent(action, payload);
       return new Promise((res, rej) => {
         if (stopped || !sock || sock.readyState !== 1) return rej(new Error('koneksi belum siap'));
         const id = 'arbot_' + ++reqN + '_' + Date.now();
@@ -1491,6 +1502,7 @@ Terima kasih atas pengertian dan kesabarannya, bossku ❤️`;
       log('terhubung');
     }
     function rtm(action, payload, timeout = 15000) {
+      autoSent(action, payload);
       return new Promise((res, rej) => {
         if (stopped || !sock || sock.readyState !== 1) return rej(new Error('koneksi belum siap'));
         const id = 'wd_' + ++reqN + '_' + Date.now();
@@ -2486,7 +2498,7 @@ Terima kasih atas pengertian dan kesabarannya, bossku ❤️`;
       for (const [tid, list] of whoPend) {
         const used = new Set();
         const evs = Object.values(byIds[tid] || {})
-          .filter((e) => isAgentMsg(e) && !MEM.has(e.id))
+          .filter((e) => isAgentMsg(e) && (!MEM.has(e.id) || MEM.get(e.id).u))
           .sort((a, b) => a.timestampInMs - b.timestampInMs);
         const left = [];
         for (const p of list) {                // tiap kiriman -> pesan agent pertama sesudahnya dengan ISI yang sama
@@ -2507,6 +2519,48 @@ Terima kasih atas pengertian dan kesabarannya, bossku ❤️`;
     }
     if (SITE === 'lc') setInterval(() => { try { whoTrack(); } catch (e) { console.error('[CS Inbox]', e); } }, 2000);
 
+    // 2.8.0: SEMUA balasan agent (manusia, login berisi @) di chat yang kebaca browser ini ikut dicatat, bukan cuma kiriman PC ini.
+    //  - kiriman manual PC ini  -> Nama saya (whoTrack di atas)
+    //  - kiriman script PC ini  -> Nama saya + " (otomatis)"
+    //  - lainnya -> ditahan (u 1). Sesudah CEK_LAIN (PC sebelah sudah sempat setor 2x) dicek ke Google:
+    //    sudah dicatat PC lain -> pakai nama itu, tidak disetor lagi; tidak ada -> disetor sebagai "Teman lain".
+    const TEMAN = 'Teman lain';
+    const AUTO_N = ' (otomatis)';
+    const CEK_LAIN = (2 * SETOR_MENIT + 2) * 60000;
+    const isHuman = (e) => /@/.test(String(e.authorId || ''));
+    function autoMatch(chatId, e) {
+      const ts = +e.timestampInMs || 0;
+      const i = AUTO_SENT.findIndex((x) => x.c === chatId && ts >= x.at - 5000 && ts <= x.at + 60000 && sameText(e, norm(x.t)));
+      if (i < 0) return false;
+      AUTO_SENT.splice(i, 1);
+      return true;
+    }
+    function scanAll() {
+      if (SITE !== 'lc' || !db) return;
+      const S = lcState();
+      const byIds = S && S.entities.chats.events && S.entities.chats.events.byIds;
+      if (!byIds) return;
+      const now = Date.now(), out = [];
+      for (const tid of Object.keys(byIds)) {
+        if (whoPend.has(tid)) continue;          // kiriman PC ini di chat ini belum ketemu -> tunggu
+        const evs = byIds[tid] || {};
+        let th = null;
+        for (const e of Object.values(evs)) {
+          if (!isAgentMsg(e) || MEM.has(e.id) || !isHuman(e)) continue;
+          const ts = +e.timestampInMs || 0;
+          if (now - ts < 70000 || now - ts > 86400000) continue;   // terlalu baru (tunggu whoTrack) / lebih dari 24 jam
+          if (!th) { try { th = S.entities.chats.threads[tid] || {}; } catch (x) { th = {}; } }
+          const a = String(e.authorId || '');
+          const auto = autoMatch(th.chatId, e);
+          const L = namesAt(ts) || [0, cfg.name, cfg.mate];
+          out.push({ id: e.id, t: tid, c: th.chatId || '', n: auto ? (L[1] || cfg.name || '(nama kosong)') + AUTO_N : TEMAN,
+            ts, a, w: webName(S, a), m: th.customerName || '', x: msgText(e), q: memberAsk(evs, e), up: 0, u: auto ? 0 : 1 });
+        }
+      }
+      if (out.length) putMany(out);
+    }
+    if (SITE === 'lc') setInterval(() => { try { scanAll(); } catch (e) { console.error('[CS Inbox]', e); } }, 10000);
+
     // ---------- setor ke Google (sekali tiap SETOR_MENIT, paket berisi banyak catatan) ----------
     function http(method, url, body) {
       return new Promise((res, rej) => {
@@ -2518,17 +2572,39 @@ Terima kasih atas pengertian dan kesabarannya, bossku ❤️`;
     }
     const whoOn = SITE === 'lc' && !!(WHO_URL && WHO_KEY);
     let upBusy = false, upLast = 0, upErr = '';
-    const pending = () => { let n = 0; for (const r of MEM.values()) if (!r.up) n++; return n; };
+    const pending = () => { let n = 0; for (const r of MEM.values()) if (!r.up && !r.u) n++; return n; };
+    const waitLain = () => { let n = 0; for (const r of MEM.values()) if (r.u) n++; return n; };
+    async function verifyLain() {               // 2.8.0 cek ke Google: balasan ini sudah dicatat PC lain?
+      const now = Date.now();                  // (tetap tunggu CEK_LAIN walau "Setor sekarang": PC sebelah harus sempat setor dulu)
+      const due = [...MEM.values()].filter((r) => r.u && now - r.ts >= CEK_LAIN);
+      const groups = new Map();
+      for (const r of due) { const k = r.t + '|' + r.a; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(r); }
+      for (const list of groups.values()) {
+        list.sort((a, b) => a.ts - b.ts);
+        const q = '?a=who&k=' + encodeURIComponent(WHO_KEY) + '&thread=' + encodeURIComponent(list[0].t)
+          + '&login=' + encodeURIComponent(list[0].a) + '&ts=' + list[0].ts;
+        let r;
+        try { r = await http('GET', WHO_URL + q); } catch (e) { log('cek teman gagal', e); continue; }
+        if (!r || !r.ok) continue;
+        const rows = r.rows || {};
+        for (const k of Object.keys(rows)) SRV.set(k, rows[k]);
+        putMany(list.map((x) => {
+          const v = rows[x.id];
+          if (v) return Object.assign({}, x, { n: v[0] || x.n, up: 1, u: 0, other: 1 });   // sudah ada di Google -> tidak disetor lagi
+          return Object.assign({}, x, { u: 0 });                                          // tidak ada -> disetor sebagai Teman lain
+        }));
+      }
+    }
     async function upload(force) {
       if (!whoOn || upBusy || !db) return;
       const now = Date.now();
       if (!force && now - upLast < SETOR_MENIT * 60000) return;
-      const recs = [...MEM.values()].filter((r) => !r.up).sort((a, b) => a.ts - b.ts);
       upLast = now;
-      if (!recs.length) return;
       upBusy = true;
       natFill();
       try {
+        await verifyLain();
+        const recs = [...MEM.values()].filter((r) => !r.up && !r.u).sort((a, b) => a.ts - b.ts);
         for (let i = 0; i < recs.length; i += 2000) {
           const part = recs.slice(i, i + 2000);
           const r = await http('POST', WHO_URL, JSON.stringify({ k: WHO_KEY,
@@ -2613,7 +2689,7 @@ Terima kasih atas pengertian dan kesabarannya, bossku ❤️`;
         const x = e.clientX, y = e.clientY;
         await dbReady;
         const own = MEM.get(id);
-        if (own) { showWho(x, y, okHtml(own.n, own.ts)); return; }
+        if (own && !own.u && (own.n !== TEMAN || own.up)) { showWho(x, y, okHtml(own.n, own.ts)); return; }
         const ev = findEvent(id);
         if (whoOn) {
           showWho(x, y, '<span class="s">Mencari nama…</span>');
@@ -2622,10 +2698,10 @@ Terima kasih atas pengertian dan kesabarannya, bossku ❤️`;
             if (v) { showWho(x, y, okHtml(v[0], v[1])); return; }
           } catch (er) { log('cari gagal', er); }
         }
-        // 2.6.2: belum ada di Google (komputer lain belum setor) -> tampil "Kawan" (akun sama, bukan dari komputer ini)
-        const S = lcState(), ts = ev && +ev.timestampInMs;
-        if (ev && ts && isAgentMsg(ev) && S && ev.authorId === myLogin(S, id.split('_')[0])) {
-          showWho(x, y, okHtml('Kawan', ts, 'belum disetor')); return;
+        // 2.8.0: tidak ketemu di Google -> "Teman lain" (bukan PC ini & belum / tidak dicatat PC sebelah)
+        const ts = (ev && +ev.timestampInMs) || (own && own.ts);
+        if (own || (ev && ts && isAgentMsg(ev) && isHuman(ev))) {
+          showWho(x, y, okHtml(TEMAN, ts, Date.now() - ts < CEK_LAIN ? 'belum pasti, PC sebelah mungkin belum setor' : '')); return;
         }
         showWho(x, y, 'Nama belum tercatat<br><span class="s">Belum disetor dari komputer lain (tiap ' + SETOR_MENIT
           + ' mnt) / pesan sebelum script / bot.</span>');
@@ -2792,7 +2868,7 @@ html[data-csw-dark] [data-csw="red"][data-csw-t]::after{background:#e5484d;color
       }
       const c = nat.querySelector('.x .c');
       if (c) setText(c, !whoOn ? 'link belum diisi' : upBusy ? 'menyetor…' : upErr ? 'gagal: ' + upErr.slice(0, 30)
-        : pending() + ' antre');
+        : pending() + ' antre' + (waitLain() ? ' · ' + waitLain() + ' dicek' : ''));
       const mb = nat.querySelector('.mode');
       if (mb && SAPA) {
         const m = SAPA.getMode();
