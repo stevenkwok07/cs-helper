@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         CS Tools + Bank Helper
 // @namespace    http://tampermonkey.net/
-// @version      2026.11.30.3
-// @description  CS Tools di Account Listing + Bank Helper (Tambah / Ganti / Perbaiki rekening). Panel punya 2 pegangan resize (tengah = lebar tombol, pojok = split view) + tombol Turun (tombol yang ketutup turun ke bawah), di-zoom (A-/A+), dikecilin (mini), dan Update tanpa refresh.
+// @version      2026.11.30.4
+// @description  CS Tools di Account Listing + Bank Helper (Tambah / Ganti / Perbaiki rekening). Panel punya 2 pegangan resize (tengah = lebar tombol, pojok = split view) + tombol Turun (tombol yang ketutup turun ke bawah) + 🧩 pilih tombol yang tampil, di-zoom (A-/A+), dikecilin (mini), dan Update tanpa refresh.
 // @author       You
 // @include      *account_listing*
 // @icon         https://www.google.com/s2/favicons?sz=64&domain=ug-admin4.com
@@ -167,6 +167,9 @@
             #autoBox.mini #csFoot{display:none}
             #btnWrap{border:1px solid #455a64;background:#263238;color:#cfd8dc;border-radius:4px;cursor:pointer;padding:3px 10px;font-size:11px;white-space:nowrap}
             #btnWrap:hover{filter:brightness(1.3)}
+            #pickList label{display:flex;align-items:center;gap:6px;padding:7px 10px;border-radius:6px;background:#263238;cursor:pointer;white-space:nowrap;font-size:12px;user-select:none}
+            #pickList label.off{opacity:.45}
+            #pickList input{margin:0;cursor:pointer}
             #autoBox.wrap #btnWrap{background:#1e88e5;border-color:#1e88e5;color:#fff;font-weight:bold}
             #bankBox{overflow:hidden}
             #bankBox .bk-top{display:flex;align-items:center;gap:10px;margin-bottom:10px;flex-wrap:nowrap}
@@ -208,6 +211,7 @@
 
             <div class="cs-hbtns">
                 <button id="btnCancel" class="cs-hb" style="background:#ff4d4f;display:none;">✖ Cancel</button>
+                <button id="btnPick" class="cs-hb" title="Pilih tombol yang ditampilkan">🧩 Tombol</button>
                 <button id="btnZoomOut" class="cs-hb" title="Perkecil isi panel">A−</button>
                 <button id="btnZoomIn" class="cs-hb" title="Perbesar isi panel">A+</button>
                 <button id="btnMini" class="cs-hb" title="Kecilkan / tampilkan panel">➖</button>
@@ -237,6 +241,12 @@
 
             <button id="btnBank">🏦 Bank</button>
 
+        </div>
+
+        <!-- PILIH TOMBOL YANG TAMPIL -->
+        <div id="pickBox" style="display:none;">
+            <div style="font-size:12px;color:#9e9e9e;margin-bottom:8px;">Centang tombol yang mau ditampilkan (langsung tersimpan):</div>
+            <div id="pickList" style="display:flex;flex-wrap:wrap;gap:6px;"></div>
         </div>
 
         <!-- PENGATURAN -->
@@ -465,6 +475,51 @@
 
     document.getElementById("btnZoomOut").onclick = () => setZoom(-0.1);
     document.getElementById("btnZoomIn").onclick = () => setZoom(0.1);
+    // =========================
+    // 🧩 PILIH TOMBOL YANG TAMPIL
+    // =========================
+    const pickBox = document.getElementById("pickBox");
+    const pickList = document.getElementById("pickList");
+    if (!Array.isArray(layout.hidden)) layout.hidden = [];
+    const menuButtons = () => [...document.querySelectorAll("#mainMenu > button")];
+
+    function applyHidden() {
+        menuButtons().forEach((b) => { b.style.display = layout.hidden.includes(b.id) ? "none" : ""; });
+    }
+
+    function buildPickList() {
+        pickList.innerHTML = "";
+        menuButtons().forEach((b) => {
+            const on = !layout.hidden.includes(b.id);
+            const lbl = document.createElement("label");
+            lbl.className = on ? "" : "off";
+            lbl.style.borderLeft = "4px solid " + b.style.background;
+            const cb = document.createElement("input");
+            cb.type = "checkbox";
+            cb.checked = on;
+            cb.onchange = () => {
+                layout.hidden = layout.hidden.filter((id) => id !== b.id);
+                if (!cb.checked) layout.hidden.push(b.id);
+                lbl.className = cb.checked ? "" : "off";
+                saveLayout();
+                applyHidden();
+            };
+            lbl.append(cb, document.createTextNode(b.textContent.trim()));
+            pickList.appendChild(lbl);
+        });
+    }
+
+    document.getElementById("btnPick").onclick = () => {
+        if (pickBox.style.display === "block") { btnCancel.click(); return; }   // klik lagi = tutup
+        if (layout.mini) { layout.mini = false; saveLayout(); applyLayout(); }
+        ["renameBox", "settingsBox", "bankBox"].forEach((id) => { document.getElementById(id).style.display = "none"; });
+        mainMenu.style.display = "none";
+        buildPickList();
+        pickBox.style.display = "block";
+        btnCancel.style.display = "block";
+    };
+    applyHidden();
+
     document.getElementById("btnWrap").onclick = () => { layout.wrap = !layout.wrap; saveLayout(); applyLayout(); };
     document.getElementById("btnMini").onclick = () => { layout.mini = !layout.mini; saveLayout(); applyLayout(); };
 
@@ -692,6 +747,7 @@
         renameBox.style.display = "none";
         settingsBox.style.display = "none";
         bankBox.style.display = "none";
+        pickBox.style.display = "none";
 
         mainMenu.style.display = "flex";
 
