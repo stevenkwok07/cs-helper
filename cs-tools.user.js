@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         CS Tools + Bank Helper
 // @namespace    http://tampermonkey.net/
-// @version      2026.11.30.2
-// @description  CS Tools di Account Listing + Bank Helper (Tambah / Ganti / Perbaiki rekening). Panel punya 2 pegangan resize (tengah = lebar tombol, pojok = split view), di-zoom (A-/A+), dikecilin (mini), dan Update tanpa refresh.
+// @version      2026.11.30.3
+// @description  CS Tools di Account Listing + Bank Helper (Tambah / Ganti / Perbaiki rekening). Panel punya 2 pegangan resize (tengah = lebar tombol, pojok = split view) + tombol Turun (tombol yang ketutup turun ke bawah), di-zoom (A-/A+), dikecilin (mini), dan Update tanpa refresh.
 // @author       You
 // @include      *account_listing*
 // @icon         https://www.google.com/s2/favicons?sz=64&domain=ug-admin4.com
@@ -156,7 +156,18 @@
             #autoBox .cs-grip-corner{right:2px;bottom:2px;width:12px;height:12px;cursor:nwse-resize;border-radius:0 0 6px 0;
                 background:linear-gradient(135deg,transparent 50%,#607d8b 50%)}
             #autoBox .cs-grip-corner:hover,#autoBox .cs-grip-corner.drag{background:linear-gradient(135deg,transparent 50%,#80cbc4 50%)}
-            #autoBox.pip .cs-grip,#autoBox.mini .cs-grip-mid{display:none}
+            #autoBox.pip .cs-grip,#autoBox.mini .cs-grip-mid,#autoBox.wrap .cs-grip-mid{display:none}
+            /* mode Turun: tombol yang ga muat turun ke baris bawah, ukuran tetap normal */
+            #autoBox.wrap #autoBoxBody{width:auto !important}
+            #autoBox.wrap #mainMenu{flex-wrap:wrap}
+            #autoBox.wrap #mainMenu button{flex:1 0 auto;padding:10px}
+            #autoBox.wrap #bankBox .bk-top,#autoBox.wrap #bankBox .bk-sec{flex-wrap:wrap}
+            #autoBox.wrap #bankBox .bk-f.wide{min-width:200px}
+            #csFoot{display:flex;justify-content:flex-start;margin-top:8px}
+            #autoBox.mini #csFoot{display:none}
+            #btnWrap{border:1px solid #455a64;background:#263238;color:#cfd8dc;border-radius:4px;cursor:pointer;padding:3px 10px;font-size:11px;white-space:nowrap}
+            #btnWrap:hover{filter:brightness(1.3)}
+            #autoBox.wrap #btnWrap{background:#1e88e5;border-color:#1e88e5;color:#fff;font-weight:bold}
             #bankBox{overflow:hidden}
             #bankBox .bk-top{display:flex;align-items:center;gap:10px;margin-bottom:10px;flex-wrap:nowrap}
             #bk-member{font-weight:bold;color:#80cbc4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:260px}
@@ -321,6 +332,11 @@
         </div>
 
         </div><!-- /autoBoxBody -->
+
+        <!-- FOOTER -->
+        <div id="csFoot">
+            <button id="btnWrap" type="button" title="Tombol yang ketutup (split view) turun ke baris bawah">⤵ Turun ke bawah</button>
+        </div>
       </div><!-- /autoBoxInner -->
       <div class="cs-grip cs-grip-mid" id="gripMid" title="Tarik: lebarin / kecilin tombol (semua tombol tetap kelihatan)"></div>
       <div class="cs-grip cs-grip-corner" id="gripCorner" title="Tarik: potong panel buat split view (tombol tetap ukuran normal, yang ga muat ketutup)"></div>
@@ -379,7 +395,9 @@
         inner.style.zoom = layout.zoom;
         body.style.width = layout.btnWidth + "px";
         box.classList.toggle("mini", !!layout.mini);
+        box.classList.toggle("wrap", !!layout.wrap);
         box.classList.toggle("pip", inPip());
+        document.getElementById("btnWrap").textContent = layout.wrap ? "➡ Satu baris" : "⤵ Turun ke bawah";
         document.getElementById("btnMini").textContent = layout.mini ? "➕" : "➖";
         if (!inPip()) {
             box.style.width = Math.max(PANEL_MIN, layout.width || fullWidth()) + "px";
@@ -447,6 +465,7 @@
 
     document.getElementById("btnZoomOut").onclick = () => setZoom(-0.1);
     document.getElementById("btnZoomIn").onclick = () => setZoom(0.1);
+    document.getElementById("btnWrap").onclick = () => { layout.wrap = !layout.wrap; saveLayout(); applyLayout(); };
     document.getElementById("btnMini").onclick = () => { layout.mini = !layout.mini; saveLayout(); applyLayout(); };
 
     // Geser box dengan menarik bagian header.
@@ -467,7 +486,7 @@
 
     dragHandle.addEventListener("dblclick", event => {
         if (event.target.closest("button") || inPip()) return;
-        layout = { zoom: 1, btnWidth: DEFAULT_BTN };
+        layout = { zoom: 1, btnWidth: DEFAULT_BTN, wrap: !!layout.wrap };
         saveLayout();
         box.style.top = "420px";
         box.style.left = "20px";
