@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         CS Tools + Bank Helper
 // @namespace    http://tampermonkey.net/
-// @version      2026.11.30.1
-// @description  CS Tools di Account Listing + Bank Helper (Tambah / Ganti / Perbaiki rekening). Panel bisa di-resize, di-zoom (A-/A+), dikecilin (mini), dan Update tanpa refresh.
+// @version      2026.11.30.2
+// @description  CS Tools di Account Listing + Bank Helper (Tambah / Ganti / Perbaiki rekening). Panel punya 2 pegangan resize (tengah = lebar tombol, pojok = split view), di-zoom (A-/A+), dikecilin (mini), dan Update tanpa refresh.
 // @author       You
 // @include      *account_listing*
 // @icon         https://www.google.com/s2/favicons?sz=64&domain=ug-admin4.com
@@ -128,7 +128,6 @@
         font-size:13px;
         box-shadow:0 0 10px rgba(0,0,0,.5);
         font-family:Arial;
-        resize:horizontal;
         overflow:hidden;
     `;
 
@@ -149,7 +148,15 @@
             #autoBox.mini #autoBoxHeader{margin-bottom:0 !important}
             /* ukuran tombol tetap normal: kalau panel dikecilin, yang ga muat ketutup (bukan mengecil / turun baris) */
             #mainMenu{flex-wrap:nowrap;gap:8px;overflow:hidden}
-            #mainMenu button{flex:1 0 auto;padding:10px;border:none;border-radius:6px;color:white;cursor:pointer;font-weight:bold;white-space:nowrap}
+            #mainMenu button{flex:1 1 0;min-width:0;padding:10px 6px;border:none;border-radius:6px;color:white;cursor:pointer;font-weight:bold;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+            /* 2 pegangan resize: tengah kanan = lebar tombol, pojok kanan bawah = potong panel (split view) */
+            #autoBox .cs-grip{position:absolute;z-index:2;background:#607d8b;opacity:.55;border-radius:3px;touch-action:none}
+            #autoBox .cs-grip:hover,#autoBox .cs-grip.drag{opacity:1;background:#80cbc4}
+            #autoBox .cs-grip-mid{right:2px;top:50%;width:6px;height:34px;margin-top:-17px;cursor:ew-resize}
+            #autoBox .cs-grip-corner{right:2px;bottom:2px;width:12px;height:12px;cursor:nwse-resize;border-radius:0 0 6px 0;
+                background:linear-gradient(135deg,transparent 50%,#607d8b 50%)}
+            #autoBox .cs-grip-corner:hover,#autoBox .cs-grip-corner.drag{background:linear-gradient(135deg,transparent 50%,#80cbc4 50%)}
+            #autoBox.pip .cs-grip,#autoBox.mini .cs-grip-mid{display:none}
             #bankBox{overflow:hidden}
             #bankBox .bk-top{display:flex;align-items:center;gap:10px;margin-bottom:10px;flex-wrap:nowrap}
             #bk-member{font-weight:bold;color:#80cbc4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:260px}
@@ -199,7 +206,7 @@
 
         </div>
 
-        <div id="autoBoxBody">
+        <div id="autoBoxBody" style="max-width:none;">
 
         <!-- MENU -->
         <div id="mainMenu" style="display:flex;">
@@ -315,6 +322,8 @@
 
         </div><!-- /autoBoxBody -->
       </div><!-- /autoBoxInner -->
+      <div class="cs-grip cs-grip-mid" id="gripMid" title="Tarik: lebarin / kecilin tombol (semua tombol tetap kelihatan)"></div>
+      <div class="cs-grip cs-grip-corner" id="gripCorner" title="Tarik: potong panel buat split view (tombol tetap ukuran normal, yang ga muat ketutup)"></div>
     `;
 
 
@@ -336,20 +345,25 @@
 
     // =========================
     // UKURAN & POSISI (disimpan, jadi tetap sama setelah refresh)
-    // - tarik pojok kanan bawah panel = ubah lebar
+    // - pegangan TENGAH kanan  = lebarin / kecilin tombol (Reset PW, Buka Kunci, dst ikut melebar / mengecil)
+    // - pegangan POJOK kanan bawah = potong panel buat split view (tombol tetap ukuran, yang ga muat ketutup)
     // - A− / A+ = perkecil / perbesar isi panel
     // - ➖ = kecilkan jadi judul saja
     // - double-click judul = reset
     // =========================
     const LAYOUT_KEY = "csToolsLayoutV1";
-    const DEFAULT_WIDTH = 1120;
+    const PAD = 24;                 // padding kiri + kanan panel
+    const DEFAULT_BTN = 1096;       // lebar area tombol bawaan
+    const BTN_MIN = 280, PANEL_MIN = 200;
     const ZOOM_MIN = 0.6, ZOOM_MAX = 1.3;
+    const body = box.querySelector("#autoBoxBody");
     let layout = {};
     try { layout = JSON.parse(localStorage.getItem(LAYOUT_KEY) || "{}") || {}; } catch (e) { layout = {}; }
     if (!layout.zoom) layout.zoom = 1;
+    if (!layout.btnWidth) layout.btnWidth = layout.width ? Math.max(BTN_MIN, layout.width - PAD) : DEFAULT_BTN;
     const saveLayout = () => localStorage.setItem(LAYOUT_KEY, JSON.stringify(layout));
     const inPip = () => box.ownerDocument !== document;
-    let applyingLayout = false;
+    const fullWidth = () => Math.round(layout.btnWidth * layout.zoom + PAD);   // panel pas dengan tombol
 
     function clampPos() {
         if (inPip()) return;
@@ -361,24 +375,18 @@
         box.style.top = top + "px";
     }
 
-    function updateNarrow() {
-        box.classList.toggle("narrow", box.clientWidth / (layout.zoom || 1) < 760);
-    }
-
     function applyLayout() {
-        applyingLayout = true;
         inner.style.zoom = layout.zoom;
+        body.style.width = layout.btnWidth + "px";
         box.classList.toggle("mini", !!layout.mini);
+        box.classList.toggle("pip", inPip());
         document.getElementById("btnMini").textContent = layout.mini ? "➕" : "➖";
         if (!inPip()) {
-            box.style.width = (layout.width || DEFAULT_WIDTH) + "px";
-            box.style.height = "";
+            box.style.width = Math.max(PANEL_MIN, layout.width || fullWidth()) + "px";
             if (layout.left != null) box.style.left = layout.left + "px";
             if (layout.top != null) box.style.top = layout.top + "px";
             clampPos();
         }
-        updateNarrow();
-        applyingLayout = false;
     }
 
     // posisi awal kalau belum pernah digeser
@@ -388,20 +396,46 @@
     }
     applyLayout();
 
-    // simpan lebar tiap kali panel di-resize (tarik pojok kanan bawah)
-    let resizeSaveTimer = null;
-    const ro = new ResizeObserver(() => {
-        updateNarrow();
-        if (applyingLayout || inPip() || !box.style.width) return;
-        clearTimeout(resizeSaveTimer);
-        resizeSaveTimer = setTimeout(() => {
-            const w = Math.round(parseFloat(box.style.width));
-            if (w && w !== layout.width) { layout.width = w; saveLayout(); }
-            box.style.height = "";   // tinggi selalu ikut isi
-        }, 300);
+    // ---- tarik pegangan ----
+    let grip = null;   // { kind, el, x, btn, w }
+    function startGrip(kind, el, e) {
+        if (inPip()) return;
+        e.preventDefault();
+        e.stopPropagation();
+        grip = { kind, el, x: e.clientX, btn: layout.btnWidth, w: box.offsetWidth, cropped: !!layout.width };
+        el.classList.add("drag");
+        document.body.style.userSelect = "none";
+    }
+    const gripMid = box.querySelector("#gripMid");
+    const gripCorner = box.querySelector("#gripCorner");
+    gripMid.addEventListener("pointerdown", (e) => startGrip("mid", gripMid, e));
+    gripCorner.addEventListener("pointerdown", (e) => startGrip("corner", gripCorner, e));
+
+    on(document, "pointermove", (e) => {
+        if (!grip) return;
+        const dx = e.clientX - grip.x;
+        const maxW = window.innerWidth - (parseFloat(box.style.left) || 0);
+        if (grip.kind === "mid") {
+            // lebar tombol berubah, panel ikut pas dengan tombol
+            const maxBtn = (maxW - PAD) / layout.zoom;
+            layout.btnWidth = Math.round(Math.min(maxBtn, Math.max(BTN_MIN, grip.btn + dx / layout.zoom)));
+            body.style.width = layout.btnWidth + "px";
+            // kalau panel lagi dipotong (split view), potongannya dipertahankan
+            if (!grip.cropped || fullWidth() <= layout.width) { layout.width = null; box.style.width = fullWidth() + "px"; }
+        } else {
+            // cuma potong panel, ukuran tombol tetap
+            const w = Math.round(Math.min(maxW, Math.max(PANEL_MIN, grip.w + dx)));
+            layout.width = w >= fullWidth() - 2 ? null : w;   // dilebarin mentok = balik pas tombol
+            box.style.width = (layout.width || fullWidth()) + "px";
+        }
     });
-    ro.observe(box);
-    onStop(() => ro.disconnect());
+    on(document, "pointerup", () => {
+        if (!grip) return;
+        grip.el.classList.remove("drag");
+        grip = null;
+        document.body.style.userSelect = "";
+        saveLayout();
+    });
 
     on(window, "resize", () => { if (!inPip()) clampPos(); });
 
@@ -433,7 +467,7 @@
 
     dragHandle.addEventListener("dblclick", event => {
         if (event.target.closest("button") || inPip()) return;
-        layout = { zoom: 1 };
+        layout = { zoom: 1, btnWidth: DEFAULT_BTN };
         saveLayout();
         box.style.top = "420px";
         box.style.left = "20px";
@@ -562,13 +596,12 @@
         pip.document.body.style.background = "#1e1e1e";
 
         box.style.position = "static";
+        box.classList.add("pip");
         box.style.width = "100%";
         box.style.maxWidth = "none";
         box.style.borderRadius = "0";
-        box.style.resize = "none";
         pip.document.body.append(box);
         pip.document.addEventListener("keydown", onHotkey, true);
-        pip.addEventListener("resize", updateNarrow);
 
         // Saat jendela Pop Out ditutup, kembalikan box ke halaman
         pip.addEventListener("pagehide", () => {
@@ -576,7 +609,6 @@
             box.style.position = "fixed";
             box.style.maxWidth = "calc(100vw - 8px)";
             box.style.borderRadius = "8px";
-            box.style.resize = "horizontal";
             document.body.append(box);
             applyLayout();
         });

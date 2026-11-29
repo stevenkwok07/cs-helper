@@ -16,6 +16,6 @@ Reset Password, Buka Kunci / Kunci, Reset PIN, Ganti Nama, Bank Helper.
 
 **Install:** buka https://raw.githubusercontent.com/stevenkwok07/cs-helper/main/cs-tools.user.js lalu klik Install di Tampermonkey.
 
-**Ukuran panel (buat split view):** tarik pojok kanan bawah panel buat ubah lebar. Tombol tetap ukuran normal, yang ga muat ketutup sampai dilebarin lagi. `A−` / `A+` = zoom isi panel, `➖` = kecilkan jadi judul aja, double-click judul = reset. Posisi & ukuran tersimpan.
+**Ukuran panel:** pegangan TENGAH kanan = lebarin / kecilin tombol (semua tetap kelihatan). Pegangan POJOK kanan bawah = split view (tombol tetap ukuran, yang ga muat ketutup sampai dilebarin lagi). `A−` / `A+` = zoom isi panel, `➖` = kecilkan jadi judul aja, double-click judul = reset. Posisi & ukuran tersimpan.
 
-**Revisi:** edit `cs-tools.user.js`, naikin `@version` (mis. `2026.11.30.1` → `2026.11.30.2`), commit. Semua komputer tinggal klik 🔄 di panel (tanpa refresh).
+**Revisi:** edit `cs-tools.user.js`, naikin `@version` (mis. `2026.11.30.2` → `2026.11.30.3`), commit. Semua komputer tinggal klik 🔄 di panel (tanpa refresh).
