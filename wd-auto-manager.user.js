@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.22.1
+// @version      2.23.0
 // @description  Dashboard auto confirm / reject WD per gateway & nominal + Refund Bridge + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction. Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO
 // @author       You
 // @match        https://giga6-ns2.portal-backoffice.com/transactions/instant_transaction*
@@ -388,6 +388,28 @@ async function refundQH(){
   qhCache={t:Date.now(), ids};
   return ids;
 }
+// v2.23.0: status WD yang belum selesai di qrishoki (Pending dkk) -> ditampilkan di kolom Status WD Manager
+const QH_STAT_LIST = ['Pending','Waiting','Scheduled','Draft','Pre-Processing','Processing'];
+const QH_STAT_MS = 20000;
+let QH_STAT = new Map(), qhStatT = 0, qhStatErr = '';
+async function statusQH(){
+  if(Date.now()-qhStatT < QH_STAT_MS) return;
+  qhStatT = Date.now();
+  const range=isoWIB(1,true)+','+isoWIB(0,false);
+  try{
+    const peta=new Map();
+    await Promise.all(QH_STAT_LIST.map(async st=>{
+      for(let page=1; page<=5; page++){
+        const q=new URLSearchParams({page:String(page), limit:String(QH_LIMIT), 'filter[status]':st, 'filter[transaction_date]':range});
+        const j=await gmJson(QH_HOST+'/api/employee/reports/withdraws?'+q.toString());
+        const data=Array.isArray(j && j.data) ? j.data : [];
+        data.forEach(x=>{ const id=normTid(x.whitelabel_transaction_id); if(id && id.length>=8) peta.set(id, String(x.status||st)); });
+        if(data.length<QH_LIMIT) break;
+      }
+    }));
+    QH_STAT=peta; qhStatErr='';
+  }catch(e){ qhStatErr=e.message||'error'; }
+}
 async function refundBridge(){
   const r=await fetch(BRIDGE+'/refunds',{headers:{'X-WD-Token':BRIDGE_TOKEN}, cache:'no-store'});
   if(!r.ok) throw new Error('Bridge HTTP '+r.status);
@@ -416,6 +438,7 @@ async function bridgeSync(){
       lastBoSig=sig;
     }
     REFUND_IDS=await fetchRefunds();
+    if(cfg.refundSrc!=='bridge') await statusQH(); else QH_STAT=new Map();
     if(bridgeErr) log('info',namaSrc()+' tersambung lagi');
     bridgeErr='';
   }catch(e){
@@ -425,7 +448,7 @@ async function bridgeSync(){
   DONE=bacaDone();
 }
 function tandaiRefund(){
-  ROWS.forEach(r=>{ const id=normTid(r.trx); r.refund = !!id && REFUND_IDS.has(id) && !DONE[id]; });
+  ROWS.forEach(r=>{ const id=normTid(r.trx); r.refund = !!id && REFUND_IDS.has(id) && !DONE[id]; r.qh = (id && !r.refund && QH_STAT.get(id)) || ''; });
 }
 
 // Confirm lewat tombol Confirm bawaan BO (dipakai baris yang nggak punya checkbox).
@@ -967,6 +990,7 @@ css.textContent = `
 #wdm-root .bd.pc{color:#4ade80;border:1px solid #166534}
 #wdm-root .bd.pr{color:#f87171;border:1px solid #991b1b}
 #wdm-root .bd.pm{color:#a9a5d1;border:1px solid #3a3660}
+#wdm-root .bd.qh{background:#2a1f0a;color:#fde047;border:1px solid #ca8a04;font-weight:800;letter-spacing:.3px}
 #wdm-root .bd.sp{background:#0a2230;color:#67e8f9;border:1px solid #0891b2}
 #wdm-root pre.risk{margin:0;white-space:pre-wrap;word-break:break-word;font:12px/1.5 Consolas,"Courier New",monospace;color:#fff;background:#0f0d22;border:1px solid #2a2650;border-radius:8px;padding:8px 10px}
 #wdm-root .pg{display:flex;align-items:center;gap:6px;margin-top:10px;flex-wrap:wrap}
@@ -1535,7 +1559,8 @@ function renderPending(){
     `<span><i style="background:#3b82f6"></i>≥ ${rp(BATAS_BIRU)}: <b>${B.n}</b> · ${rp(B.t)}</span>`+
     `<span><i style="background:#ef4444"></i>Refund: <b>${M.n}</b> · ${rp(M.t)}</span>`+
     `<span><i style="background:#94a3b8"></i>Bisa diproses (abu di BO): <b>${A.n}</b> · ${rp(A.t)}</span>`+
-    `<span><i style="background:#f59e0b"></i>Lagi diproses PG (oren di BO): <b>${K.n}</b> · ${rp(K.t)}</span>`;
+    `<span><i style="background:#f59e0b"></i>Lagi diproses PG (oren di BO): <b>${K.n}</b> · ${rp(K.t)}</span>`+
+    (cfg.refundOn && cfg.refundSrc!=='bridge' ? `<span title="${esc(qhStatErr||'Status qrishoki: Pending / Waiting / Scheduled / Draft / Pre-Processing / Processing')}"><b class="bd qh">QH</b> Pending di qrishoki: <b>${ROWS.filter(r=>r.qh).length}</b>${qhStatErr?' <span style="color:#f87171">(gagal cek)</span>':''}</span>` : '');
 
   $('#w-pend-body').innerHTML = slice.length ? slice.map(r=>{
     const dipilih=PILIH.has(r.key);
@@ -1546,7 +1571,7 @@ function renderPending(){
       <td title="${esc(r.metodeTxt)}">${esc(r.gw || r.metodeTxt.slice(0,20) || '-')}</td>
       <td class="rek">${r.rek?`<b>${esc(r.rek)}</b> <button class="cp" data-cp="${esc(r.rek)}" title="Copy nomor rekening">⧉</button>`:'<span style="color:#7d79a8">-</span>'}${r.rekNama?`<div class="hint" style="margin:1px 0 0">${esc(r.rekNama)}</div>`:''}</td>
       <td class="nom">Rp ${r.nominal==null?'-':formatRibuan(r.nominal)}${htmlWL(r)}</td>
-      <td>${r.bo?`<i class="bosw" title="Warna di BO: ${r.bo}" style="background:${r.bo==='kuning'?'rgb(252,172,68)':'rgb(214,216,219)'}"></i>`:''}${r.refund?'<span class="bd dbl" style="background:#c62828;color:#fff">REFUND</span> ':''}${r.dbl?'<span class="bd dbl">DOUBLE CONFIRM</span> ':''}${badgeSport(r)}<span class="bd pend" title="${esc(r.statusTxt)}">${esc((r.statusTxt||'Pending').slice(0,24))}</span></td>
+      <td>${r.bo?`<i class="bosw" title="Warna di BO: ${r.bo}" style="background:${r.bo==='kuning'?'rgb(252,172,68)':'rgb(214,216,219)'}"></i>`:''}${r.refund?'<span class="bd dbl" style="background:#c62828;color:#fff">REFUND</span> ':''}${r.dbl?'<span class="bd dbl">DOUBLE CONFIRM</span> ':''}${badgeSport(r)}${r.qh?`<span class="bd qh" title="Status di qrishoki · BO: ${esc(r.statusTxt)}">${esc(r.qh.toUpperCase())}</span>`:`<span class="bd pend" title="${esc(r.statusTxt)}">${esc((r.statusTxt||'Pending').slice(0,24))}</span>`}</td>
       <td>${planBadge(rencana(r))}</td></tr>`;
   }).join('') : '<tr><td colspan="8" class="empty">Nggak ada WD pending</td></tr>';
 
