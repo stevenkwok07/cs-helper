@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.35.0
+// @version      2.36.0
 // @description  Dashboard auto confirm / reject WD per gateway & nominal + Refund Bridge + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction. Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO
 // @author       You
 // @include      *instant_transaction*
@@ -3197,16 +3197,19 @@ const boLoop=setInterval(async ()=>{
   } finally { boReqJalan=false; }
 }, 2000);
 
-// v2.35.0 GIGA: status BO SEMUA transaksi Debit (WD + adjustment) ditarik borongan dari Transaction New Record V2
+// v2.35.0 / v2.36.0: status BO SEMUA transaksi Debit (WD + adjustment) ditarik borongan, UG & GIGA
+//   GIGA : Transaction New Record V2  -> POST /transactions/transaction_new_record_ajaxV2 (page + per_page di form)
+//   UG   : Transaction New Record 1   -> POST /transaction_record_ajax_new?page=N        (paginate=500)
 //   lengkap (semua halaman @500) waktu tab dibuka & tiap 10 menit · 500 terbaru tiap 15 detik -> disimpan di BOST
+const BULK_PAGE = BO_GIGA ? {form:'/transactions/transaction_new_recordV2', ajax:'/transactions/transaction_new_record_ajaxV2'} : {form:'/transaction_record_new', ajax:'/transaction_record_ajax_new'};
 const BULK_PER = 500, BULK_MAKS_HAL = 20, BULK_CEPAT_MS = 15000, BULK_LENGKAP_MS = 10*60e3;
 let bulkForm=null, bulkJalan=false, bulkCepatT=0, bulkLengkapT=0, bulkInfo='';
 async function formBulk(){
   if(bulkForm) return bulkForm;
-  const r=await fetch('/transactions/transaction_new_recordV2', {credentials:'include'});
-  if(!r.ok) throw new Error('Transaction New Record V2 HTTP '+r.status);
+  const r=await fetch(BULK_PAGE.form, {credentials:'include'});
+  if(!r.ok) throw new Error('Transaction New Record HTTP '+r.status);
   const f=new DOMParser().parseFromString(await r.text(),'text/html').getElementById('searchForm');
-  if(!f) throw new Error('form V2 nggak ketemu');
+  if(!f) throw new Error('form Transaction New Record nggak ketemu');
   const pairs=[];
   [...f.elements].forEach(el=>{
     if(!el.name || el.disabled) return;
@@ -3216,22 +3219,25 @@ async function formBulk(){
     if(el.tagName==='SELECT'){ const sel=[...el.options].filter(o=>o.selected); if(el.multiple) sel.forEach(o=>pairs.push([el.name,o.value])); else pairs.push([el.name,(sel[0]||el.options[0]||{}).value||'']); return; }
     pairs.push([el.name, el.value||'']);
   });
-  bulkForm={action:(f.getAttribute('action')||'/transactions/transaction_new_record_ajaxV2').replace(/^https?:\/\/[^\/]+/,''), pairs};
+  bulkForm={action:((f.getAttribute('action')||'').replace(/^https?:\/\/[^\/]+/,'') || BULK_PAGE.ajax), pairs};
   return bulkForm;
 }
 async function bulkHalaman(page){
   const F=await formBulk();
   const geser=n=>new Date(new Date(tglWIB(0)+'T00:00:00Z').getTime()+n*864e5).toISOString().slice(0,10);
   const body=new URLSearchParams();
+  const pageDiForm=F.pairs.some(([k])=>k==='page');
   F.pairs.forEach(([k,v])=>{
     if(k==='_token') v=csrf()||v;
     else if(k==='daterange') v=geser(-1)+' 00:00:00 - '+geser(1)+' 23:59:59';
-    else if(k==='recordType') v='2';           // Debit
+    else if(k==='recordType') v='2';           // Debit (UG & GIGA: 1 = Credit, 2 = Debit)
     else if(k==='page') v=String(page);
-    else if(k==='per_page') v=String(BULK_PER);
+    else if(k==='per_page' || k==='paginate') v=String(BULK_PER);
     body.append(k,v);
   });
-  const r=await fetch(F.action, {method:'POST', credentials:'include', headers:HDR_POST, body:body.toString()});
+  if(!F.pairs.some(([k])=>k==='_token')) body.append('_token', csrf());
+  const url=pageDiForm ? F.action : F.action+(F.action.includes('?')?'&':'?')+'page='+page;   // UG: ?page=N
+  const r=await fetch(url, {method:'POST', credentials:'include', headers:HDR_POST, body:body.toString()});
   cekRes(r);
   const d=new DOMParser().parseFromString(await r.text(),'text/html');
   const t=[...d.querySelectorAll('table')].sort((a,b)=>b.querySelectorAll('tr').length-a.querySelectorAll('tr').length)[0];
@@ -3252,7 +3258,7 @@ async function bulkHalaman(page){
   return rows.length;
 }
 async function bulkBO(lengkap){
-  if(!BO_GIGA || bulkJalan || appStop) return;
+  if(bulkJalan || appStop) return;
   bulkJalan=true;
   try{
     let total=0;
@@ -3270,7 +3276,7 @@ async function bulkBO(lengkap){
   finally{ bulkJalan=false; }
 }
 const bulkLoop=setInterval(()=>{
-  if(appStop || !BO_GIGA) return;
+  if(appStop) return;
   if(Date.now()-bulkLengkapT>BULK_LENGKAP_MS) bulkBO(true);
   else if(Date.now()-bulkCepatT>BULK_CEPAT_MS) bulkBO(false);
 }, 3000);
