@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.28.2
+// @version      2.29.0
 // @description  Dashboard auto confirm / reject WD per gateway & nominal + Refund Bridge + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction. Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO
 // @author       You
 // @include      *instant_transaction*
@@ -137,7 +137,13 @@ tr.wdm-bahaya > td{background:#fee2e2 !important}`;
       if(iW < 0 || iS < 0) return;
       t.querySelectorAll('tbody tr').forEach(tr => {
         const cW = tr.children[iW], cS = tr.children[iS]; if(!cW || !cS) return;
-        const id = qhTid((cW.textContent.match(/\d{6,}-[\w-]+/) || [cW.textContent])[0]);
+        // ambil per potongan teks (sel ini bisa ada username / badge lain nempel di depannya)
+        let wlTeks = '';
+        const jalan = document.createTreeWalker(cW, NodeFilter.SHOW_TEXT);
+        for(let n = jalan.nextNode(); n; n = jalan.nextNode()){ const v = n.nodeValue.trim(); if(/^[A-Za-z0-9]{6,}-[\w-]+$/.test(v)){ wlTeks = v; break; } }
+        if(!wlTeks) wlTeks = (cW.innerText || cW.textContent || '').split(/\s+/).find(v => /^[A-Za-z0-9]{6,}-[\w-]+$/.test(v)) || '';
+        const asli = wlTeks.split('-',1)[0];
+        const id = qhTid(asli);
         if(!id || id.length < 8) return;
         let el = cS.querySelector('.wdm-bo');
         const isi = [...cS.childNodes].filter(n => !(n.nodeType === 1 && n.classList.contains('wdm-bo'))).map(n => n.textContent).join(' ');
@@ -149,8 +155,8 @@ tr.wdm-bahaya > td{background:#fee2e2 !important}`;
           if(/^rejected/i.test(st)){ kls = 'rej'; teks = '✓ REJECTED DI BO'; }
           else if(/^(confirm|approved|success|completed)/i.test(st)){ kls = 'ok'; teks = '✓ CONFIRMED DI BO'; }
           else { kls = 'wait'; teks = '⏳ ' + st.toUpperCase() + ' DI BO'; }
-          if(!/^(rejected|confirm|approved|success|completed|cancel)/i.test(st) && Date.now() - (x.t||0) > 15000) minta.add(id);
-        } else minta.add(id);
+          if(!/^(rejected|confirm|approved|success|completed|cancel)/i.test(st) && Date.now() - (x.t||0) > 15000) minta.add(asli);
+        } else minta.add(asli);
         const bahaya = kls === 'rej' && QH_STAT_LIST.some(s => new RegExp('^' + s + '$', 'i').test(stQH));
         if(bahaya){ kls = 'bahaya'; teks = '⚠ REJECTED DI BO · QRISHOKI ' + stQH.toUpperCase(); }
         tr.classList.toggle('wdm-bahaya', bahaya);
@@ -412,6 +418,7 @@ function scan(){
     if(!(cb || confirmBtn || rejectUrl || warnaTarget(tr) || dbl)) return;
     const cell=n=>tds[n]?tds[n].innerText.trim().replace(/\s+/g,' '):'';
     const trx=cell(k.trx);
+    if(typeof catatAsli==='function') catatAsli(trx);
     const key=(cb&&cb.value) || trx || ('row'+i);
     ROWEL.set(key, {tr, confirmBtn});
     const statusTxt=cell(k.status).replace(/need\s*double\s*confirm/i,'').trim();
@@ -660,12 +667,20 @@ async function confirmLewatTombol(key){
 // v2.27.0: confirm satu WD LANGSUNG lewat request (sama persis dengan pilih "Payment Gateway (qrishoki)" di modal BO:
 // GET <link Confirm>?payment=<id PG>). Nggak klik tombol / buka modal -> jalan di belakang, bisa barengan, aman walau tabel di-refresh.
 // null = tombol ini nggak bawa data PG (BO lain) -> pakai cara klik lama.
+// v2.29.0: nilai PG beda per BO -> UG: data-payment="-61" (kirim payment=61) · GIGA: data-payment="qrishoki" (kirim payment=qrishoki)
+function nilaiPG(raw){
+  raw=String(raw==null?'':raw).trim();
+  if(/^-?\d+$/.test(raw)){ const n=Math.abs(Number(raw)); return n ? String(n) : ''; }
+  if(!raw || /^(0|manual|coin2pay)$/i.test(raw)) return '';
+  return raw;
+}
 async function confirmSatuReq(c){
   if(c.cPay==null) return null;
-  const pg=Math.abs(Number(c.cPay));
+  const pg=nilaiPG(c.cPay);
   if(!pg) return {ok:false, pesan:'tombol Confirm nggak bawa Payment Gateway — dibiarkan pending (anti manual)'};
   if(!c.cHref) return {ok:false, hilang:true, pesan:'link Confirm nggak ada'};
-  const url=absUrl(c.cHref)+(c.cHref.includes('?')?'&':'?')+'payment='+pg;
+  const vr=(document.querySelector('input[name="view_redirect"]')||{}).value||'';
+  const url=absUrl(c.cHref)+(c.cHref.includes('?')?'&':'?')+'payment='+encodeURIComponent(pg)+(vr?'&view_redirect='+encodeURIComponent(vr):'');
   const res=await fetch(url, {credentials:'include', headers:{'X-Requested-With':'XMLHttpRequest','Accept':'application/json, text/javascript, */*'}});
   if(res.redirected && /login|signin/i.test(res.url)) return {ok:false, pesan:'sesi BO habis'};
   const t=await res.text();
@@ -3040,18 +3055,38 @@ $('#cs-set-go').addEventListener('click', ()=>{
 //   lalu dicek ulang ke Account Listing. Tiap transaksi cuma diproses sekali (maks 3x coba kalau gagal).
 // ==========================================================
 const BO_FINAL=/^(rejected|confirm|approved|success|completed|cancel)/i;
-const BOST=new Map();   // id transaksi -> {st, user, t}
-async function boStatus(id, segar){
+const BOST=new Map();   // id transaksi (huruf besar) -> {st, user, t}
+// v2.29.0: ID GIGA campur huruf besar-kecil (2OTE06b0f...), URL-nya case-sensitive -> simpan ID aslinya
+const ID_ASLI=new Map();
+const catatAsli = raw => { const a=String(raw||'').trim().split('-',1)[0].trim().split(/\s+/)[0]; if(a && a.length>=8) ID_ASLI.set(a.toUpperCase(), a); };
+function idAsli(id){
+  const k=normTid(id);
+  if(ID_ASLI.has(k)) return ID_ASLI.get(k);
+  const wl=MQ.wl.get(k); if(wl){ catatAsli(wl); if(ID_ASLI.has(k)) return ID_ASLI.get(k); }
+  return /[a-z]/.test(String(id)) ? String(id) : k;
+}
+// alamat detail WD: UG /withdrawalform/<id> · GIGA /transactions/withdrawalform/<id> -> diambil dari link di tabel BO
+function pathDetailWD(){
+  const a=document.querySelector('a[href*="withdrawalform/"]:not(#wdm-root a)');
+  const m=a && (a.getAttribute('href')||'').replace(/^https?:\/\/[^\/]+/,'').match(/^(.*\/withdrawalform\/)/);
+  if(m) return m[1];
+  return /^\/transactions\//.test(location.pathname) ? '/transactions/withdrawalform/' : '/withdrawalform/';
+}
+async function boStatus(idRaw, segar){
+  catatAsli(idRaw);
+  const id=normTid(idRaw);
   const c=BOST.get(id);
   if(!segar && c && (BO_FINAL.test(c.st) || Date.now()-c.t<15000)) return c;
-  const r=await fetch('/withdrawalform/'+encodeURIComponent(id), {credentials:'include'});
+  const r=await fetch(pathDetailWD()+encodeURIComponent(idAsli(id)), {credentials:'include', headers:{'X-Requested-With':'XMLHttpRequest'}});
   if(r.redirected && /login|signin/i.test(r.url)) throw new Error('sesi BO habis');
   if(!r.ok) throw new Error('HTTP '+r.status);
   const d=new DOMParser().parseFromString(await r.text(),'text/html');
   if(d.querySelector('input[type=password]')) throw new Error('sesi BO habis');
   const txt=((d.body&&d.body.textContent)||'').replace(/\s+/g,' ');
   const user=((txt.match(/Transaction Detail\s*-\s*(\S+)/)||[])[1]||'').trim();
-  const st=((txt.match(/Transaction Date \S+ \S+ Status (.+?) (?:Member Bank Details|Bank Group|Others|Reason)/)||[])[1]||'').trim();
+  const st=((txt.match(/Transaction Date \S+ \S+ Status (.+?) (?:Member Bank Details|Bank Group|Others|Reason)/)
+    || txt.match(/Status\s*:?\s*(Need Double Confirm|In Progress|In Progess|Rejected|Confirmed|Confirm|Approved|Pending|Completed|Success|Cancel\w*)/)
+    || [])[1]||'').trim();
   if(!st) throw new Error('status BO nggak kebaca');
   const x={st, user, t:Date.now()};
   BOST.set(id, x);
@@ -3071,7 +3106,7 @@ const boLoop=setInterval(async ()=>{
   try{
     let req=null; try{ req=GM_getValue(K_BOREQ, null); }catch(e){}
     const ids=(req && Date.now()-req.t<15000 && Array.isArray(req.ids) ? req.ids : [])
-      .filter(id=>{ const c=BOST.get(id); return !c || (!BO_FINAL.test(c.st) && Date.now()-c.t>15000); }).slice(0,8);
+      .filter(id=>{ const c=BOST.get(normTid(id)); return !c || (!BO_FINAL.test(c.st) && Date.now()-c.t>15000); }).slice(0,8);
     if(ids.length) await paralel(ids, 2, async id=>{ try{ await boStatus(id); }catch(e){} });
     terbitBoStat();
   } finally { boReqJalan=false; }
