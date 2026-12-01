@@ -1,13 +1,17 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.21.0
+// @version      2.22.0
 // @description  Dashboard auto confirm / reject WD per gateway & nominal + Refund Bridge + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction. Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO
 // @author       You
 // @match        https://giga6-ns2.portal-backoffice.com/transactions/instant_transaction*
 // @match        https://ug-admin6.com/instanttransaction*
 // @icon         https://www.google.com/s2/favicons?sz=64&domain=ug3b-admin.com
 // @grant        GM_xmlhttpRequest
+// @grant        GM_getValue
+// @grant        GM_setValue
+// @grant        GM_info
+// @connect      raw.githubusercontent.com
 // @connect      linkpembayaran.online
 // @updateURL    https://raw.githubusercontent.com/stevenkwok07/cs-helper/main/wd-auto-manager.user.js
 // @downloadURL  https://raw.githubusercontent.com/stevenkwok07/cs-helper/main/wd-auto-manager.user.js
@@ -20,10 +24,19 @@
 const PW = (typeof unsafeWindow !== 'undefined' && unsafeWindow) ? unsafeWindow : window;
 if (window.top !== window.self) return;
 
-const VERSI = '2.21.0';
-// ===== UPDATE (GitHub) =====
+// ===== UPDATE TANPA REFRESH (v2.22.0) =====
+// CARA REVISI: edit file ini di GitHub, NAIKIN @version di atas (mis. 2.22.0 -> 2.22.1), commit. Itu aja.
+// Tombol ⬆ Update di dashboard nyala kuning -> klik -> versi lama dicopot, versi baru dipasang. Tanpa refresh.
 const UPDATE_URL = 'https://raw.githubusercontent.com/stevenkwok07/cs-helper/main/wd-auto-manager.user.js';
-const KEY_UPD = 'wdm_upd_cek';
+const CEK_UPDATE_MENIT = 10;
+const VERSION_TERPASANG = (typeof GM_info !== 'undefined' && GM_info && GM_info.script && GM_info.script.version) || '0';
+
+// #####################################################################
+// APP = seluruh isi script. Bisa dicopot (env.stop) & dipasang ulang versi baru tanpa refresh.
+// #####################################################################
+function APP(env){
+const VERSI = env.version;
+let appStop = false;   // true = instance ini udah dicopot (proses async yang telat nggak boleh nyentuh apa-apa)
 
 // ===== CONFIG TETAP =====
 const JEDA_REJECT_MS = 1200;          // jeda antar reject
@@ -145,6 +158,7 @@ async function salin(t){
 let LOGS = [];
 try{ LOGS = JSON.parse(localStorage.getItem(KEY_LOG)||'[]'); }catch(e){ LOGS=[]; }
 function log(tipe, teks, sub){
+  if(appStop) return;
   LOGS.unshift({t:Date.now(), tipe, teks, sub:sub||''});
   if(LOGS.length>200) LOGS.length=200;
   try{ localStorage.setItem(KEY_LOG, JSON.stringify(LOGS)); }catch(e){}
@@ -737,6 +751,7 @@ async function ambilSport(link){
 
 let wlJalan = false;
 async function cekWL(){
+  if(appStop) return;
   if(wlJalan) return;
   wlJalan = true;
   let berubah = false;
@@ -804,6 +819,7 @@ function daftarRisk(){
   return out;
 }
 function renderRisk(){
+  if(appStop) return;
   const body = $('#w-risk-body'); if(!body) return;
   RISK_LIST = daftarRisk();
   const belum = [...new Set(ROWS.map(r => playerIdDari(r.key)).filter(Boolean))].filter(p => { const d = WL.get(p); return !d || d.st === 'load'; }).length;
@@ -1333,7 +1349,7 @@ root.innerHTML=`
     <div class="pnl"><div class="ph"><h3>Bantuan</h3></div>
       <div style="line-height:1.8;color:#cfcbef">
       • Klik <b>Stopped / Running</b> di kanan atas untuk Start / Stop.<br>
-      • Tombol <b>⬆ Update</b>: cek versi terbaru di GitHub (otomatis dicek tiap halaman dibuka, tombolnya kedip kuning kalau ada versi baru). Klik → Tampermonkey nampilin halaman Install/Update.<br>
+      • Tombol <b>⬆ Update</b>: cek versi terbaru di GitHub (otomatis dicek tiap halaman dibuka, tombolnya kedip kuning kalau ada versi baru). Klik → versi baru langsung kepasang <b>tanpa refresh</b> (nunggu proses yang lagi jalan selesai dulu; kalau tadi Running, otomatis Start lagi).<br>
       • Gateway cuma ada di salah satu kotak: <b>Auto Confirm</b> atau <b>Blokir (Auto Reject)</b>. Hilangkan centang untuk memindahkan.<br>
       • Auto Confirm cuma memproses WD yang nominalnya di antara Min &amp; Max. Sisanya dibiarkan pending.<br>
       • <b style="color:#4ade80">Anti Manual</b>: semua confirm SELALU lewat Payment Gateway (mis. qrishoki). Kalau PG-nya nggak kebaca, WD dibiarkan pending — nggak pernah dikirim sebagai Manual.<br>
@@ -1427,6 +1443,7 @@ $('#w-rf-on').addEventListener('change', async e=>{ cfg.refundOn=e.target.checke
 $('#w-rf-src').addEventListener('change', async e=>{ cfg.refundSrc=e.target.value; qhCache={t:0,ids:null}; bridgeErr=''; saveCfg(); log('info','Sumber refund: '+(cfg.refundSrc==='bridge'?'Bridge lokal':'Qrishoki langsung')); await bridgeSync(); tandaiRefund(); renderPending(); renderRefund(); });
 $('#w-rf-auto').addEventListener('change', e=>{ cfg.refundAuto=e.target.checked; saveCfg(); renderPending(); renderRefund(); log('info','Auto reject refund '+(cfg.refundAuto?'ON':'OFF')); });
 function renderRefund(){
+  if(appStop) return;
   if(!$('#w-rf-on')) return;
   $('#w-rf-on').checked=cfg.refundOn; $('#w-rf-auto').checked=cfg.refundAuto; $('#w-rf-src').value=cfg.refundSrc;
   const n=ROWS.filter(r=>r.refund).length, nDblRf=ROWS.filter(r=>r.refund && r.dbl).length;
@@ -1476,6 +1493,7 @@ function badgeSport(r){
 }
 
 function renderPending(){
+  if(appStop) return;
   const per=cfg.perPage, pages=Math.max(1,Math.ceil(ROWS.length/per));
   if(page>pages) page=pages;
   const slice=ROWS.slice((page-1)*per, page*per);
@@ -1585,6 +1603,7 @@ function htmlLog(list){
     : '<div class="empty">Log kosong</div>';
 }
 function renderLog(){
+  if(appStop) return;
   if(!$('#w-log')) return;
   $('#w-log').innerHTML=htmlLog(LOGS.slice(0,30));
   $('#w-log-full').innerHTML=htmlLog(LOGS);
@@ -1594,6 +1613,7 @@ $('#w-clr').addEventListener('click', clearLog);
 $('#w-clr2').addEventListener('click', clearLog);
 
 function renderStat(){
+  if(appStop) return;
   if(!$('#w-tot')) return;
   const t=STAT[tglKey()]||{c:0,r:0};
   $('#w-tot').textContent=t.c+t.r; $('#w-tot-c').textContent=t.c; $('#w-tot-r').textContent=t.r;
@@ -3415,7 +3435,8 @@ function renderRun(){
   document.getElementById('wdm-fab-t').textContent='WD Manager · '+(scriptActive?'Running':'Stopped');
   if(lastScan) $('#w-f-last').textContent=tglKey(lastScan).split('-').reverse().join('/')+' '+jam(lastScan);
 }
-setInterval(()=>{
+const tickNext = setInterval(()=>{
+  if(appStop) return;
   const el=$('#w-next'); if(!el) return;
   if(!scriptActive) el.textContent='-';
   else if(isRunning) el.textContent='memproses…';
@@ -3424,6 +3445,7 @@ setInterval(()=>{
 function setBusy(b){ ['#w-proc','#w-sel-c','#w-sel-r'].forEach(id=>$(id).classList.toggle('busy', b)); }
 
 async function refreshData(){
+  if(appStop) return;
   klikSearch();
   await sleep(2000);
   ROWS=scan(); lastScan=new Date();
@@ -3547,6 +3569,7 @@ async function doConfirm(con, stopped){
 }
 
 async function jalankan(force, cuma){
+  if(appStop) return;
   if(isRunning) return;
   if(!scriptActive && !force) return;
   isRunning=true;
@@ -3666,52 +3689,168 @@ const manualRefresh=async()=>{ if(isRunning){ toast('Lagi memproses…'); return
 $('#w-ref').addEventListener('click', manualRefresh);
 $('#w-ref2').addEventListener('click', manualRefresh);
 
-// ===== UPDATE DARI GITHUB =====
-// Bandingin @version di GitHub sama VERSI. Kalau lebih baru, buka file .user.js-nya -> Tampermonkey nampilin tombol Install/Update.
-const verAngka = v => String(v||'').split('.').map(n=>parseInt(n)||0);
-function verLebihBaru(a, b){
-  const x=verAngka(a), y=verAngka(b);
-  for(let i=0;i<Math.max(x.length,y.length);i++){ if((x[i]||0)!==(y[i]||0)) return (x[i]||0)>(y[i]||0); }
-  return false;
-}
-let verGithub='';
-async function cekUpdate(diam){
-  const b=$('#w-upd'), t=$('#w-upd-t');
-  if(!diam){ t.textContent='Cek…'; b.classList.add('busy'); }
-  try{
-    const r=await fetch(UPDATE_URL+'?t='+Date.now(), {cache:'no-store', credentials:'omit'});
-    if(!r.ok) throw new Error('GitHub HTTP '+r.status);
-    const m=(await r.text()).match(/@version\s+([\d.]+)/);
-    if(!m) throw new Error('@version nggak ketemu di file GitHub');
-    verGithub=m[1];
-    try{ localStorage.setItem(KEY_UPD, JSON.stringify({t:Date.now(), v:verGithub})); }catch(e){}
-    const baru=verLebihBaru(verGithub, VERSI);
-    b.classList.toggle('upd-new', baru);
-    t.textContent = baru ? 'Update v'+verGithub : 'Update';
-    b.title = baru ? `Versi baru v${verGithub} (sekarang v${VERSI}) — klik untuk install` : `Udah versi terbaru (v${VERSI})`;
-    return baru;
-  }catch(e){
-    t.textContent='Update';
-    b.title='Gagal cek update: '+e.message;
-    if(!diam) toast('Gagal cek update: '+e.message);
-    return null;
-  }finally{ b.classList.remove('busy'); }
-}
-$('#w-upd').addEventListener('click', async ()=>{
-  const baru = verGithub && verLebihBaru(verGithub, VERSI) ? true : await cekUpdate(false);
-  if(baru===null) return;
-  if(!baru){ toast(`Udah versi terbaru (v${VERSI})`); return; }
-  if(scriptActive && !PW.confirm(`Update ke v${verGithub}?\nScript lagi Running — habis install, refresh halaman lalu Start lagi.`)) return;
-  log('info', `Update: v${VERSI} → v${verGithub}`, 'buka halaman install Tampermonkey');
-  window.open(UPDATE_URL+'?t='+Date.now(), '_blank');
-});
+// ===== TOMBOL UPDATE (logika update-nya di luar APP, lihat bagian UPDATER di bawah) =====
+env.refreshUpd = ()=>{
+  if(appStop) return;
+  const b=$('#w-upd'), t=$('#w-upd-t'); if(!b) return;
+  const u=env.upd();
+  b.classList.toggle('upd-new', u.st==='avail');
+  b.classList.toggle('busy', u.st==='checking' || u.st==='applying');
+  t.textContent = u.st==='checking' ? 'Cek…' : u.st==='applying' ? 'Masang…' : u.st==='avail' ? 'Update v'+u.ver : 'Update';
+  b.title = u.st==='avail' ? `v${VERSI} → v${u.ver} tersedia · klik untuk update (tanpa refresh)`
+          : u.st==='error' ? `v${VERSI} · gagal cek update: ${u.msg}` : `Versi v${VERSI} · klik untuk cek update`;
+};
+$('#w-upd').addEventListener('click', ()=>env.updClick());
+// dipakai UPDATER: lagi sibuk? (update ditunda sampai proses selesai biar nggak kepotong di tengah)
+env.sibuk = ()=> isRunning || adj.busy || am.running || am.loading || am.csBusy;
+env.lagiRunning = ()=> scriptActive;
+env.toast = t=>toast(t);
+env.log = (...a)=>log(...a);
 
 // ===== INIT =====
 saveCfg();   // simpan autoDouble=false & rejectDouble=false ke storage
 renderGw(); isiRemark(); renderToggle(); isiSettings(); renderLog(); renderStat(); renderRefund();
 ROWS=scan(); renderPending(); renderRun();
 cekWL();
-setTimeout(()=>cekUpdate(true), 3000);   // cek diam-diam pas halaman dibuka
 bridgeSync().then(()=>{ tandaiRefund(); renderPending(); renderRefund(); return muatOpsiBO(); });
 console.log(`✅ WD Auto Manager v${VERSI} (Adjust Deposit / Withdrawal + auto confirm + No. Rekening di WD Pending + Tambah/Ganti/Perbaiki cepat + Member ID klik ke Member details + CS Tools lebih cepat + anti manual + DOUBLE CONFIRM wajib cek refund + Account Management + saldo/status/suspend member + cek ID lain) siap. Klik "Stopped" di kanan atas untuk Start.`);
+env.refreshUpd();
+// habis update tanpa refresh: kalau versi lama tadi lagi Running, langsung Start lagi
+if(env.autoStart){ env.autoStart=false; mulai(); }
+
+// Copot instance ini sampai bersih (dipanggil UPDATER sebelum pasang versi baru)
+env.stop = ()=>{
+  if(appStop) return;
+  appStop = true;
+  runId++; scriptActive=false; isRunning=false;
+  clearTimeout(timer); clearInterval(tickNext); clearTimeout(toastT);
+  try{ if(am.frame) am.frame.remove(); }catch(e){}
+  try{ csBuang(); }catch(e){}
+  try{ adjBuang('dep'); adjBuang('wd'); }catch(e){}
+  [root, fab, toastEl, css].forEach(el=>{ try{ el.remove(); }catch(e){} });
+};
+} // ===== akhir APP =====
+
+// file ini dipanggil UPDATER cuma buat ngambil APP versi barunya (bagian di bawah nggak jalan)
+if (typeof __HOT__ === 'object' && __HOT__) { __HOT__.APP = APP; __HOT__.VERSION = VERSION_TERPASANG; return; }
+
+// #####################################################################
+// UPDATER: cek GitHub -> download versi baru -> copot versi lama -> pasang versi baru. Tanpa refresh.
+// Versi yang udah dipasang lewat tombol disimpan (GM_setValue), jadi pas halaman dibuka lagi langsung pakai itu.
+// #####################################################################
+const K_UPD = 'wdm_upd_cache';
+const lg = (...a) => console.log('%c[WD Manager Update]', 'color:#7c3aed;font-weight:bold', ...a);
+const cmpVer = (a, b) => {
+  const x = String(a).split('.').map(n => parseInt(n, 10) || 0), y = String(b).split('.').map(n => parseInt(n, 10) || 0);
+  for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d > 0 ? 1 : -1; }
+  return 0;
+};
+// baca file versi baru TANPA menjalankan isinya, ambil APP-nya aja
+function unpack(code){
+  if (!/==UserScript==/.test(code)) throw new Error('file bukan userscript (link salah?)');
+  const ver = (code.match(/@version\s+(\S+)/) || [])[1];
+  if (!ver) throw new Error('@version nggak ketemu');
+  if (!/__HOT__/.test(code)) throw new Error('versi di GitHub belum support update tanpa refresh');
+  const h = {};
+  new Function('GM_getValue', 'GM_setValue', 'unsafeWindow', 'GM_xmlhttpRequest', 'GM_info', '__HOT__',
+    code + '\n//# sourceURL=wd-auto-manager-v' + ver + '.user.js')(
+    GM_getValue, GM_setValue, PW, GM_xmlhttpRequest, { script: { version: ver } }, h);
+  if (typeof h.APP !== 'function') throw new Error('format file beda');
+  return h;
+}
+function fetchCode(){
+  return new Promise((res, rej) => GM_xmlhttpRequest({
+    method: 'GET', url: UPDATE_URL + '?t=' + Date.now(), nocache: true, timeout: 20000, anonymous: true,
+    onload: r => (r.status === 200 ? res(r.responseText) : rej(new Error('GitHub HTTP ' + r.status))),
+    onerror: () => rej(new Error('jaringan error')),
+    ontimeout: () => rej(new Error('timeout'))
+  }));
+}
+const env = { version: VERSION_TERPASANG, stop: null, autoStart: false };
+const U = { st: 'idle', ver: '', msg: '', h: null, code: '' };
+const refresh = () => { try { if (env.refreshUpd) env.refreshUpd(); } catch (e) {} };
+const toastU = t => { try { if (env.toast) env.toast(t); } catch (e) {} };
+env.upd = () => ({ st: U.st, ver: U.ver, msg: U.msg });
+
+async function check(){
+  if (U.st === 'checking' || U.st === 'applying') return;
+  U.st = 'checking'; refresh();
+  try{
+    const code = await fetchCode();
+    const h = unpack(code);
+    if (cmpVer(h.VERSION, env.version) > 0) Object.assign(U, { st: 'avail', ver: h.VERSION, h, code });
+    else U.st = 'latest';
+  }catch(e){
+    Object.assign(U, { st: 'error', msg: e.message });
+    lg('Gagal cek update:', e.message);
+  }
+  refresh();
+}
+function run(fn){
+  env.stop = null; env.refreshUpd = null; env.toast = null; env.sibuk = null;
+  try { fn(env); return true; }
+  catch(e){
+    console.error('[WD Manager Update] script gagal jalan:', e);
+    if (env.stop) env.stop();   // copot sisa yang udah sempat kepasang
+    return false;
+  }
+}
+async function apply(){
+  if (U.st !== 'avail') return;
+  // tunggu proses (confirm / reject / adjust / account) selesai dulu, maks 60 detik
+  if (env.sibuk && env.sibuk()){
+    toastU('Nunggu proses selesai dulu, habis itu update…');
+    const t0 = Date.now();
+    while (env.sibuk && env.sibuk() && Date.now() - t0 < 60000) await new Promise(r => setTimeout(r, 500));
+    if (env.sibuk && env.sibuk()){ toastU('Masih sibuk, update dibatalin. Coba klik lagi nanti.'); return; }
+  }
+  U.st = 'applying'; refresh();
+  const oldFn = curFn, oldVer = env.version;
+  const tadiRunning = !!(env.lagiRunning && env.lagiRunning());
+  if (env.stop) env.stop();                       // 1) copot versi lama sampai bersih
+  env.version = U.ver; env.autoStart = tadiRunning;
+  if (run(U.h.APP)){                              // 2) pasang versi baru
+    curFn = U.h.APP;
+    try { GM_setValue(K_UPD, { ver: U.ver, code: U.code }); } catch (e) {}
+    lg(`Update ke v${U.ver} tanpa refresh`);
+    U.st = 'latest';
+    if (env.log) env.log('info', `Update v${oldVer} → v${U.ver} (tanpa refresh)`, tadiRunning ? 'auto Start lagi' : '');
+    toastU(`✅ WD Manager ke-update ke v${U.ver} (tanpa refresh)`);
+  } else {                                        // versi baru error -> balik ke versi lama
+    env.version = oldVer; env.autoStart = tadiRunning;
+    run(oldFn);
+    Object.assign(U, { st: 'error', msg: 'versi baru error, balik ke versi lama' });
+    toastU(`⚠️ v${U.ver} error, tetap pakai v${oldVer}. Cek Console (F12).`);
+  }
+  refresh();
+}
+env.updClick = async () => {
+  if (U.st !== 'avail') await check();
+  if (U.st === 'avail') await apply();
+  else if (U.st === 'latest') toastU(`✅ Udah versi terbaru (v${env.version})`);
+  else if (U.st === 'error') toastU(`⚠️ Gagal cek update: ${U.msg}`);
+};
+
+// ---------- mulai ----------
+let curFn = APP;
+function boot(){
+  // kalau sebelumnya udah update lewat tombol & versinya lebih baru dari yang terpasang -> pakai itu
+  let cache = null; try { cache = GM_getValue(K_UPD, null); } catch (e) {}
+  if (cache && cache.code && cmpVer(cache.ver, VERSION_TERPASANG) > 0){
+    try { curFn = unpack(cache.code).APP; env.version = cache.ver; }
+    catch(e){ lg('Versi simpanan rusak, pakai versi terpasang', e); curFn = APP; env.version = VERSION_TERPASANG; }
+  } else if (cache) { try { GM_setValue(K_UPD, null); } catch (e) {} }
+  if (!run(curFn) && curFn !== APP){
+    lg('Versi simpanan error, balik ke versi terpasang');
+    try { GM_setValue(K_UPD, null); } catch (e) {}
+    curFn = APP; env.version = VERSION_TERPASANG;
+    run(APP);
+  }
+  refresh();
+  lg(`v${env.version} jalan`);
+  setTimeout(check, 5000);
+  setInterval(check, CEK_UPDATE_MENIT * 60000);
+}
+if (document.body) boot();
+else document.addEventListener('DOMContentLoaded', boot, { once: true });
 })();

@@ -28,4 +28,4 @@ Auto Confirm / Reject WD di Instant Transaction + Refund Bridge + Account Manage
 
 **Install:** buka https://raw.githubusercontent.com/stevenkwok07/cs-helper/main/wd-auto-manager.user.js lalu klik Install di Tampermonkey.
 
-**Revisi:** edit `wd-auto-manager.user.js`, naikin `@version` **dan** `const VERSI` (mis. `2.19.0` → `2.19.1`), commit. Tombol `⬆ Update` di dashboard kedip kuning kalau ada versi baru, klik → Install di Tampermonkey.
+**Revisi:** edit `wd-auto-manager.user.js`, naikin `@version` (mis. `2.22.0` → `2.22.1`), commit. Semua komputer tinggal klik `⬆ Update` di dashboard (kedip kuning kalau ada versi baru) — langsung kepasang **tanpa refresh**, kalau lagi Running otomatis Start lagi.
