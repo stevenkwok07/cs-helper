@@ -1,0 +1,3644 @@
+// ==UserScript==
+// @name         WD Auto Manager (Dashboard)
+// @namespace    http://tampermonkey.net/
+// @version      2.19.0
+// @description  Dashboard auto confirm / reject WD per gateway & nominal + Refund Bridge + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction. Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO
+// @author       You
+// @match        https://giga6-ns2.portal-backoffice.com/transactions/instant_transaction*
+// @match        https://ug-admin6.com/instanttransaction*
+// @icon         https://www.google.com/s2/favicons?sz=64&domain=ug3b-admin.com
+// @grant        none
+// @updateURL    https://raw.githubusercontent.com/stevenkwok07/cs-helper/main/wd-auto-manager.user.js
+// @downloadURL  https://raw.githubusercontent.com/stevenkwok07/cs-helper/main/wd-auto-manager.user.js
+// ==/UserScript==
+
+(() => {
+'use strict';
+if (window.top !== window.self) return;
+
+const VERSI = '2.19.0';
+// ===== UPDATE (GitHub) =====
+const UPDATE_URL = 'https://raw.githubusercontent.com/stevenkwok07/cs-helper/main/wd-auto-manager.user.js';
+const KEY_UPD = 'wdm_upd_cek';
+
+// ===== CONFIG TETAP =====
+const JEDA_REJECT_MS = 1200;          // jeda antar reject
+const SUDAH_TTL_MS = 3 * 60 * 1000;   // baris yang udah diproses (per aksi) nggak disentuh lagi selama 3 menit
+const RETRY_GAGAL_MS = 30 * 1000;     // baris yang gagal diproses dicoba lagi setelah 30 detik
+const WARNA_DEFAULT = 'rgb(214, 216, 219)'; // warna baris pending di tabel BO
+const BATAS_BIRU = 2000000;           // nominal >= ini = baris biru
+const KEY_CFG = 'wdm_cfg_v2', KEY_LOG = 'wdm_log_v2', KEY_STAT = 'wdm_stat_v2';
+// ===== REFUND BRIDGE (server lokal) =====
+const BRIDGE = 'http://127.0.0.1:8765';
+const BRIDGE_TOKEN = 'Steven';
+const KEY_DONE = 'wdm_done_bo';   // sama dengan script bridge lama, jadi riwayat reject refund kebawa
+
+// ===== GATEWAY =====
+const BANKS = [
+  {k:'BCA',a:['bca']},
+  {k:'BNI',a:['bni']},
+  {k:'MANDIRI',a:['mandiri']},
+  {k:'BSI',a:['bsi','syariah indonesia']},
+  {k:'BRI',a:['bri']},
+  {k:'SEABANK',a:['seabank','sea bank']},
+  {k:'SUPERBANK',a:['superbank','super bank']},
+  {k:'BANK NEO',a:['bank neo','neo commerce','neo']},
+  {k:'BANK JAGO',a:['bank jago','jago']},
+  {k:'CIMB NIAGA',a:['cimb niaga','niaga']}
+];
+const EWALLETS = [
+  {k:'OVO',a:['ovo']},
+  {k:'DANA',a:['dana']},
+  {k:'LINKAJA',a:['linkaja','link aja']},
+  {k:'GOPAY',a:['gopay','go pay']}
+];
+const ALL_OPTS = [...BANKS, ...EWALLETS];
+
+// ===== DAFTAR ALASAN REJECT =====
+// v2.19.0: alasan reject SELALU diambil dari form reject BO situs yang lagi dipakai (per domain).
+// - Disimpan di localStorage per domain, jadi habis reload langsung ada walau tabel lagi kosong.
+// - Dimuat ulang dari BO tiap OPSI_TTL_MS (kalau ada WD pending), atau lewat tombol "Muat ulang dari BO".
+// - Nggak ada lagi daftar hardcode: alasan yang nggak ada di BO nggak bisa dipilih.
+const KEY_OPSI = 'wdm_opsi_bo_' + location.host;
+const OPSI_TTL_MS = 10 * 60 * 1000;
+let OPSI_BO = [], OPSI_T = 0;
+try{
+  const o = JSON.parse(localStorage.getItem(KEY_OPSI) || 'null');
+  if(o && Array.isArray(o.list)){ OPSI_BO = o.list.filter(x=>typeof x==='string' && x); OPSI_T = +o.t || 0; }
+}catch(e){}
+const daftarAlasan = () => OPSI_BO;
+const alasanValid = a => !!a && OPSI_BO.some(x=>normTeks(x)===normTeks(a));
+
+// ===== SETTINGS =====
+// mode per gateway: 'confirm' (muncul di Auto Confirm) atau 'reject' (muncul di Blokir / Auto Reject)
+const DEF = {
+  mode: Object.fromEntries(ALL_OPTS.map(o=>[o.k,'confirm'])),
+  autoConfirm: true, autoReject: true,
+  remark: 'BANK OFFLINE / BANK GANGGUAN',
+  min: 25000, max: 1999999,
+  interval: 10, autoDouble: false,
+  warna: WARNA_DEFAULT, perPage: 10,
+  rejectDouble: false, doubleRemark: 'BANK OFFLINE / BANK GANGGUAN',
+  dblKuning: true, dblAbu: true,
+  refundOn: true, refundAuto: false, refundRemark: 'BANK OFFLINE / BANK GANGGUAN',
+  manualRemark: 'BANK OFFLINE / BANK GANGGUAN'
+};
+const cfg = JSON.parse(JSON.stringify(DEF));
+
+function loadCfg(){
+  try{
+    const s = JSON.parse(localStorage.getItem(KEY_CFG) || 'null');
+    if(s){
+      Object.keys(DEF).forEach(k=>{
+        if(k==='mode'){
+          if(s.mode) ALL_OPTS.forEach(o=>{ if(s.mode[o.k]==='confirm'||s.mode[o.k]==='reject') cfg.mode[o.k]=s.mode[o.k]; });
+        } else if(s[k]!==undefined && typeof s[k]===typeof DEF[k]) cfg[k]=s[k];
+      });
+    } else {
+      // migrasi dari script lama (fs_cfg_v1)
+      const o = JSON.parse(localStorage.getItem('fs_cfg_v1') || 'null');
+      if(o){
+        if(o.aksiTipe) ALL_OPTS.forEach(x=>{
+          if(o.aksiTipe[x.k]==='reject' && (!Array.isArray(o.pilih) || o.pilih.includes(x.k))) cfg.mode[x.k]='reject';
+        });
+        if(Number.isFinite(o.min)) cfg.min=o.min;
+        if(Number.isFinite(o.max)) cfg.max=o.max;
+        if(OPSI_BO.includes(o.remark)) cfg.remark=o.remark;
+      }
+    }
+  }catch(e){ console.warn('[WDM] gagal muat settings', e); }
+  ['remark','doubleRemark','refundRemark','manualRemark'].forEach(k=>{ if(!cfg[k] || typeof cfg[k]!=='string') cfg[k]=DEF[k]; });
+  cfg.interval = Math.max(5, Math.min(300, parseInt(cfg.interval)||10));
+  if(![10,25,50].includes(cfg.perPage)) cfg.perPage = 10;
+  cfg.autoDouble = false;    // v2.12.1: double confirm TIDAK PERNAH di-confirm
+  cfg.rejectDouble = false;  // v2.13.0: double confirm cuma di-reject lewat cek REFUND
+}
+function saveCfg(){ try{ localStorage.setItem(KEY_CFG, JSON.stringify(cfg)); }catch(e){} }
+loadCfg();
+
+// ===== HELPER =====
+const $ = s => document.querySelector('#wdm-root '+s);
+const sleep = ms => new Promise(r=>setTimeout(r,ms));
+const absUrl = u => new URL(u, location.href).href;
+const normTeks = s => String(s||'').toUpperCase().replace(/[^A-Z0-9]+/g,' ').trim();
+const esc = s => String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const csrf = () => (document.querySelector('meta[name="csrf-token"]')||{}).content || '';
+const pad = n => String(n).padStart(2,'0');
+const jam = d => pad(d.getHours())+':'+pad(d.getMinutes())+':'+pad(d.getSeconds());
+const tglKey = (d=new Date()) => d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
+// Elemen kelihatan di layar (aman untuk elemen position:fixed seperti modal Bootstrap; offsetParent selalu null di situ)
+const vis = e => !!e && e.getClientRects().length>0 && getComputedStyle(e).display!=='none' && getComputedStyle(e).visibility!=='hidden';
+function formatRibuan(val){ return String(val).replace(/[^0-9]/g,'').replace(/\B(?=(\d{3})+(?!\d))/g,'.'); }
+function unformat(val){ return parseInt(String(val).replace(/\./g,'')) || 0; }
+const angka = s => { const n = parseFloat(String(s).replace(/,/g,'')); return isNaN(n) ? null : n; };
+async function salin(t){
+  try{ await navigator.clipboard.writeText(t); }
+  catch(e){ const ta=document.createElement('textarea'); ta.value=t; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove(); }
+}
+
+// ===== LOG & STATISTIK =====
+let LOGS = [];
+try{ LOGS = JSON.parse(localStorage.getItem(KEY_LOG)||'[]'); }catch(e){ LOGS=[]; }
+function log(tipe, teks, sub){
+  LOGS.unshift({t:Date.now(), tipe, teks, sub:sub||''});
+  if(LOGS.length>200) LOGS.length=200;
+  try{ localStorage.setItem(KEY_LOG, JSON.stringify(LOGS)); }catch(e){}
+  console.log('[WDM] '+teks+(sub?' | '+sub:''));
+  renderLog();
+}
+let STAT = {};
+try{ STAT = JSON.parse(localStorage.getItem(KEY_STAT)||'{}'); }catch(e){ STAT={}; }
+function tambahStat(jenis, n){
+  const k=tglKey(); STAT[k]=STAT[k]||{c:0,r:0}; STAT[k][jenis]+=n;
+  const keys=Object.keys(STAT).sort(); while(keys.length>31) delete STAT[keys.shift()];
+  try{ localStorage.setItem(KEY_STAT, JSON.stringify(STAT)); }catch(e){}
+  renderStat();
+}
+
+// ===== BACA TABEL BO =====
+const ANCHORS = new Map(); // key -> {href, el}
+// DataTables bikin 2 tabel: satu cuma header (clone), satu isi. Ambil yang ada barisnya.
+function cariTabel(){
+  const t=[...document.querySelectorAll('table')].filter(x=>!x.closest('#wdm-root'));
+  const isi=t.filter(x=>x.querySelector('tbody .rejectSingle, tbody .confirm-link, tbody input.multi_check'));
+  if(isi.length) return isi.sort((a,b)=>b.querySelectorAll('tbody tr').length-a.querySelectorAll('tbody tr').length)[0];
+  const trx=t.filter(x=>[...x.querySelectorAll('thead th')].some(th=>/transaction id/i.test(th.innerText)));
+  return trx.sort((a,b)=>b.querySelectorAll('tbody tr').length-a.querySelectorAll('tbody tr').length)[0] || null;
+}
+function kolom(table){
+  const ths=[...table.querySelectorAll('thead th')].map(th=>th.innerText.trim().toLowerCase());
+  const f=(re,def)=>{ const i=ths.findIndex(t=>re.test(t)); return i>=0?i:def; };
+  return { date:f(/transaction date/,1), trx:f(/transaction id/,2), acc:f(/^account name/,3), user:f(/username/,4), method:f(/fund method/,6), bank:f(/bank details/,7), status:f(/^status/,8), debit:f(/^debit/,10) };
+}
+function norm(t){ return ' '+String(t).toLowerCase().replace(/[^a-z0-9]+/g,' ').trim()+' '; }
+function matchGw(teks){
+  const n=norm(teks);
+  const o=ALL_OPTS.find(o=>o.a.some(a=>n.includes(' '+a+' ')));
+  return o?o.k:null;
+}
+function getNominal(tr, td){
+  const cell=tr.querySelector('td.td_debit') || td; if(!cell) return null;
+  const div=cell.querySelector('div');
+  const n=parseFloat((div?div.innerText:cell.innerText).trim().replace(/,/g,''));
+  return isNaN(n)?null:Math.floor(n);
+}
+// Penanda double confirm: teks "double" di baris, atau elemen yang class / onclick / url-nya mengandung "double".
+function isDouble(tr){
+  if(/double\s*confirm/i.test(tr.innerText)) return true;
+  return !!tr.querySelector('[class*="double" i],[onclick*="double" i],[data-url*="double" i],[href*="double" i],[data-double="1"]');
+}
+// Warna baris di tabel BO. Di BO warnanya nempel di <td>, bukan di <tr>.
+function bgBaris(tr){
+  const kosong=c=>!c || c==='transparent' || /rgba\(\s*0,\s*0,\s*0,\s*0\s*\)/.test(c);
+  let c=getComputedStyle(tr).backgroundColor;
+  if(kosong(c)){
+    const td=[...tr.children].find(x=>!kosong(getComputedStyle(x).backgroundColor));
+    c=td?getComputedStyle(td).backgroundColor:'';
+  }
+  return kosong(c)?'':c;
+}
+function rgbDari(c){ const m=String(c).match(/(\d+)\D+(\d+)\D+(\d+)/); return m?[+m[1],+m[2],+m[3]]:null; }
+// 'kuning' (oranye/kuning BO), 'abu' (abu-abu), atau '' (lainnya)
+function warnaBO(tr){
+  if(/table-(orange|warning|yellow)/i.test(tr.className)) return 'kuning';
+  const c=bgBaris(tr); if(!c) return '';
+  if(c===cfg.warna || c===WARNA_DEFAULT) return 'abu';
+  const v=rgbDari(c); if(!v) return '';
+  const [r,g,b]=v, mx=Math.max(r,g,b), mn=Math.min(r,g,b);
+  if(r>=200 && g>=120 && b<=140 && r-b>=80) return 'kuning';
+  if(mx-mn<=20 && mx>=150 && mx<=240) return 'abu';
+  return '';
+}
+function warnaTarget(tr){ return bgBaris(tr)===cfg.warna; }
+function tombolReject(tr){
+  const el=[...tr.querySelectorAll('a,button')].find(x=>{
+    const u=x.getAttribute('data-url')||x.getAttribute('href')||'';
+    return /\/reject/i.test(u);
+  });
+  return el ? (el.getAttribute('data-url')||el.getAttribute('href')) : null;
+}
+
+// Rekening tujuan WD: kolom Account Name BO = "NAMA / BANK" + nomor di <div class="text-primary">
+function rekDari(td){
+  if(!td) return {no:'', nama:''};
+  const el=td.querySelector('.text-primary');
+  const no=el ? el.textContent.replace(/\s+/g,'').trim() : ((td.innerText.match(/\d[\d\s-]{5,}\d/)||[''])[0].replace(/[\s-]/g,''));
+  const c=td.cloneNode(true); if(c.querySelector('.text-primary')) c.querySelector('.text-primary').remove();
+  const nama=c.textContent.replace(/\s+/g,' ').trim();
+  return {no, nama: nama.replace(no,'').trim()};
+}
+const ROWEL = new Map(); // key -> {tr, confirmBtn}
+function scan(){
+  const t=cariTabel(); ANCHORS.clear(); ROWEL.clear();
+  if(!t) return [];
+  const k=kolom(t), out=[];
+  t.querySelectorAll('tbody tr').forEach((tr,i)=>{
+    const tds=tr.children; if(tds.length<6) return;
+    const dbl=isDouble(tr);
+    const cb=tr.querySelector('input.multi_check[name="multi[]"]');
+    const confirmBtn=tr.querySelector('a.confirm-link, button.confirm-link');
+    const rejectUrl=tombolReject(tr);
+    // baris dianggap pending kalau ada tombol aksi (checkbox / Confirm / Reject) atau warnanya cocok
+    if(!(cb || confirmBtn || rejectUrl || warnaTarget(tr) || dbl)) return;
+    const cell=n=>tds[n]?tds[n].innerText.trim().replace(/\s+/g,' '):'';
+    const trx=cell(k.trx);
+    const key=(cb&&cb.value) || trx || ('row'+i);
+    ROWEL.set(key, {tr, confirmBtn});
+    const statusTxt=cell(k.status).replace(/need\s*double\s*confirm/i,'').trim();
+    const metodeTxt=cell(k.method);
+    let rek=rekDari(tds[k.acc]);
+    if(!rek.no) rek=rekDari(tds[k.bank]);
+    const userTd=tds[k.user];
+    const a=(userTd&&userTd.querySelector('a')) || tr.querySelector('a[href*="member" i]');
+    if(a){
+      const h=a.getAttribute('href')||'';
+      ANCHORS.set(key, { href: (h && h!=='#' && !/^javascript:/i.test(h)) ? absUrl(h) : '', el: a });
+    }
+    out.push({
+      key, id: cb?cb.value:'', trx, waktu: cell(k.date), user: cell(k.user),
+      metodeTxt, gw: matchGw(metodeTxt), nominal: getNominal(tr, tds[k.debit]), dbl,
+      type: cb?String(cb.dataset.type||''):'', pgw: cb?String(cb.dataset.pgw||''):'',
+      rejectUrl, adaConfirm: !!confirmBtn, statusTxt, bo: warnaBO(tr), rek: rek.no, rekNama: rek.nama
+    });
+  });
+  return out;
+}
+
+// Cara confirm baris ini (dipakai auto & manual)
+// v2.12.1: baris DOUBLE CONFIRM nggak pernah dapat jalur confirm.
+function viaConfirm(r){
+  if(r.dbl) return null;   // double confirm = TIDAK BOLEH confirm
+  if(r.id) return 'multi';
+  if(r.adaConfirm) return 'tombol';
+  return null;
+}
+
+// Apa yang bakal dilakukan ke baris ini
+// v2.13.0 urutan:
+//   1) DOUBLE CONFIRM -> WAJIB cek refund dulu. Refund = reject (kalau auto reject refund ON), bukan refund = dibiarkan manual.
+//      Ini berlaku walaupun gateway-nya lagi diblokir (bank gangguan).
+//   2) Refund (bukan double) -> reject
+//   3) Gateway diblokir -> reject
+//   4) Auto confirm
+function rencana(r){
+  if(r.dbl){
+    if(r.refund) return cfg.refundAuto ? {a:'reject', alasan:cfg.refundRemark, src:'refund'} : {a:'manual', why:'DOUBLE CONFIRM + REFUND (auto reject refund OFF)'};
+    if(!cfg.refundOn) return {a:'manual', why:'double confirm — bridge OFF, refund nggak bisa dicek'};
+    if(bridgeErr) return {a:'manual', why:'double confirm — bridge error, refund nggak bisa dicek'};
+    return {a:'manual', why:'double confirm — bukan refund'};
+  }
+  if(r.refund) return cfg.refundAuto ? {a:'reject', alasan:cfg.refundRemark, src:'refund'} : {a:'manual', why:'REFUND (auto reject refund OFF)'};
+  if(!r.gw) return {a:'manual', why:'gateway tidak dikenal'};
+  if(cfg.mode[r.gw]==='reject'){
+    if(!cfg.autoReject) return {a:'manual', why:'auto reject OFF'};
+    if(!alasanValid(cfg.remark)) return {a:'manual', why:OPSI_BO.length?'alasan reject nggak ada di BO':'alasan reject belum dimuat dari BO'};
+    return {a:'reject', alasan:cfg.remark, src:'gateway'};
+  }
+  if(!cfg.autoConfirm) return {a:'manual', why:'auto confirm OFF'};
+  // bridge nyala tapi error -> jangan confirm dulu, takutnya ada refund yang nggak kedeteksi
+  if(cfg.refundOn && bridgeErr) return {a:'manual', why:'bridge refund error'};
+  if(r.nominal==null || r.nominal<cfg.min || r.nominal>cfg.max) return {a:'manual', why:'di luar batas nominal'};
+  const via=viaConfirm(r);
+  // anti manual: lewat checkbox wajib ada PG di data-pgw
+  if(via==='multi' && (!r.pgw || r.pgw==='0')) return {a:'manual', why:'nggak ada PG (anti manual)'};
+  if(via) return {a:'confirm', via};
+  return {a:'manual', why:'belum ada tombol Confirm di BO'};
+}
+
+// ===== REFUND BRIDGE =====
+let REFUND_IDS = new Set(), bridgeErr = '', lastBoSig = '';
+const normTid = s => String(s||'').trim().split('-',1)[0].trim().split(/\s+/)[0].toUpperCase();
+function bacaDone(){
+  let o={}; try{ o=JSON.parse(localStorage.getItem(KEY_DONE)||'{}')||{}; }catch(e){ o={}; }
+  const batas=Date.now()-14*864e5; for(const k in o) if(o[k]<batas) delete o[k];
+  return o;
+}
+let DONE = bacaDone();
+function simpanDone(){ try{ localStorage.setItem(KEY_DONE, JSON.stringify(DONE)); }catch(e){} }
+async function fetchRefunds(){
+  const r=await fetch(BRIDGE+'/refunds',{headers:{'X-WD-Token':BRIDGE_TOKEN}, cache:'no-store'});
+  if(!r.ok) throw new Error('Bridge HTTP '+r.status);
+  const d=await r.json();
+  return new Set((d.refundIds||[]).map(normTid));
+}
+function semuaBoIds(){
+  const t=cariTabel(); if(!t) return [];
+  const k=kolom(t), out=new Set();
+  t.querySelectorAll('tbody tr').forEach(tr=>{
+    const c=tr.children[k.trx]; if(!c) return;
+    const id=normTid(c.innerText||c.textContent); if(id && id.length>=8) out.add(id);
+  });
+  return [...out];
+}
+async function bridgeSync(){
+  if(!cfg.refundOn){ REFUND_IDS=new Set(); bridgeErr=''; return; }
+  try{
+    const boIds=semuaBoIds(), sig=boIds.slice().sort().join('|');
+    if(sig!==lastBoSig){
+      const r=await fetch(BRIDGE+'/bo-ids',{method:'POST', headers:{'Content-Type':'application/json','X-WD-Token':BRIDGE_TOKEN}, body:JSON.stringify({boIds})});
+      if(!r.ok) throw new Error('BO publish HTTP '+r.status);
+      lastBoSig=sig;
+    }
+    REFUND_IDS=await fetchRefunds();
+    if(bridgeErr) log('info','Refund bridge tersambung lagi');
+    bridgeErr='';
+  }catch(e){
+    if(!bridgeErr) log('err','Refund bridge error', e.message+' (jalankan server lokal)');
+    REFUND_IDS=new Set(); bridgeErr=e.message||'error';
+  }
+  DONE=bacaDone();
+}
+function tandaiRefund(){
+  ROWS.forEach(r=>{ const id=normTid(r.trx); r.refund = !!id && REFUND_IDS.has(id) && !DONE[id]; });
+}
+
+// Confirm lewat tombol Confirm bawaan BO (dipakai baris yang nggak punya checkbox).
+// BO buka modal "Payment Type": Manual (data-value="0") atau Payment Gateway (data-value=nama PG).
+// Script SELALU pilih Payment Gateway. Kalau PG nggak ada di modal, modal ditutup & WD dibiarkan pending (nggak pernah Manual).
+// v2.12.1: kalau barisnya DOUBLE CONFIRM, nggak diklik sama sekali.
+async function confirmLewatTombol(key){
+  const el=ROWEL.get(key);
+  const btn=el && el.confirmBtn;
+  if(!btn || !btn.isConnected) return {ok:false, pesan:'tombol Confirm udah nggak ada (tabel ke-refresh)'};
+  if(el.tr && isDouble(el.tr)) return {ok:false, pesan:'baris DOUBLE CONFIRM — nggak di-confirm'};
+  const asliConfirm=window.confirm;
+  window.confirm=()=>true;
+  try{
+    if(window.jQuery) window.jQuery(btn).trigger('click'); else btn.click();
+    await sleep(1500);
+    const modal=[...document.querySelectorAll('.modal')].find(m=>!m.closest('#wdm-root') && vis(m) && m.querySelector('.choice'));
+    if(!modal) return {ok:false, pesan:'modal Payment Type nggak muncul — dibiarkan pending'};
+    const pg=[...modal.querySelectorAll('.choice')].find(a=>a.dataset.value && a.dataset.value!=='0' && !/manual/i.test(a.textContent));
+    if(!pg){
+      try{ window.jQuery && window.jQuery(modal).modal('hide'); }catch(e){}
+      return {ok:false, pesan:'nggak ada pilihan Payment Gateway di modal — dibiarkan pending (anti manual)'};
+    }
+    if(window.jQuery) window.jQuery(pg).trigger('click'); else pg.click();
+    await sleep(2000);
+    // kalau BO pakai popup SweetAlert buat "Are you sure", klik OK-nya
+    const ok=[...document.querySelectorAll('.swal2-confirm, .swal-button--confirm, .sweet-alert button.confirm')].find(b=>vis(b) && !b.closest('#wdm-root'));
+    if(ok){ ok.click(); await sleep(2000); }
+    return {ok:true, pesan:'via '+pg.textContent.trim()};
+  } finally {
+    setTimeout(()=>{ window.confirm=asliConfirm; }, 300);
+  }
+}
+
+// Penanda "udah diproses" dipisah per aksi ('confirm:<key>' / 'reject:<key>'),
+// jadi WD yang barusan di-confirm tetap bisa langsung di-reject kalau balik sebagai refund.
+const SUDAH = new Map();
+function sudahDiproses(id){
+  const t=SUDAH.get(id);
+  if(t && Date.now()-t<SUDAH_TTL_MS) return true;
+  if(t) SUDAH.delete(id);
+  return false;
+}
+
+// ===== REQUEST KE BO =====
+function urlMultiConfirm(){
+  const src=[...document.scripts].filter(s=>!s.src).map(s=>s.textContent).join('\n');
+  const m=src.match(/https?:\/\/[^'"\s]+\/multi_confirm/);
+  return m ? m[0] : location.origin + location.pathname.replace(/\/+$/,'') + '/multi_confirm';
+}
+function pgWithdrawAktif(){
+  try{ /* global enablePGAwithdraw */ return !!enablePGAwithdraw; }catch(e){ return true; }
+}
+// Confirm banyak lewat checkbox. SELALU kirim payment = PG dari data-pgw (semua baris di 1 request harus PG yang sama).
+// Kalau PG nggak jelas, request nggak dikirim sama sekali (anti manual).
+// v2.12.1: kalau ada baris DOUBLE CONFIRM, request nggak dikirim.
+async function confirmBanyak(rows){
+  if(rows.some(r=>r.dbl)) throw new Error('ada baris DOUBLE CONFIRM — nggak dikirim');
+  const pay=rows[0] && rows[0].pgw;
+  if(!pay || pay==='0' || rows.some(r=>r.pgw!==pay || r.type!=='2'))
+    throw new Error('PG nggak jelas — nggak dikirim (anti manual)');
+  if(!pgWithdrawAktif()) throw new Error('PG withdraw lagi nonaktif di BO — nggak dikirim (anti manual)');
+  const body=new URLSearchParams();
+  body.append('_token', csrf());
+  rows.forEach(r=>body.append('multi[]', r.id));
+  body.append('payment', pay);
+  const res=await fetch(urlMultiConfirm(),{
+    method:'POST', credentials:'include',
+    headers:{'Content-Type':'application/x-www-form-urlencoded; charset=UTF-8','X-Requested-With':'XMLHttpRequest'},
+    body: body.toString()
+  });
+  if(res.redirected && /login|signin/i.test(res.url)) throw new Error('sesi BO habis');
+  const d=await res.json().catch(()=>null);
+  if(!d) throw new Error('respon confirm bukan JSON (HTTP '+res.status+')');
+  return { ok: d.s==='success' || d.status==='success' || d.success===true, pesan: d.m || d.message || '' };
+}
+
+const RE_FIELD=/remark|reason|alasan|note|keterangan|ket/i;
+async function ambilForm(rejectUrl){
+  const url=absUrl(rejectUrl);
+  const r=await fetch(url,{credentials:'include', headers:{'X-Requested-With':'XMLHttpRequest'}});
+  if(r.redirected && /login|signin/i.test(r.url)) throw new Error('sesi BO habis');
+  if(!r.ok) throw new Error('form reject HTTP '+r.status);
+  const doc=new DOMParser().parseFromString(await r.text(),'text/html');
+  if(doc.querySelector('input[type=password]')) throw new Error('sesi BO habis');
+  const form=doc.querySelector('form[action*="/reject"]') || doc.querySelector('#reject_form') || doc.querySelector('form');
+  if(!form) throw new Error('form reject nggak ketemu');
+  const sel=form.querySelector('select[name="remark"]') || [...form.querySelectorAll('select[name]')].find(s=>RE_FIELD.test(s.name));
+  const isian=sel?null:(form.querySelector('textarea[name="remark"], input[name="remark"]')
+    || [...form.querySelectorAll('textarea[name], input[type=text][name]')].find(x=>RE_FIELD.test(x.name)));
+  const opsi=sel?[...sel.options].map(o=>({value:(o.value||'').trim(), text:(o.textContent||'').replace(/\s+/g,' ').trim()})).filter(o=>o.value):[];
+  const tombol=form.querySelector('button[type=submit][name], input[type=submit][name]');
+  return {
+    action: absUrl(form.getAttribute('action')||url),
+    token: (form.querySelector('input[name="_token"]')||{}).value || csrf(),
+    hidden: [...form.querySelectorAll('input[type=hidden][name]')].map(i=>[i.name,i.value]),
+    field: sel?sel.name:(isian?isian.name:'remark'),
+    bebas: !sel, opsi,
+    submit: tombol?[tombol.name, tombol.value||'REJECT']:['rejectDeposit','REJECT']
+  };
+}
+async function rejectSatu(rejectUrl, alasan){
+  const f=await ambilForm(rejectUrl);
+  if(!f.bebas && f.opsi.length) simpanOpsiBO(f.opsi.map(o=>o.value));
+  let remark;
+  if(f.bebas) remark=alasan;
+  else {
+    const o=f.opsi.find(x=>x.value===alasan) || f.opsi.find(x=>normTeks(x.value)===normTeks(alasan) || normTeks(x.text)===normTeks(alasan));
+    if(!o) return {ok:false, pesan:`alasan "${alasan}" nggak ada di form BO — pilih alasan lain`};
+    remark=o.value;
+  }
+  const body=new URLSearchParams();
+  f.hidden.forEach(([k,v])=>body.set(k,v));
+  if(f.token) body.set('_token', f.token);
+  body.set(f.field, remark);
+  body.set(f.submit[0], f.submit[1]);
+  const res=await fetch(f.action,{
+    method:'POST', credentials:'include',
+    headers:{'Content-Type':'application/x-www-form-urlencoded','X-Requested-With':'XMLHttpRequest'},
+    body: body.toString()
+  });
+  if(res.redirected && /login|signin/i.test(res.url)) return {ok:false, pesan:'sesi BO habis'};
+  if(!(res.headers.get('content-type')||'').includes('json')) return {ok:false, pesan:'respon bukan JSON (HTTP '+res.status+')'};
+  const out=await res.json().catch(()=>({}));
+  return { ok: res.ok && (out.s==='success'||out.status==='success'||out.success===true), pesan: out.m||out.message||'' };
+}
+// Ambil daftar alasan dari form reject BO, supaya dropdown cuma berisi alasan yang valid
+function simpanOpsiBO(list){
+  const baru=[...new Set(list.filter(Boolean))];
+  if(!baru.length) return false;
+  OPSI_T=Date.now();
+  try{ localStorage.setItem(KEY_OPSI, JSON.stringify({t:OPSI_T, list:baru})); }catch(e){}
+  if(baru.join('|')===OPSI_BO.join('|')){ if(typeof renderOpsiInfo==='function') renderOpsiInfo(); return false; }
+  OPSI_BO.length=0; OPSI_BO.push(...baru);
+  ['remark','doubleRemark','refundRemark','manualRemark'].forEach(k=>{
+    const m=OPSI_BO.find(x=>normTeks(x)===normTeks(cfg[k]));
+    if(m) cfg[k]=m;
+    else {
+      const ganti=OPSI_BO.find(x=>normTeks(x)===normTeks(DEF[k])) || OPSI_BO[0];
+      if(k!=='doubleRemark') log('info',`Alasan "${cfg[k]}" nggak ada di form BO`,`diganti ke "${ganti}"`);
+      cfg[k]=ganti;
+    }
+  });
+  saveCfg();
+  if(typeof isiRemark==='function' && $('#w-remark')) isiRemark();
+  return true;
+}
+let opsiJalan=false;
+// force=true: abaikan cache (tombol "Muat ulang dari BO"). Return pesan status.
+async function muatOpsiBO(force){
+  if(opsiJalan) return 'masih memuat…';
+  if(!force && OPSI_BO.length && Date.now()-OPSI_T<OPSI_TTL_MS) return '';
+  const r=ROWS.find(x=>x.rejectUrl);
+  if(!r) return 'belum ada WD pending — form reject BO belum bisa dibuka';
+  opsiJalan=true;
+  try{
+    const f=await ambilForm(r.rejectUrl);
+    if(f.bebas || !f.opsi.length) return 'form reject BO nggak punya pilihan alasan (isian bebas)';
+    const lama=OPSI_BO.length, berubah=simpanOpsiBO(f.opsi.map(o=>o.value));
+    if(berubah || force) log('info',`Alasan reject dimuat dari ${location.host} (${OPSI_BO.length})`, berubah&&lama?'daftar di BO berubah':'');
+    return `${OPSI_BO.length} alasan dimuat dari ${location.host}`;
+  }catch(e){
+    console.warn('[WDM] gagal muat alasan BO', e);
+    return 'gagal muat: '+e.message;
+  }finally{
+    opsiJalan=false;
+    if(typeof renderOpsiInfo==='function') renderOpsiInfo();
+  }
+}
+function klikSearch(){
+  const b=document.querySelector('#searchtransaction button[type="submit"]') || document.querySelector('button[type="submit"].btn-primary');
+  if(b) b.click();
+}
+
+// ===== WIN/LOSE + CEK SPORT MEMBER =====
+// Tanggal pakai WIB (UTC+7): range = kemarin WIB - hari ini WIB, ganti hari tepat jam 00:00 WIB. type 0 = All Games.
+// - Semua member WD pending dicek: kalau ada SPORT, detail tiketnya dibaca (sama kayak klik Turn Over di baris sport game)
+//   lalu dibikinin format "Hi team di bantu cek risky level" di tabel bawah WD Pending.
+// - Win/lose per betting type cuma ditampilkan di baris biru (WD >= 2 juta).
+const WL = new Map();          // playerId -> {st, tipe, total, to, adaSport, sport, t}
+const WL_TTL_MS = 60 * 1000;   // cache 1 menit per member
+const playerIdDari = key => {
+  const m = ANCHORS.get(key);
+  const h = (m && (m.href || (m.el && m.el.getAttribute('href')))) || '';
+  const x = h.match(/member_details\/([A-Za-z0-9]+)/);
+  return x ? x[1] : '';
+};
+// Tanggal versi WIB (UTC+7), nggak ikut jam komputer / GMT-4 BO
+function tglWIB(mundurHari = 0){
+  const d = new Date(Date.now() + 7 * 3600e3 - mundurHari * 864e5);
+  return d.getUTCFullYear() + '-' + pad(d.getUTCMonth() + 1) + '-' + pad(d.getUTCDate());
+}
+function rangeWL(){ return tglWIB(1) + ' - ' + tglWIB(0); }   // contoh: 2026-11-07 - 2026-11-08
+function fmtWL(n){
+  if(n == null) return '-';
+  const v = Math.round(n);
+  return (v > 0 ? '+' : v < 0 ? '-' : '') + (formatRibuan(Math.abs(v)) || '0');
+}
+const HDR_POST = {'Content-Type':'application/x-www-form-urlencoded; charset=UTF-8','X-Requested-With':'XMLHttpRequest'};
+function cekRes(res){
+  if(res.redirected && /login|signin/i.test(res.url)) throw new Error('sesi BO habis');
+  if(!res.ok) throw new Error('HTTP ' + res.status);
+}
+const selTeks = cells => [...cells].map(x => x.textContent.trim().replace(/\s+/g,' '));
+const teksRisk = (id, jenis) => 'Hi team di bantu cek risky level : \nID : ' + id + '\n' + (jenis && jenis.length ? jenis : ['SPORT']).join('\n');
+
+// v2.19.0: tiap BO beda alamat Game Statement. Dicoba berurutan, yang jalan diingat per domain.
+//   giga6 / portal-backoffice : /getGameStatement_new_v2/<id>
+//   ug-admin6                 : /getStatement/<id>
+const WL_PATHS = ['/getGameStatement_new_v2/', '/getStatement/'];
+const KEY_WLPATH = 'wdm_wl_path_' + location.host;
+async function postStatement(pid){
+  const body = new URLSearchParams({_token: csrf(), daterange: rangeWL(), type: '0', player_id: pid}).toString();
+  let simpan = ''; try{ simpan = localStorage.getItem(KEY_WLPATH) || ''; }catch(e){}
+  const urut = simpan && WL_PATHS.includes(simpan) ? [simpan, ...WL_PATHS.filter(x => x !== simpan)] : WL_PATHS;
+  let err404 = null;
+  for(const path of urut){
+    const res = await fetch(path + encodeURIComponent(pid), {method:'POST', credentials:'include', headers:HDR_POST, body});
+    if(res.status === 404 || res.status === 405){ err404 = res.status; continue; }
+    cekRes(res);
+    if(path !== simpan){ try{ localStorage.setItem(KEY_WLPATH, path); }catch(e){} }
+    return res.text();
+  }
+  throw new Error('Game Statement nggak ketemu di BO ini (HTTP ' + err404 + ')');
+}
+
+async function ambilWL(pid){
+  const doc = new DOMParser().parseFromString(await postStatement(pid), 'text/html');
+  const tipe = {};
+  let total = null, to = null, sportUrl = '', sumTo = 0;
+  doc.querySelectorAll('tr').forEach(tr => {
+    // baris TOTAL: di sebagian BO pakai <th>, bukan <td>
+    const semua = selTeks(tr.querySelectorAll('th,td')).filter(x => x !== '');
+    if(semua.length && /^total$/i.test(semua[0]) && semua.length >= 2){
+      total = angka(semua[semua.length - 1]);
+      if(semua.length >= 4) to = angka(semua[semua.length - 3]);
+      return;
+    }
+    const tds = tr.querySelectorAll('td'), c = selTeks(tds);
+    if(!c.length) return;
+    // kolom: # | Date | Betting Type | Turn Over | Win/Lose | Total Win/Lose
+    if(c.length < 6) return;
+    const v = angka(c[4]); if(v == null) return;
+    const nama = c[2].replace(/\s*games?$/i,'').toUpperCase() || '?';
+    tipe[nama] = (tipe[nama] || 0) + v;
+    sumTo += angka(c[3]) || 0;
+    // link Turn Over di baris sport: window.open(`...player_report_new_v2...`, ...) — pakai backtick
+    if(/sport/i.test(c[2]) && !sportUrl){
+      const a = tds[3] && tds[3].querySelector('a[onclick]');
+      const m = a && a.getAttribute('onclick').match(/window\.open\(\s*(['"`])(.+?)\1/);
+      if(m) sportUrl = m[2];
+    }
+  });
+  const adaSport = Object.keys(tipe).some(k => /SPORT/.test(k));
+  let sport = null;
+  if(adaSport){
+    if(sportUrl){
+      try{ sport = await ambilSport(sportUrl); }catch(e){ sport = {err: e.message, jenis: [], agent: '', list: [], status: {}}; }
+    } else sport = {err: 'link turnover sport nggak ketemu', jenis: [], agent: '', list: [], status: {}};
+  }
+  // kalau baris TOTAL nggak kebaca, hitung sendiri dari per betting type
+  if(total == null) total = Object.values(tipe).reduce((a, b) => a + b, 0);
+  if(to == null) to = sumTo;
+  return {tipe, total, to, adaSport, sport};
+}
+
+// Baca detail tiket sport (isi popup Turn Over). Halamannya ngambil data lewat POST ke URL yang sama.
+async function ambilSport(link){
+  const u = new URL(link, location.href);
+  const r1 = await fetch(u.href, {credentials:'include'});
+  cekRes(r1);
+  const page = new DOMParser().parseFromString(await r1.text(), 'text/html');
+  const s = [...page.scripts].filter(x => !x.src).map(x => x.textContent).join('\n');
+  const v = n => {
+    const m = s.match(new RegExp('\\b' + n + '\\s*=\\s*["\'`]([^"\'`]*)["\'`]'));
+    return m ? m[1] : (u.searchParams.get(n) || u.searchParams.get(n.replace(/^_/,'')) || '');
+  };
+  const body = new URLSearchParams({
+    _token: csrf(),
+    filter_date_start: v('_filter_date_start'), filter_date_end: v('_filter_date_end'),
+    player_agent_id: v('_player_agent_id'), category: v('_category'), provider: v('_provider'),
+    ticket_value: '', currency: v('_currency'), turnover: v('_turnover'),
+    player_game_id: v('_player_game_id'), market: v('_market'), _connection: v('_connection'),
+    _page: '1', rows: '', search_option: 'ticket_id', win_lose_status: '0', sort_by: '',
+    provider_option: '', order_by: 'created_at', order_dir: 'desc', server_search: ''
+  });
+  const r2 = await fetch(u.pathname, {method:'POST', credentials:'include', headers:HDR_POST, body:body.toString()});
+  cekRes(r2);
+  const doc = new DOMParser().parseFromString(await r2.text(), 'text/html');
+  let hSum = null, hTik = null, sum = null;
+  const list = [];
+  doc.querySelectorAll('tr').forEach(tr => {
+    const c = selTeks(tr.querySelectorAll('th,td'));
+    if(!c.length) return;
+    if(/game provider/i.test(c[0])) { hSum = c.map(x => x.toLowerCase()); return; }
+    if(c[0] === '#' && /information/i.test(c[1] || '')) { hTik = c.map(x => x.toLowerCase()); return; }
+    if(hSum && !hTik && !sum) { sum = c; return; }
+    if(hTik && /^\d+$/.test(c[0])){
+      const i = (re, def) => { const k = hTik.findIndex(t => re.test(t)); return k >= 0 ? k : def; };
+      const info = c[i(/information/,1)] || '';
+      list.push({
+        jenis: info.replace(/\s*Ticket\s*:.*$/i,'').trim(),          // contoh: SPORT - SBO-SPORTS
+        tiket: (info.match(/ticket\s*:\s*(\S+)/i) || [])[1] || '-',
+        jam: (info.match(/\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/) || [''])[0],
+        stake: angka(c[i(/^stake/,3)]),
+        status: (c[i(/^status/,6)] || '-').toUpperCase(),
+        menang: angka(String(c[i(/member win/,7)] || '').split(' ')[0])
+      });
+    }
+  });
+  const iS = (re, def) => { if(!hSum) return def; const k = hSum.findIndex(t => re.test(t)); return k >= 0 ? k : def; };
+  const status = {};
+  list.forEach(x => { status[x.status] = (status[x.status] || 0) + 1; });
+  return {
+    agent: v('_player_agent_id'),
+    jenis: [...new Set(list.map(x => x.jenis).filter(Boolean))],
+    tiket: sum ? angka(sum[iS(/total wager/,1)]) : list.length,
+    to: sum ? angka(sum[iS(/total turnover/,2)]) : null,
+    wl: sum ? angka(sum[iS(/^total winlose/, sum.length - 1)]) : null,
+    status, list
+  };
+}
+
+let wlJalan = false;
+async function cekWL(){
+  if(wlJalan) return;
+  wlJalan = true;
+  let berubah = false;
+  try{
+    // baris biru duluan, terus sisanya (buat cek sport semua member WD pending)
+    const urut = ROWS.slice().sort((a,b) => (warnaBaris(b)==='rw-blue') - (warnaBaris(a)==='rw-blue'));
+    const dicek = new Set();
+    for(const r of urut){
+      const pid = playerIdDari(r.key); if(!pid || dicek.has(pid)) continue;
+      dicek.add(pid);
+      const d = WL.get(pid);
+      if(d && Date.now() - d.t < WL_TTL_MS) continue;
+      if(!d) { WL.set(pid, {st:'load', t:0}); berubah = true; }
+      try{
+        const h = await ambilWL(pid);
+        if(h.adaSport && !(d && d.adaSport)) log('info', `Sport: ${r.user} (${(h.sport && h.sport.agent) || pid})`, ((h.sport && h.sport.jenis) || []).join(', ') || 'SPORT');
+        WL.set(pid, Object.assign({st:'ok', t:Date.now()}, h));
+      }catch(e){
+        WL.set(pid, {st:'err', pesan:e.message, t:Date.now()});
+        if(/sesi BO habis/.test(e.message)) break;
+      }
+      berubah = true;
+      await sleep(300);
+    }
+  } finally {
+    wlJalan = false;
+    if(berubah) renderPending();
+  }
+}
+
+function htmlSport(sp){
+  if(!sp) return '';
+  if(sp.err) return `<div class="wl" style="color:#f87171" title="${esc(sp.err)}">↳ detail sport gagal dimuat</div>`;
+  const st = Object.entries(sp.status).map(([k, n]) => n + ' ' + k).join(' · ') || '-';
+  const tip = sp.list.map(x => `#${x.tiket}  ${x.jam}  stake ${formatRibuan(Math.round(x.stake || 0))}  ${x.status}  ${fmtWL(x.menang)}`).join('\n')
+    + (sp.tiket && sp.list.length < sp.tiket ? `\n… cuma halaman 1 (${sp.list.length} dari ${sp.tiket} tiket)` : '');
+  return `<div class="wl" title="${esc(tip)}" style="cursor:help">↳ ${sp.tiket ?? sp.list.length} tiket · ${esc(st)}</div>`;
+}
+function htmlWL(r){
+  if(warnaBaris(r) !== 'rw-blue') return '';
+  const d = WL.get(playerIdDari(r.key));
+  if(!d || d.st === 'load') return '<div class="wl">cek win/lose…</div>';
+  if(d.st === 'err') return `<div class="wl" style="color:#f87171" title="${esc(d.pesan)}">win/lose gagal dimuat</div>`;
+  const w = n => `<b style="color:${n < 0 ? '#f87171' : '#4ade80'}">${fmtWL(n)}</b>`;
+  const per = Object.entries(d.tipe || {}).map(([k, v]) =>
+    `<div class="wl">${esc(k)} ${w(v)}</div>` + (/SPORT/.test(k) ? htmlSport(d.sport) : '')
+  ).join('');
+  return `<div title="Game Statement ${esc(rangeWL())} (WIB)">${per || '<div class="wl">belum ada taruhan</div>'}</div>`
+       + `<div class="wl">TOTAL ${w(d.total)}</div>`
+       + `<div class="wl" style="color:#a9a5d1">TO ${formatRibuan(Math.round(d.to)) || '0'}</div>`;
+}
+
+// Daftar member WD pending yang main sport -> format "Hi team di bantu cek risky level"
+let RISK_LIST = [];
+function daftarRisk(){
+  const seen = new Set(), out = [];
+  ROWS.forEach(r => {
+    const pid = playerIdDari(r.key); if(!pid || seen.has(pid)) return;
+    const d = WL.get(pid); if(!d || d.st !== 'ok' || !d.adaSport) return;
+    seen.add(pid);
+    const sp = d.sport || {};
+    const id = sp.agent || pid;
+    out.push({user: r.user, id, err: sp.err || '', teks: teksRisk(id, sp.jenis)});
+  });
+  return out;
+}
+function renderRisk(){
+  const body = $('#w-risk-body'); if(!body) return;
+  RISK_LIST = daftarRisk();
+  const belum = [...new Set(ROWS.map(r => playerIdDari(r.key)).filter(Boolean))].filter(p => { const d = WL.get(p); return !d || d.st === 'load'; }).length;
+  $('#w-risk-n').textContent = '(' + RISK_LIST.length + ')';
+  $('#w-risk-info').textContent = belum ? `masih ngecek ${belum} member…` : 'Game Statement ' + rangeWL() + ' (WIB)';
+  $('#w-risk-all').style.display = RISK_LIST.length > 1 ? '' : 'none';
+  body.innerHTML = RISK_LIST.length ? RISK_LIST.map((x, i) => `<tr>
+      <td style="vertical-align:top"><b>${esc(x.user)}</b><div class="hint" style="margin:2px 0 0">${esc(x.id)}</div></td>
+      <td><pre class="risk">${esc(x.teks)}</pre>${x.err ? `<div class="hint" style="color:#f87171">jenis sport nggak kebaca: ${esc(x.err)}</div>` : ''}</td>
+      <td style="vertical-align:top"><button class="btn sm ghost" data-copy="${i}">⧉ Copy</button></td></tr>`).join('')
+    : `<tr><td colspan="3" class="empty">${belum ? 'Lagi ngecek Game Statement member…' : 'Nggak ada member WD pending yang main sport'}</td></tr>`;
+}
+
+// ===== STYLE =====
+const css = document.createElement('style');
+css.textContent = `
+#wdm-root{position:fixed;inset:0;z-index:2147483000;display:grid;grid-template-columns:230px 1fr;background:#0b0a1a;color:#e9e7ff;font:13px/1.4 "Segoe UI",system-ui,sans-serif;text-align:left}
+#wdm-root *{box-sizing:border-box;font-family:inherit}
+#wdm-root.hide{display:none}
+#wdm-root .side{background:#100e24;border-right:1px solid #24204a;padding:16px 12px;display:flex;flex-direction:column;gap:4px;overflow:auto}
+#wdm-root .brand{display:flex;align-items:center;gap:10px;margin:0 4px 16px}
+#wdm-root .logo{width:38px;height:38px;border-radius:10px;background:linear-gradient(135deg,#a78bfa,#6d28d9);display:grid;place-items:center;font-size:20px}
+#wdm-root .brand b{font-size:15px;display:block}#wdm-root .brand small{color:#a9a5d1}
+#wdm-root .ver{font-size:10px;background:#2a2457;color:#c4b5fd;border-radius:6px;padding:1px 6px;margin-left:4px}
+#wdm-root .nav{display:flex;align-items:center;gap:12px;padding:10px 12px;border-radius:10px;cursor:pointer;color:#cfcbef;font-size:14px;user-select:none}
+#wdm-root .nav:hover{background:#1a1738}
+#wdm-root .nav.act{background:linear-gradient(90deg,#7c3aed,#6d28d9);color:#fff;box-shadow:0 0 18px rgba(124,58,237,.35)}
+#wdm-root .nav i{font-style:normal;width:20px;text-align:center}
+#wdm-root .cnt{margin-left:auto;background:#ef4444;color:#fff;border-radius:999px;font-size:11px;padding:1px 8px;font-weight:700}
+#wdm-root .foot{margin-top:auto;border:1px solid #2a2650;border-radius:12px;padding:12px;font-size:12px;color:#bcb8e0;line-height:1.7}
+#wdm-root .foot b{color:#4ade80}#wdm-root .foot b.off{color:#f87171}
+#wdm-root .main{overflow:auto;padding:16px 20px 24px}
+#wdm-root .top{display:flex;align-items:center;gap:10px;margin-bottom:14px;flex-wrap:wrap}
+#wdm-root .top h1{margin:0;font-size:22px;color:#fff}#wdm-root .top p{margin:2px 0 0;color:#a9a5d1}
+#wdm-root .grow{flex:1}
+#wdm-root .pill{border-radius:999px;padding:6px 14px;border:1px solid #2a2650;background:#14122c;color:#e9e7ff;font-weight:600;display:flex;align-items:center;gap:8px;font-size:13px}
+#wdm-root button.pill{cursor:pointer}
+#wdm-root .pill.run{border-color:#16a34a;color:#4ade80;background:#0f2a1a}
+#wdm-root .pill.upd-new{border-color:#f59e0b;color:#fbbf24;background:#2a1f0a;animation:wdmp 1.2s infinite}
+#wdm-root .pill.stop{border-color:#7f1d1d;color:#fca5a5;background:#2a0f14}
+#wdm-root .dot{width:9px;height:9px;border-radius:50%;background:currentColor;display:inline-block}
+#wdm-root .pill.run .dot{animation:wdmp 1.2s infinite}
+@keyframes wdmp{50%{opacity:.3}}
+#wdm-root .ib{width:34px;height:34px;border-radius:10px;border:1px solid #2a2650;background:#14122c;color:#e9e7ff;cursor:pointer;font-size:16px;line-height:1}
+#wdm-root .ib:hover{background:#1f1b40}
+#wdm-root .cards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:12px}
+#wdm-root .card{border-radius:14px;padding:14px;border:1.5px solid;display:flex;gap:12px;align-items:center;min-height:88px}
+#wdm-root .card .ic{font-size:22px;width:44px;height:44px;border-radius:50%;display:grid;place-items:center;border:2px solid currentColor;flex-shrink:0}
+#wdm-root .card .tx{flex:1;min-width:0}
+#wdm-root .card .t{font-weight:700;color:#fff}#wdm-root .card .v{font-size:24px;font-weight:800;line-height:1.15}#wdm-root .card .s{font-size:12px;color:#ddd}
+#wdm-root .c-g{border-color:#22c55e;background:linear-gradient(135deg,#0f2a1a,#0b160f);color:#4ade80}
+#wdm-root .c-r{border-color:#ef4444;background:linear-gradient(135deg,#2a0f14,#160a0c);color:#f87171}
+#wdm-root .c-a{border-color:#f59e0b;background:linear-gradient(135deg,#2a1f0a,#16110a);color:#fbbf24}
+#wdm-root .c-b{border-color:#22d3ee;background:linear-gradient(135deg,#0a2230,#0a131c);color:#67e8f9}
+#wdm-root .sw{position:relative;width:46px;height:26px;flex-shrink:0;cursor:pointer;align-self:flex-start}
+#wdm-root .sw input{opacity:0;width:0;height:0;position:absolute}
+#wdm-root .sw span{position:absolute;inset:0;border-radius:999px;background:#3a3660;transition:.2s}
+#wdm-root .sw span:before{content:"";position:absolute;width:20px;height:20px;left:3px;top:3px;border-radius:50%;background:#fff;transition:.2s}
+#wdm-root .sw input:checked+span{background:#22c55e}
+#wdm-root .sw input:checked+span:before{transform:translateX(20px)}
+#wdm-root .tabs{display:flex;gap:6px;background:#100e24;border:1px solid #24204a;border-radius:12px;padding:6px;margin-bottom:12px;flex-wrap:wrap}
+#wdm-root .tab{padding:8px 16px;border-radius:9px;cursor:pointer;color:#cfcbef;border:1px solid #2a2650;background:#14122c}
+#wdm-root .tab.act{background:#7c3aed;border-color:#7c3aed;color:#fff}
+#wdm-root .grid2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;margin-bottom:12px}
+#wdm-root .pnl{border-radius:14px;border:1.5px solid #2a2650;background:#121029;padding:14px}
+#wdm-root .pnl.g{border-color:#22c55e;box-shadow:0 0 16px rgba(34,197,94,.15)}
+#wdm-root .pnl.r{border-color:#ef4444;box-shadow:0 0 16px rgba(239,68,68,.15)}
+#wdm-root .ph{display:flex;align-items:center;gap:10px;margin-bottom:10px;padding-bottom:10px;border-bottom:1px solid #24204a;flex-wrap:wrap}
+#wdm-root .ph h3{margin:0;font-size:16px;color:#fff}#wdm-root .ph small{color:#a9a5d1}
+#wdm-root .tag{margin-left:auto;font-size:11px;border-radius:8px;padding:4px 8px;border:1px solid;white-space:nowrap}
+#wdm-root .tag.g{color:#4ade80;border-color:#22c55e}#wdm-root .tag.r{color:#f87171;border-color:#ef4444}
+#wdm-root .cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px}
+#wdm-root .lbl{font-weight:600;margin-bottom:6px;color:#fff}
+#wdm-root .hint{font-size:11px;color:#9a96c0;margin-top:6px}
+#wdm-root .gwbox{max-height:162px;overflow-y:auto;padding-right:4px}
+#wdm-root .gwbox::-webkit-scrollbar{width:6px}#wdm-root .gwbox::-webkit-scrollbar-thumb{background:#3a3660;border-radius:6px}
+#wdm-root .gw{display:flex;align-items:center;gap:10px;height:28px;margin-bottom:4px;padding:0 10px;border:1px solid #2a2650;border-radius:7px;background:#0f0d22;cursor:pointer;user-select:none}
+#wdm-root .gw input{accent-color:#8b5cf6;width:15px;height:15px;cursor:pointer}
+#wdm-root .gwbox.rj .gw input{accent-color:#ef4444}
+#wdm-root .empty{color:#7d79a8;font-style:italic;padding:8px;text-align:center}
+#wdm-root .inp{display:flex;border:1px solid #4c3fa0;border-radius:8px;overflow:hidden;margin-bottom:10px;background:#0f0d22}
+#wdm-root .inp span{padding:7px 10px;background:#1c1840;color:#c4b5fd}
+#wdm-root .inp input{flex:1;min-width:0;border:0;background:transparent;color:#fff;padding:7px 10px;font-size:14px;outline:none}
+#wdm-root select,#wdm-root input.txt{width:100%;background:#0f0d22;color:#fff;border:1px solid #4c3fa0;border-radius:8px;padding:7px 8px;font-size:12px;outline:none}
+#wdm-root .info{display:flex;gap:8px;border:1px solid #2a2650;border-radius:8px;padding:8px;margin-top:8px;font-size:12px;color:#cfcbef}
+#wdm-root .btn{width:100%;margin-top:10px;padding:9px;border-radius:9px;border:0;background:linear-gradient(90deg,#7c3aed,#6d28d9);color:#fff;font-weight:700;cursor:pointer;font-size:13px}
+#wdm-root .btn:hover{filter:brightness(1.1)}
+#wdm-root .btn:disabled{opacity:.4;cursor:not-allowed;filter:none}
+#wdm-root .btn.sm{width:auto;margin:0;padding:7px 14px}
+#wdm-root .btn.ghost{background:#14122c;border:1px solid #2a2650;color:#e9e7ff;font-weight:600}
+#wdm-root .btn.green{background:linear-gradient(90deg,#16a34a,#15803d)}
+#wdm-root .btn.red{background:linear-gradient(90deg,#dc2626,#b91c1c)}
+#wdm-root .ok-msg{color:#4ade80;font-size:12px;text-align:center;margin-top:6px;visibility:hidden}
+#wdm-root table{width:100%;border-collapse:collapse}
+#wdm-root th{text-align:left;font-weight:600;color:#fff;padding:7px 6px;border-bottom:1px solid #2a2650;white-space:nowrap}
+#wdm-root td{padding:7px 6px;border-bottom:1px solid #1d1a3a;vertical-align:middle;color:#e9e7ff}
+#wdm-root #w-pend-body tr{cursor:pointer}
+#wdm-root tr.rw-blue td{background:rgba(59,130,246,.20)}
+#wdm-root tr.rw-blue td:first-child{box-shadow:inset 4px 0 #3b82f6}
+#wdm-root tr.rw-red td{background:rgba(239,68,68,.24)}
+#wdm-root tr.rw-red td:first-child{box-shadow:inset 4px 0 #ef4444}
+#wdm-root tr.rw-yellow td{background:rgba(245,158,11,.13)}
+#wdm-root tr.rw-yellow td:first-child{box-shadow:inset 4px 0 #f59e0b}
+#wdm-root tr.sel td{background-image:linear-gradient(rgba(167,139,250,.22),rgba(167,139,250,.22))}
+#wdm-root tr:hover td{filter:brightness(1.15)}
+#wdm-root td.nom{text-align:right;font-weight:700;font-size:14px;color:#fff;white-space:nowrap;font-variant-numeric:tabular-nums}
+#wdm-root tr.rw-blue td.nom{color:#93c5fd}#wdm-root tr.rw-red td.nom{color:#fecaca}#wdm-root tr.rw-yellow td.nom{color:#fde68a}
+#wdm-root td.nom .wl{font-size:11px;font-weight:600;color:#cfcbef;margin-top:2px}
+#wdm-root i.bosw{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:middle}
+#wdm-root input.pick{width:16px;height:16px;accent-color:#8b5cf6;cursor:pointer;vertical-align:middle}
+#wdm-root .selbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;border:1px solid #2a2650;border-radius:10px;padding:10px;margin-bottom:10px;background:#0f0d22}
+#wdm-root .selbar select{width:auto;max-width:340px;flex:1;min-width:180px}
+#wdm-root .legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:#cfcbef;margin-bottom:10px}
+#wdm-root .legend span{display:flex;align-items:center;gap:6px}
+#wdm-root .legend i{width:14px;height:14px;border-radius:4px;display:inline-block}
+#wdm-root a.ulink{color:#a78bfa;text-decoration:none;font-weight:600;cursor:pointer}
+#wdm-root a.ulink:hover{text-decoration:underline;color:#c4b5fd}
+#wdm-root .bd{display:inline-block;font-size:11px;border-radius:6px;padding:2px 7px;font-weight:600;white-space:nowrap}
+#wdm-root .bd.pend{background:#3a2a06;color:#fbbf24;border:1px solid #a16207}
+#wdm-root .bd.dbl{background:#3b0d12;color:#fca5a5;border:1px solid #ef4444}
+#wdm-root .bd.pc{color:#4ade80;border:1px solid #166534}
+#wdm-root .bd.pr{color:#f87171;border:1px solid #991b1b}
+#wdm-root .bd.pm{color:#a9a5d1;border:1px solid #3a3660}
+#wdm-root .bd.sp{background:#0a2230;color:#67e8f9;border:1px solid #0891b2}
+#wdm-root pre.risk{margin:0;white-space:pre-wrap;word-break:break-word;font:12px/1.5 Consolas,"Courier New",monospace;color:#fff;background:#0f0d22;border:1px solid #2a2650;border-radius:8px;padding:8px 10px}
+#wdm-root .pg{display:flex;align-items:center;gap:6px;margin-top:10px;flex-wrap:wrap}
+#wdm-root .pg button{min-width:30px;height:30px;border-radius:7px;border:1px solid #2a2650;background:#14122c;color:#e9e7ff;cursor:pointer}
+#wdm-root .pg button.act{background:#7c3aed;border-color:#7c3aed}
+#wdm-root .pg select{width:auto}
+#wdm-root .lg{display:flex;gap:10px;padding:7px 4px;border-bottom:1px solid #1d1a3a;align-items:flex-start}
+#wdm-root .lg .tm{color:#a9a5d1;width:62px;flex-shrink:0}
+#wdm-root .lg .ico{width:20px;text-align:center;flex-shrink:0;font-weight:800}
+#wdm-root .lg .ok{color:#4ade80}#wdm-root .lg .rej{color:#f87171}#wdm-root .lg .err{color:#f87171}#wdm-root .lg .scan{color:#67e8f9}#wdm-root .lg .info{color:#a78bfa}
+#wdm-root .lg .sub{color:#a9a5d1;font-size:12px}
+#wdm-root .logbox{max-height:340px;overflow:auto}
+#wdm-root .view{display:none}#wdm-root .view.act{display:block}
+#wdm-root .rlist div{padding:8px 10px;border:1px solid #2a2650;border-radius:8px;margin-bottom:6px;cursor:pointer}
+#wdm-root .rlist div:hover{background:#1a1738}
+#wdm-root .rlist div.act{border-color:#ef4444;background:#2a0f14}
+#wdm-root .row{display:flex;align-items:center;gap:10px;margin-bottom:10px}
+#wdm-root .row label{width:220px;color:#cfcbef}
+#wdm-root .busy{opacity:.6;pointer-events:none}
+/* ===== ACCOUNT MANAGEMENT ===== */
+#wdm-root .pnl.am{border-color:#6d28d9;box-shadow:0 0 22px rgba(124,58,237,.25)}
+#wdm-root .am-search{display:flex;gap:10px;margin-bottom:8px}
+#wdm-root .am-lab{width:150px;flex-shrink:0;display:flex;align-items:center;justify-content:center;border-radius:10px;font-weight:700;font-size:14px;color:#fff;background:linear-gradient(90deg,#7c3aed,#6d28d9);box-shadow:0 0 14px rgba(124,58,237,.3)}
+#wdm-root .am-search .box{flex:1;display:flex;align-items:center;gap:8px;border:1px solid #6d5bd0;border-radius:10px;background:#0f0d22;padding:0 12px}
+#wdm-root .am-search input{flex:1;min-width:0;border:0;background:transparent;color:#fff;font-size:14px;padding:11px 0;outline:none}
+#wdm-root .am-search .btn{width:auto;margin:0;padding:0 28px;font-size:14px}
+#wdm-root .am-st{min-height:18px;font-size:12px;color:#a5d6a7;margin-bottom:6px}
+#wdm-root .am-empty{text-align:center;padding:28px 10px;color:#a9a5d1}
+#wdm-root .am-empty .big{font-size:46px;margin-bottom:6px}
+#wdm-root .am-empty b{display:block;color:#fff;font-size:17px;margin-bottom:4px}
+#wdm-root .am-box{border:1px solid #3b2f86;border-radius:12px;overflow:hidden;margin-top:12px}
+#wdm-root .am-box th{background:#1a1640;padding:10px}
+#wdm-root .am-box td{padding:9px 10px}
+#wdm-root .am-cap{display:flex;align-items:center;gap:8px;margin-top:14px;font-weight:600;color:#fff}
+#wdm-root #am-users tr{cursor:pointer}
+#wdm-root #am-users tr.on td{background:rgba(124,58,237,.22)}
+#wdm-root .cp{border:0;background:none;color:#a78bfa;cursor:pointer;font-size:14px;padding:0 4px}
+#wdm-root .cp:hover{color:#c4b5fd}
+#wdm-root .am-head{display:flex;align-items:center;gap:12px;flex-wrap:wrap;border:1px solid #2a2650;border-radius:12px;padding:12px;background:#0f0d22}
+#wdm-root .am-head .nm{font-size:17px;font-weight:800;color:#fff;display:flex;align-items:center;flex-wrap:wrap;gap:4px}
+#wdm-root .am-bal{display:inline-flex;align-items:center;gap:6px;margin-left:8px;padding:3px 12px;border-radius:999px;border:1px solid #a16207;background:#2a1f0a;color:#fbbf24;font-size:13px;font-weight:600;cursor:pointer;white-space:nowrap}
+#wdm-root .am-bal:hover{filter:brightness(1.15)}
+#wdm-root .am-bal b{color:#fff;font-size:15px;font-variant-numeric:tabular-nums}
+#wdm-root .am-bal small{color:#cfcbef;font-weight:500;font-size:11px}
+#wdm-root .am-bal.pos{border-color:#16a34a;background:#0f2a1a;color:#4ade80}
+#wdm-root .am-bal.err{border-color:#991b1b;background:#2a0f14;color:#f87171}
+#wdm-root .am-akun{display:inline-flex;align-items:center;gap:4px;margin-left:6px;cursor:pointer}
+#wdm-root .am-akun .bd{font-size:12px;padding:3px 9px}
+#wdm-root .bd.on{color:#4ade80;border:1px solid #166534}
+#wdm-root .bd.off{color:#f87171;border:1px solid #991b1b}
+#wdm-root .bd.lock{background:#3b0d12;color:#fca5a5;border:1px solid #ef4444}
+#wdm-root .am-act{display:flex;gap:4px;flex-wrap:wrap}
+#wdm-root .am-act button{padding:4px 9px;border-radius:6px;border:1px solid #2a2650;background:#14122c;color:#e9e7ff;cursor:pointer;font-size:11px;font-weight:600;white-space:nowrap}
+#wdm-root .am-act button:hover{background:#1f1b40}
+#wdm-root .am-form{border:1px solid #2a2650;border-radius:12px;padding:12px;margin-top:12px;background:#0f0d22}
+#wdm-root .am-modes{display:flex;gap:6px;margin-bottom:10px}
+#wdm-root .am-modes button{flex:1;padding:8px;border:1px solid #2a2650;border-radius:8px;background:#14122c;color:#cfcbef;cursor:pointer;font-weight:700}
+#wdm-root .am-modes button.act{background:#7c3aed;border-color:#7c3aed;color:#fff}
+#wdm-root .am-sec{display:none;gap:8px;align-items:flex-end;flex-wrap:wrap}
+#wdm-root .am-sec.act{display:flex}
+#wdm-root .am-f{display:flex;flex-direction:column;flex:1 1 150px;min-width:0}
+#wdm-root .am-f.wide{flex:2 1 260px}
+#wdm-root .am-f label{font-size:11px;color:#9a96c0;margin-bottom:3px}
+#wdm-root .am-f select,#wdm-root .am-f input{height:36px;width:100%;background:#0b0a1a;color:#fff;border:1px solid #4c3fa0;border-radius:8px;padding:0 8px;font-size:13px;outline:none}
+#wdm-root .am-up{text-transform:uppercase}
+#wdm-root .am-prov{flex:1 1 100%}
+#wdm-root .am-pgrp{margin-bottom:8px}
+#wdm-root .am-pgrp-h{font-size:11px;color:#9a96c0;margin-bottom:4px;font-weight:700}
+#wdm-root .am-chips{display:flex;flex-wrap:wrap;gap:6px}
+#wdm-root .am-chips button{height:32px;padding:0 14px;border:1px solid #4c3fa0;border-radius:8px;background:#0b0a1a;color:#cfcbef;cursor:pointer;font-size:12px;font-weight:700}
+#wdm-root .am-chips button:hover{background:#1f1b40}
+#wdm-root .am-chips button.act{background:#7c3aed;border-color:#7c3aed;color:#fff;box-shadow:0 0 10px rgba(124,58,237,.45)}
+#wdm-root .cs-bar{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+#wdm-root .cs-bar button{flex:1 1 0;min-width:120px;padding:9px 8px;border:0;border-radius:8px;color:#fff;font-weight:700;cursor:pointer;white-space:nowrap;font-size:12px}
+#wdm-root .cs-bar button:hover{filter:brightness(1.1)}
+#wdm-root .cs-bar button.dim{opacity:.45}
+#wdm-root .cs-sub{display:flex;gap:8px;align-items:center;margin-top:8px;border:1px solid #2a2650;border-radius:10px;padding:10px;background:#0f0d22}
+#wdm-root .cs-sub > input{flex:1;height:36px;background:#0b0a1a;color:#fff;border:1px solid #4c3fa0;border-radius:8px;padding:0 10px;font-size:13px;outline:none}
+#wdm-root .am-act button.del{border-color:#991b1b;color:#fca5a5}
+#wdm-root .am-go{height:36px}
+/* ===== ADJUST DEPOSIT ===== */
+#wdm-root .adj-sec{display:none}#wdm-root .adj-sec.act{display:block}
+#wdm-root textarea.adj-ta{width:100%;min-height:110px;background:#0b0a1a;color:#fff;border:1px solid #4c3fa0;border-radius:8px;padding:8px 10px;font:12px/1.5 Consolas,"Courier New",monospace;outline:none;resize:vertical}
+#wdm-root .adj-row{display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap;margin-top:8px}
+#wdm-root .adj-row .am-f input{height:36px;width:100%;background:#0b0a1a;color:#fff;border:1px solid #4c3fa0;border-radius:8px;padding:0 8px;font-size:13px;outline:none}
+#wdm-root td.ref{font:11px Consolas,"Courier New",monospace;color:#cfcbef;word-break:break-all}
+#wdm-root input.adj-in{width:100%;min-width:110px;height:30px;background:#0b0a1a;color:#fff;border:1px solid #3a3660;border-radius:6px;padding:0 7px;font-size:12px;outline:none}
+#wdm-root input.adj-in:focus{border-color:#8b5cf6}
+#wdm-root input.adj-in.num{text-align:right;font-weight:700;min-width:90px}
+#wdm-root input.adj-in.ref{font:11px Consolas,"Courier New",monospace;min-width:250px}
+#wdm-root input.adj-in.kosong{border-color:#ef4444;background:#2a0f14}
+#wdm-root input.adj-in.opsi{border-style:dashed}
+#wdm-root input.adj-in:disabled{opacity:.7;border-color:transparent;background:transparent}
+#wdm-root .bd.ok2{color:#4ade80;border:1px solid #166534}
+#wdm-root .bd.warn{color:#fbbf24;border:1px solid #a16207}
+#wdm-root .bd.run{color:#67e8f9;border:1px solid #0891b2}
+#wdm-root td.rek{white-space:nowrap;font-variant-numeric:tabular-nums}
+#wdm-root td.rek b{color:#fff;letter-spacing:.3px}
+#wdm-root td.saldo{font-variant-numeric:tabular-nums;font-weight:700;color:#fbbf24;white-space:nowrap}
+#wdm-fab{position:fixed;left:16px;bottom:16px;z-index:2147483000;display:none;align-items:center;gap:8px;padding:10px 16px;border-radius:999px;border:1px solid #6d28d9;background:#1a1640;color:#fff;font:600 13px "Segoe UI",sans-serif;cursor:pointer;box-shadow:0 4px 16px rgba(0,0,0,.4)}
+#wdm-fab .dot{width:9px;height:9px;border-radius:50%;background:#888;display:inline-block}
+#wdm-fab .dot.on{background:#22c55e}
+#wdm-toast{position:fixed;right:20px;bottom:20px;z-index:2147483001;background:#1a1640;color:#fff;border:1px solid #6d28d9;border-radius:10px;padding:10px 14px;font:13px "Segoe UI",sans-serif;display:none}
+@media (max-width:1200px){#wdm-root .cards{grid-template-columns:repeat(2,minmax(0,1fr))}#wdm-root .grid2{grid-template-columns:minmax(0,1fr)}}
+@media (max-width:760px){#wdm-root{grid-template-columns:1fr}#wdm-root .side{display:none}#wdm-root .cols{grid-template-columns:1fr}#wdm-root .am-lab{width:110px}}
+`;
+document.head.appendChild(css);
+
+// ===== HTML =====
+const root=document.createElement('div');
+root.id='wdm-root';
+root.innerHTML=`
+<aside class="side">
+  <div class="brand"><div class="logo">◈</div><div><b>WD Auto Manager <span class="ver">v${VERSI}</span></b><small>Backoffice Automation</small></div></div>
+  <div class="nav act" data-v="dashboard"><i>⌂</i>Dashboard</div>
+  <div class="nav" data-v="pending"><i>▤</i>WD Pending<span class="cnt" id="w-nav-cnt">0</span></div>
+  <div class="nav" data-v="account"><i>👥</i>Account Management</div>
+  <div class="nav" data-v="adjust"><i>💸</i>Adjust Dep / WD</div>
+  <div class="nav" data-v="log"><i>◷</i>Riwayat / Log</div>
+  <div class="nav" data-v="settings"><i>⚙</i>Pengaturan</div>
+  <div class="nav" data-v="reasons"><i>☰</i>Alasan Reject</div>
+  <div class="nav" data-v="stats"><i>▥</i>Statistik</div>
+  <div class="nav" data-v="help"><i>?</i>Bantuan</div>
+  <div class="foot"><b id="w-f-st">● Script Berhenti</b><br>Scan tiap: <span id="w-f-int"></span> detik<br>Terakhir: <span id="w-f-last">-</span></div>
+</aside>
+<main class="main">
+  <div class="top">
+    <div class="grow"><h1>Dashboard WD Management</h1><p>Auto Confirm / Reject Withdraw (Bank &amp; E-Wallet)</p></div>
+    <button class="pill stop" id="w-run" title="Klik untuk Start / Stop"><span class="dot"></span><span id="w-run-t">Stopped</span></button>
+    <span class="pill">Scan Berikutnya: <span id="w-next">-</span></span>
+    <button class="pill" id="w-upd" title="Cek versi terbaru di GitHub">⬆ <span id="w-upd-t">Update</span></button>
+    <button class="ib" id="w-min" title="Kecilkan (script tetap jalan)">—</button>
+    <button class="ib" id="w-close" title="Tutup dashboard (script tetap jalan)">✕</button>
+  </div>
+
+  <div class="tabs">
+    <div class="tab act" data-go="dashboard">⚙ Pengaturan Auto</div>
+    <div class="tab" data-go="pending">▤ WD Pending</div>
+    <div class="tab" data-go="account">👥 Account</div>
+    <div class="tab" data-go="adjust">💸 Adjust</div>
+    <div class="tab" data-go="log">◷ Log</div>
+    <div class="tab" data-go="reasons">☰ Alasan Reject</div>
+    <div class="tab" data-go="settings">⋯ Lainnya</div>
+  </div>
+
+  <section class="view act" data-view="dashboard">
+    <div class="cards">
+      <div class="card c-g"><div class="ic">✓</div><div class="tx"><div class="t">Auto Confirm</div><div class="v" id="w-c-on">ON</div><div class="s">Otomatis approve WD sesuai filter</div></div><label class="sw"><input type="checkbox" id="w-tg-c"><span></span></label></div>
+      <div class="card c-r"><div class="ic">✕</div><div class="tx"><div class="t">Auto Reject</div><div class="v" id="w-r-on">ON</div><div class="s">Otomatis reject WD gateway yang diblokir</div></div><label class="sw"><input type="checkbox" id="w-tg-r"><span></span></label></div>
+      <div class="card c-a" id="w-card-pend-box" style="cursor:pointer" title="Buka WD Pending"><div class="ic">◷</div><div class="tx"><div class="t">WD Pending</div><div class="v" id="w-card-pend">0</div><div class="s" id="w-card-dbl">Transaksi menunggu diproses</div></div><button class="ib" id="w-ref2" title="Refresh">⟳</button></div>
+      <div class="card c-b"><div class="ic">⛁</div><div class="tx"><div class="t">Total Hari Ini</div><div class="v" id="w-tot">0</div><div class="s"><span style="color:#4ade80">✓ <b id="w-tot-c">0</b> Confirm</span> &nbsp; <span style="color:#f87171">✕ <b id="w-tot-r">0</b> Reject</span></div></div></div>
+    </div>
+
+    <div class="grid2">
+      <div class="pnl g">
+        <div class="ph"><div><h3>Approval Gateway Configuration</h3><small>Konfigurasi otomatis konfirmasi (Auto Confirm) transaksi WD</small></div><span class="tag g">✓ Automatic Approval Criteria</span></div>
+        <div class="cols">
+          <div><div class="lbl">Pilih Gateway (Auto Confirm)</div><div class="gwbox" id="w-gw-c"></div><div class="hint">Hilangkan centang = gateway pindah ke Blokir (Auto Reject).</div></div>
+          <div>
+            <div class="lbl">Batas Nominal Otomatis</div>
+            <div class="hint" style="margin:0 0 4px">Minimum Threshold</div>
+            <div class="inp"><span>Rp</span><input id="w-min-in" inputmode="numeric"></div>
+            <div class="hint" style="margin:0 0 4px">Maximum Threshold</div>
+            <div class="inp"><span>Rp</span><input id="w-max-in" inputmode="numeric"></div>
+            <div class="hint">Di luar batas = dibiarkan pending (manual). WD <b style="color:#fca5a5">DOUBLE CONFIRM</b> nggak pernah di-confirm.</div>
+          </div>
+        </div>
+        <button class="btn" id="w-save-c">💾 Simpan Konfigurasi Auto Confirm</button>
+        <div class="ok-msg" id="w-msg-c">Tersimpan!</div>
+      </div>
+      <div class="pnl r">
+        <div class="ph"><div><h3>Exception &amp; Rejection Handling</h3><small>Gateway maintenance / offline otomatis di-reject</small></div><span class="tag r">✕ Automatic Exclusion Criteria</span></div>
+        <div class="cols">
+          <div><div class="lbl">Blokir Gateway (Maintenance / Offline)</div><div class="gwbox rj" id="w-gw-r"></div><div class="hint">Hilangkan centang = gateway normal lagi, balik ke Auto Confirm.</div></div>
+          <div>
+            <div class="lbl">Alasan Reject Default</div>
+            <select id="w-remark"></select>
+            <div class="info">ⓘ <span>Dipakai untuk WD dari gateway yang diblokir. WD <b style="color:#fca5a5">DOUBLE CONFIRM</b> nggak ikut.</span></div>
+          </div>
+        </div>
+        <div style="border-top:1px solid #24204a;margin-top:12px;padding-top:12px">
+          <div class="lbl" style="margin:0">🛡 WD <span style="color:#fca5a5">DOUBLE CONFIRM</span> = wajib cek Refund</div>
+          <div class="hint">Semua baris <b>Need Double Confirm</b> dicek ke Refund Bridge dulu, <b>walaupun gateway-nya lagi diblokir (bank gangguan)</b>.<br>
+          • Ada di daftar refund → di-reject pakai <b>Alasan Reject Refund</b> (kalau Auto reject refund ON).<br>
+          • Bukan refund / bridge OFF / bridge error → <b>dibiarkan pending (manual)</b>, nggak di-reject &amp; nggak di-confirm.</div>
+        </div>
+        <button class="btn" id="w-save-r">💾 Simpan Konfigurasi Auto Reject</button>
+        <div class="ok-msg" id="w-msg-r">Tersimpan!</div>
+      </div>
+    </div>
+
+    <div class="pnl r" id="w-refund-pnl" style="margin-bottom:12px">
+      <div class="ph"><div><h3>↩ Refund Bridge</h3><small id="w-rf-info">-</small></div><span class="grow"></span>
+        <button class="btn sm red" id="w-rf-now">Reject <span id="w-rf-n">0</span> refund sekarang</button></div>
+      <div class="cols">
+        <div>
+          <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px"><label class="sw" style="align-self:center"><input type="checkbox" id="w-rf-on"><span></span></label><div class="lbl" style="margin:0">Sambung ke bridge lokal</div></div>
+          <div style="display:flex;align-items:center;gap:10px"><label class="sw" style="align-self:center"><input type="checkbox" id="w-rf-auto"><span></span></label><div class="lbl" style="margin:0">Auto reject refund</div></div>
+          <div class="hint">WD yang ID-nya ada di daftar refund langsung di-reject (termasuk DOUBLE CONFIRM &amp; yang barusan di-confirm lalu balik jadi Need Double Confirm, walau gateway diblokir). Tiap reject dicek ulang ke bridge dulu. Kalau bridge error, auto confirm ditahan &amp; double confirm dibiarkan pending.</div>
+        </div>
+        <div><div class="lbl">Alasan Reject Refund</div><select id="w-rfremark"></select></div>
+      </div>
+    </div>
+
+    <div class="pnl">
+      <div class="ph"><h3>⚡ Activity Log <span style="color:#4ade80">(Live)</span></h3><span class="grow"></span><button class="btn sm ghost" id="w-clr">🗑 Bersihkan Log</button></div>
+      <div class="logbox" id="w-log"></div>
+    </div>
+  </section>
+
+  <section class="view" data-view="pending">
+    <div class="pnl" id="w-pend-pnl">
+      <div class="ph"><h3>◷ WD Pending <span style="color:#f87171" id="w-pend-n">(0)</span> <span style="color:#fff">· Total Rp <span id="w-pend-tot">0</span></span></h3><span class="grow"></span><button class="ib" id="w-ref" title="Refresh tabel">⟳</button><button class="btn sm" id="w-proc" title="Jalankan aturan auto sekali sekarang">▶ Proses Auto Sekarang</button></div>
+      <div class="legend" id="w-legend"></div>
+      <div class="selbar">
+        <b>Terpilih: <span id="w-sel-n">0</span></b><span style="color:#a9a5d1">· Rp <span id="w-sel-tot">0</span></span>
+        <button class="btn sm ghost" id="w-sel-clr">Batal pilih</button>
+        <span class="grow"></span>
+        <button class="btn sm green" id="w-sel-c">✓ Confirm Terpilih</button>
+        <select id="w-mremark" title="Alasan untuk Reject Terpilih"></select>
+        <button class="btn sm red" id="w-sel-r">✕ Reject Terpilih</button>
+      </div>
+      <div style="overflow-x:auto"><table><thead><tr><th style="width:30px"><input type="checkbox" class="pick" id="w-sel-all" title="Pilih semua di halaman ini"></th><th>Waktu</th><th>Username</th><th>Metode</th><th>No. Rekening</th><th style="text-align:right">Nominal</th><th>Status</th><th>Aksi Auto</th></tr></thead><tbody id="w-pend-body"></tbody></table></div>
+      <div class="pg"><span>Tampilkan</span><select id="w-per"><option>10</option><option>25</option><option>50</option></select><span class="grow"></span><span id="w-pg"></span></div>
+      <div class="hint">Klik baris / kotak centang untuk memilih. WD <b style="color:#fca5a5">REFUND</b> dan <b style="color:#fca5a5">DOUBLE CONFIRM</b> nggak bisa di-confirm. Double confirm cuma di-auto reject kalau ada di daftar <b style="color:#fca5a5">REFUND</b>. Baris <b style="color:#60a5fa">biru</b> nampilin win/lose per betting type member (Game Statement WIB, kemarin–hari ini). Badge <b style="color:#67e8f9">SPORT</b> = member ada taruhan sport.</div>
+    </div>
+
+    <div class="pnl" style="margin-top:12px">
+      <div class="ph"><div><h3>⚽ Cek Risky Level (Sport) <span style="color:#67e8f9" id="w-risk-n">(0)</span></h3><small id="w-risk-info">-</small></div><span class="grow"></span><button class="btn sm ghost" id="w-risk-all">⧉ Copy semua</button></div>
+      <div style="overflow-x:auto"><table><thead><tr><th style="width:170px">ID</th><th>Format</th><th style="width:90px"></th></tr></thead><tbody id="w-risk-body"></tbody></table></div>
+    </div>
+  </section>
+
+  <section class="view" data-view="account">
+    <div class="pnl am">
+      <div class="am-search">
+        <div class="am-lab">👤 Username</div>
+        <div class="box"><span>🔍</span><input id="am-q-user" placeholder="Cari username..." autocomplete="off"></div>
+        <button class="btn" type="button" data-go="user">🔍 Search</button>
+      </div>
+      <div class="am-search">
+        <div class="am-lab">🏦 Bank</div>
+        <div class="box"><span>🔍</span><input id="am-q-bank" placeholder="Cari nomor / nama rekening..." autocomplete="off"></div>
+        <button class="btn" type="button" data-go="bank">🔍 Search</button>
+      </div>
+      <div class="am-st" id="am-st"></div>
+
+      <div class="am-empty" id="am-empty">
+        <div class="big">👤🔍</div>
+        <b>Cari username untuk menampilkan data</b>
+        Cari lewat <b style="display:inline;font-size:inherit">Username</b> atau <b style="display:inline;font-size:inherit">Bank</b> (nomor / nama rekening). Bisa juga klik member di tabel bawah.
+      </div>
+
+      <div id="am-detail" style="display:none">
+        <div class="am-head">
+          <div>
+            <div class="nm"><span id="am-d-user">-</span> <button class="cp" id="am-d-ucp" title="Copy username">⧉</button><span class="am-bal" id="am-d-bal" title="Saldo member (klik untuk refresh)">💰 Saldo …</span><span class="am-akun" id="am-d-akun" title="Status & Suspend dari Account Listing (klik untuk refresh)"></span></div>
+            <div class="hint" style="margin:2px 0 0">Member ID <a class="ulink" id="am-d-mid" href="#" target="_blank" rel="noopener" title="Buka Member details (tab baru)">-</a> <button class="cp" id="am-d-mcp" title="Copy Member ID">⧉</button> · ID BO <b id="am-d-id" style="color:#e9e7ff">-</b> <button class="cp" id="am-d-cp" title="Copy ID BO">⧉</button> · Account Name: <b id="am-d-acc" style="color:#e9e7ff">-</b></div>
+          </div>
+          <span class="grow"></span>
+          <button class="btn sm ghost" id="am-open" type="button">↗ Member details</button>
+          <button class="btn sm ghost" id="am-reload" type="button">⟳ Muat ulang</button>
+        </div>
+
+        <div class="cs-bar" id="cs-bar">
+          <button type="button" data-cs="pass" style="background:#28a745">🔐 Reset Password</button>
+          <button type="button" data-cs="unsus" style="background:#ff9800">🔓 Buka Kunci</button>
+          <button type="button" data-cs="sus" style="background:#e53935">🔒 Kunci</button>
+          <button type="button" data-cs="pin" style="background:#2196f3">📌 Reset PIN</button>
+          <button type="button" data-cs="nama" style="background:#9c27b0">📝 Ganti Nama</button>
+          <button type="button" data-cs="set" style="background:#607d8b">⚙️ Pengaturan</button>
+        </div>
+        <div class="cs-sub" id="cs-nama-box" style="display:none">
+          <input id="cs-nama" class="am-up" placeholder="Ketik nama baru lalu ENTER..." autocomplete="off">
+          <button type="button" class="btn sm" id="cs-nama-go">Simpan</button>
+          <button type="button" class="btn sm ghost" id="cs-nama-x">Batal</button>
+        </div>
+        <div class="cs-sub" id="cs-set-box" style="display:none;flex-wrap:wrap">
+          <div class="am-f"><label>Password reset</label><input id="cs-pass" autocomplete="new-password"></div>
+          <div class="am-f"><label>Alasan Kunci (Suspend ON)</label><input id="cs-snote"></div>
+          <div class="am-f"><label>Alasan Buka Kunci (Suspend OFF)</label><input id="cs-unote"></div>
+          <button type="button" class="btn sm" id="cs-set-go" style="align-self:flex-end;height:36px">💾 Simpan</button>
+          <button type="button" class="btn sm ghost" id="cs-set-x" style="align-self:flex-end;height:36px">Tutup</button>
+        </div>
+
+        <div class="am-cap"><span>💳 Rekening terdaftar</span><span class="hint" style="margin:0" id="am-acc-info"></span><span class="grow"></span><button class="btn sm green" id="am-quick-add" type="button">➕ Tambah rekening</button></div>
+        <div class="am-box" style="margin-top:8px">
+          <table><thead><tr><th style="width:40px">#</th><th style="width:90px">Jenis</th><th id="am-acc-h">Bank / E-Wallet</th><th>Nomor</th><th>Nama</th><th>Status</th><th style="width:300px">Aksi</th></tr></thead><tbody id="am-acc-body"></tbody></table>
+        </div>
+
+        <div class="am-form">
+          <div class="am-modes" id="am-modes">
+            <button type="button" data-mode="add" class="act">➕ Tambah</button>
+            <button type="button" data-mode="swap">🔁 Ganti</button>
+            <button type="button" data-mode="fix">🛠 Perbaiki</button>
+          </div>
+          <div class="am-sec act" data-s="add">
+            <div class="am-f am-prov"><label>Pilih Bank / E-Wallet <b id="am-add-pick" style="color:#c4b5fd"></b></label><div id="am-add-chips"></div></div>
+            <div class="am-f"><label>Nomor rekening</label><input id="am-add-no" inputmode="numeric" autocomplete="off"></div>
+            <div class="am-f"><label>Nama rekening</label><input id="am-add-name" class="am-up" autocomplete="off"></div>
+            <button type="button" class="btn sm green am-go" id="am-add-go">➕ Tambah</button>
+          </div>
+          <div class="am-sec" data-s="swap">
+            <div class="am-f wide"><label>Rekening lama (akan di-Inactive)</label><select id="am-swap-old"></select></div>
+            <div class="am-f am-prov"><label>Bank / E-Wallet baru <b id="am-swap-pick" style="color:#c4b5fd"></b></label><div id="am-swap-chips"></div></div>
+            <div class="am-f"><label>Nomor rekening baru</label><input id="am-swap-no" inputmode="numeric" autocomplete="off"></div>
+            <div class="am-f"><label>Nama rekening</label><input id="am-swap-name" class="am-up" autocomplete="off"></div>
+            <button type="button" class="btn sm green am-go" id="am-swap-go">🔁 Ganti</button>
+          </div>
+          <div class="am-sec" data-s="fix">
+            <div class="am-f wide"><label>Rekening yang diperbaiki</label><select id="am-fix-old"></select></div>
+            <div class="am-f"><label>Nomor rekening yang benar</label><input id="am-fix-no" inputmode="numeric" autocomplete="off"></div>
+            <button type="button" class="btn sm green am-go" id="am-fix-go">🛠 Perbaiki</button>
+          </div>
+          <div class="hint">Klik tombol Bank / E-Wallet, isi nomor, lalu tekan Enter atau tombol hijau. Nomor yang sudah dipakai member lain otomatis ditolak.</div>
+        </div>
+      </div>
+
+      <div class="am-cap"><span id="am-list-t">Member WD pending</span><span class="grow"></span><button class="btn sm ghost" id="am-list-reset" type="button" style="display:none">✕ Tutup hasil cari</button></div>
+      <div class="am-box" style="margin-top:8px">
+        <table><thead><tr><th style="width:50px">#</th><th>Username</th><th>Member ID</th><th>Saldo</th><th>Status / Suspend</th><th style="width:90px"></th></tr></thead><tbody id="am-users"></tbody></table>
+      </div>
+    </div>
+  </section>
+
+  <section class="view" data-view="adjust">
+    <div class="pnl am">
+      <div class="ph"><div><h3>💸 Adjust Deposit / Withdrawal</h3><small>Isi form <b>Admin Deposit</b> / <b>Admin Withdrawal</b> BO otomatis, lalu transaksinya langsung di-<b>Confirm</b> di Instant Transaction</small></div><span class="grow"></span><span class="am-st" id="adj-st" style="margin:0"></span></div>
+      <div class="am-modes" id="adj-modes">
+        <button type="button" data-mode="biasa" class="act">📋 Deposit Biasa (paste &amp; filter)</button>
+        <button type="button" data-mode="manual">✍️ Manual Adjustment (Deposit)</button>
+        <button type="button" data-mode="wd">💳 Adjust Withdrawal</button>
+      </div>
+
+      <div class="adj-sec act" data-s="biasa">
+        <div class="am-f"><label>Paste baris transaksi (boleh banyak baris sekaligus)</label>
+          <textarea id="adj-paste" class="adj-ta" spellcheck="false" placeholder="2026-10-10 22:31:13	2026-10-10 22:31:48		2026-10-11 08:00:00	2026-10-11 08:00:49	keleng1	1t2xudx67557		01a12670-8b99-0356-4f87-c3e5557356dd		Failed	49,000	515	48,485	The promotion max limit has reached	qris	Agent"></textarea></div>
+        <div class="adj-row">
+          <div class="am-f"><label>Bank (wajib)</label><input id="adj-bank" class="am-up" autocomplete="off"></div>
+          <div class="am-f wide"><label>Reason (opsional)</label><input id="adj-reason" autocomplete="off" placeholder="kosongin aja kalau nggak perlu"></div>
+          <button type="button" class="btn sm am-go" id="adj-filter">🔍 Filter</button>
+          <button type="button" class="btn sm ghost am-go" id="adj-clear">✕ Bersihkan</button>
+        </div>
+        <div class="am-box">
+          <table><thead><tr><th style="width:30px"><input type="checkbox" class="pick" id="adj-all" title="Pilih semua"></th><th style="width:30px">#</th><th>Username (dipakai)</th><th>Kode</th><th style="text-align:right">Deposit Amount</th><th>Reference No</th><th>Status / Remark</th><th>Hasil</th></tr></thead><tbody id="adj-body"></tbody></table>
+        </div>
+        <button type="button" class="btn green" id="adj-go">✅ Submit &amp; Confirm <span id="adj-n">0</span> transaksi · Rp <span id="adj-tot">0</span></button>
+        <div class="hint"><b>Auto detect</b>: Username, Deposit Amount &amp; Reference No dikenali otomatis — urutan bebas, boleh pakai label (user: / ref: / amount:), boleh 1 transaksi dipecah per baris (pisahkan transaksi pakai baris kosong kalau perlu). Yang belum kebaca bisa diketik langsung di tabel (kotak merah = wajib, putus-putus = opsional). <b>Username</b> → dicari di Admin Deposit · <b>Sender Fund Account</b> = rekening pertama member · <b>Bank</b> = isian di atas · <b>Promotion</b> = No Promotion · <b>Deposit Amount</b> = angka pertama setelah status (mis. 49,000) · <b>Reference No</b> = kode transaksi (xxxxxxxx-xxxx-...). Setelah submit, transaksinya dicari di Instant Transaction lalu di-<b>Confirm</b>. Reference yang udah pernah di-submit otomatis ditolak biar nggak dobel.</div>
+      </div>
+
+      <div class="adj-sec" data-s="manual">
+        <div class="adj-row">
+          <div class="am-f"><label>Username / ID</label><input id="adj-m-id" autocomplete="off"></div>
+          <div class="am-f"><label>Jumlah Adjustment</label><input id="adj-m-amt" inputmode="numeric" autocomplete="off"></div>
+          <div class="am-f wide"><label>Reason (opsional)</label><input id="adj-m-reason" autocomplete="off"></div>
+          <button type="button" class="btn sm green am-go" id="adj-m-go">✅ Submit &amp; Confirm</button>
+        </div>
+        <div class="hint">Admin Deposit: centang <b>Adjustment</b> dulu → isi Jumlah Adjustment + Reason → Submit → Confirm di Instant Transaction.</div>
+      </div>
+
+      <div class="adj-sec" data-s="wd">
+        <div class="adj-row">
+          <div class="am-f"><label>Username / ID</label><input id="adj-w-id" autocomplete="off"></div>
+          <div class="am-f"><label>Wallet Type</label><select id="adj-w-wallet"><option value="0">Game</option><option value="1">Commission</option></select></div>
+          <div class="am-f"><label>Withdraw Amount</label><input id="adj-w-amt" inputmode="numeric" autocomplete="off"></div>
+          <div class="am-f wide"><label>Reason (opsional)</label><input id="adj-w-reason" autocomplete="off"></div>
+          <button type="button" class="btn sm red am-go" id="adj-w-go">✅ Submit &amp; Confirm</button>
+        </div>
+        <div class="hint">Admin Withdrawal: pilih Wallet Type → centang <b>Adjustment</b> → isi Withdraw Amount + Reason → Submit → Confirm di Instant Transaction. Saldo member dicek dulu, kalau kurang nggak dikirim.</div>
+      </div>
+
+      <div class="am-cap"><span>🕘 Riwayat Manual Adjustment &amp; Withdrawal (sesi ini)</span></div>
+      <div class="am-box" style="margin-top:8px"><table><thead><tr><th>Waktu</th><th>Jenis</th><th>Member</th><th style="text-align:right">Jumlah</th><th>Hasil</th></tr></thead><tbody id="adj-m-body"></tbody></table></div>
+    </div>
+  </section>
+
+  <section class="view" data-view="log">
+    <div class="pnl"><div class="ph"><h3>Riwayat / Log</h3><span class="grow"></span><button class="btn sm ghost" id="w-clr2">🗑 Bersihkan Log</button></div><div id="w-log-full"></div></div>
+  </section>
+
+  <section class="view" data-view="settings">
+    <div class="pnl">
+      <div class="ph"><h3>Pengaturan</h3></div>
+      <div class="row"><label>Interval scan (detik, 5–300)</label><input class="txt" style="width:120px" id="w-int" type="number" min="5" max="300"></div>
+      <div class="row"><label>Warna baris pending di tabel BO</label><input class="txt" style="width:220px" id="w-warna"><button class="btn sm ghost" id="w-warna-def">Default</button></div>
+      <div class="row"><label>Auto confirm baris double confirm</label><input type="checkbox" id="w-cdbl" disabled style="width:16px;height:16px;accent-color:#8b5cf6"><span class="hint" style="margin:0">Dikunci OFF: baris double confirm nggak pernah di-confirm (auto maupun manual). Cuma di-auto reject kalau REFUND.</span></div>
+      <button class="btn sm" id="w-save-s">💾 Simpan</button> <span class="ok-msg" id="w-msg-s">Tersimpan!</span>
+    </div>
+  </section>
+
+  <section class="view" data-view="reasons">
+    <div class="pnl"><div class="ph"><div><h3>Alasan Reject</h3><small>Diambil langsung dari form reject BO · klik untuk jadikan alasan default</small><div class="hint" id="w-opsi-info" style="margin:2px 0 0"></div></div><span class="grow"></span><button class="btn sm ghost" id="w-opsi-reload" type="button">⟳ Muat ulang dari BO</button></div><div class="rlist" id="w-rlist"></div></div>
+  </section>
+
+  <section class="view" data-view="stats">
+    <div class="pnl"><div class="ph"><h3>Statistik (31 hari terakhir)</h3></div>
+      <table><thead><tr><th>Tanggal</th><th>Confirm</th><th>Reject</th><th>Total</th></tr></thead><tbody id="w-stat"></tbody></table></div>
+  </section>
+
+  <section class="view" data-view="help">
+    <div class="pnl"><div class="ph"><h3>Bantuan</h3></div>
+      <div style="line-height:1.8;color:#cfcbef">
+      • Klik <b>Stopped / Running</b> di kanan atas untuk Start / Stop.<br>
+      • Tombol <b>⬆ Update</b>: cek versi terbaru di GitHub (otomatis dicek tiap halaman dibuka, tombolnya kedip kuning kalau ada versi baru). Klik → Tampermonkey nampilin halaman Install/Update.<br>
+      • Gateway cuma ada di salah satu kotak: <b>Auto Confirm</b> atau <b>Blokir (Auto Reject)</b>. Hilangkan centang untuk memindahkan.<br>
+      • Auto Confirm cuma memproses WD yang nominalnya di antara Min &amp; Max. Sisanya dibiarkan pending.<br>
+      • <b style="color:#4ade80">Anti Manual</b>: semua confirm SELALU lewat Payment Gateway (mis. qrishoki). Kalau PG-nya nggak kebaca, WD dibiarkan pending — nggak pernah dikirim sebagai Manual.<br>
+      • WD <b style="color:#f87171">DOUBLE CONFIRM</b> nggak pernah di-confirm (auto maupun Confirm Terpilih).<br>
+      • WD <b style="color:#f87171">DOUBLE CONFIRM</b> <b>wajib dicek ke Refund Bridge</b>, walaupun gateway-nya lagi diblokir (bank gangguan): kalau <b>refund</b> → di-reject pakai Alasan Reject Refund (Auto reject refund harus ON); kalau <b>bukan refund</b> / bridge OFF / bridge error → dibiarkan pending (manual).<br>
+      • Gateway yang diblokir di-reject semua (berapapun nominalnya) dengan alasan default, <b>kecuali</b> yang DOUBLE CONFIRM.<br>
+      • Menu <b>WD Pending</b>: centang WD lalu klik <b style="color:#4ade80">Confirm Terpilih</b> / <b style="color:#f87171">Reject Terpilih</b>. Kolom <b>No. Rekening</b> = rekening tujuan WD (klik ⧉ buat copy). Warna baris: <b style="color:#60a5fa">biru</b> = Rp 2.000.000 ke atas, <b style="color:#f87171">merah</b> = refund, <b style="color:#fbbf24">kuning</b> = pending biasa.<br>
+      • Baris <b style="color:#60a5fa">biru</b> otomatis nampilin win/lose per betting type + <b>TOTAL</b> + <b>TO</b> member dari Game Statement (tanggal WIB: kemarin – hari ini, ganti jam 00:00 WIB), di-cache 1 menit per member. Arahkan kursor ke "↳ x tiket" untuk detail tiket sport.<br>
+      • <b>Cek Risky Level (Sport)</b> di bawah WD Pending: semua member WD pending dicek, yang ada taruhan sport otomatis dibikinin format "Hi team di bantu cek risky level" (ID agent + jenis sport). Klik <b>Copy</b> buat salin.<br>
+      • <b>Account Management</b>: cari lewat baris <b>Username</b> atau baris <b>Bank</b> (nomor / nama rekening), atau klik member WD pending di tabel bawah. <b style="color:#fbbf24">💰 Saldo</b>, <b>Status</b> (On / Off) dan <b>Suspend</b> (No / Suspended) member muncul di samping username (diambil dari Account Listing, klik badge-nya untuk refresh). Bisa <b>Tambah</b>, <b>Ganti</b> (tambah yang baru lalu yang lama di-Inactive), <b>Perbaiki</b> nomor, Aktif / Nonaktif, dan <b>🗑 Delete</b> rekening. Bank / E-Wallet dipilih lewat tombol (yang QRIS nggak ditampilkan). Sebelum Tambah / Ganti, nomor dicek dulu: kalau <b style="color:#f87171">sudah terdaftar pada ID lain</b>, proses dibatalkan dan member itu ditampilkan. Setelah Tambah, data dibaca ulang — kalau rekening baru nggak masuk, statusnya Gagal dan rekening lama nggak dinonaktifkan. Nomor yang sama di provider beda (mis. DANA &amp; LINKAJA) tetap boleh di member yang sama. Tambah / Ganti / Perbaiki / Delete sekarang nunggu respon BO (bukan jeda tetap) dan tabel rekening di-refresh lewat ajax tanpa reload halaman. Tombol ⧉ di sebelah username / ID buat copy. <b>Member ID</b> (Agent ID dari Account Listing) bisa diklik untuk buka <b>Member details</b> di tab baru.<br>
+      • <b>💸 Adjust Deposit</b> → <b>Deposit Biasa</b>: paste baris transaksi (boleh banyak), klik <b>Filter</b>, cek tabelnya, lalu <b>Submit &amp; Confirm</b>. Username (kolom setelah tanggal) yang dimasukin ke Admin Deposit. Sender Fund Account = rekening pertama member, Bank = QRISHOKI (bisa diganti), Promotion dilewati, nominal &amp; Reference No dari baris yang di-paste. Setelah submit, transaksinya dicari di tabel Instant Transaction lalu otomatis di-<b>Confirm</b>. Reference yang udah pernah di-submit ditolak. <b>Manual Adjustment</b>: centang Adjustment dulu, baru isi jumlah + reason, submit, confirm. <b>Adjust Withdrawal</b>: Admin Withdrawal → Wallet Type → centang Adjustment → Withdraw Amount + Reason → submit → confirm.<br>
+      • Tombol <b>CS Tools</b> (Reset Password, Buka Kunci, Kunci, Reset PIN, Ganti Nama, Pengaturan) ada di bawah nama member. Semua jalan di belakang layar dan dicatat di Log. Account Listing-nya udah disiapin duluan pas member dipilih, jadi tombolnya langsung jalan.<br>
+      • <b>🔒 Kunci</b> = Status <b>Off</b> + Suspend <b>Suspended</b>. <b>🔓 Buka Kunci</b> = Status <b>On</b> + Suspend <b>No</b>. Sebelum jalan, Status &amp; Suspend member dicek dulu ke Account Listing (kalau udah sesuai, nggak diproses lagi). Sesudah simpan, dicek ulang — kalau Suspend di BO belum berubah, ditandai Gagal di Log.<br>
+      • Klik <b>username</b> di WD Pending untuk buka member details di tab baru.<br>
+      • Tombol <b>—</b> / <b>✕</b> cuma menyembunyikan dashboard; script tetap jalan. Buka lagi lewat tombol kiri bawah.<br>
+      • <b>Refund Bridge</b>: ID refund diambil dari server lokal (127.0.0.1:8765). Baris refund ditandai merah, nggak pernah di-confirm, dan langsung di-reject kalau Auto reject refund ON — termasuk WD DOUBLE CONFIRM dan yang barusan di-confirm lalu balik jadi Need Double Confirm.<br>
+      • Daftar alasan reject diambil langsung dari form reject BO <b>situs yang lagi dipakai</b> (disimpan per domain, dicek ulang tiap 10 menit, atau klik <b>Muat ulang dari BO</b> di menu Alasan Reject). Alasan bertanda ⚠ nggak ada di BO dan nggak bakal dipakai.<br>
+      • Urutan aturan: Double confirm (cek refund) → Refund → Gateway diblokir → Auto confirm.<br>
+      • Kalau sesi BO habis, script otomatis berhenti. Login ulang lalu Start lagi.
+      </div></div>
+  </section>
+</main>`;
+document.body.appendChild(root);
+
+const fab=document.createElement('div');
+fab.id='wdm-fab'; fab.innerHTML='<span class="dot" id="wdm-fab-dot"></span><span id="wdm-fab-t">WD Manager</span>';
+document.body.appendChild(fab);
+const toastEl=document.createElement('div'); toastEl.id='wdm-toast'; document.body.appendChild(toastEl);
+let toastT=null;
+function toast(t){ toastEl.textContent=t; toastEl.style.display='block'; clearTimeout(toastT); toastT=setTimeout(()=>toastEl.style.display='none',2500); }
+
+// ===== RENDER =====
+let ROWS=[], page=1;
+const PILIH=new Set();   // key baris yang dicentang
+let PAGE_KEYS=[];
+
+function renderGw(){
+  const box=mode=>{
+    const list=ALL_OPTS.filter(o=>cfg.mode[o.k]===mode);
+    return list.length ? list.map(o=>`<label class="gw"><input type="checkbox" data-gw="${esc(o.k)}" data-from="${mode}" checked>${esc(o.k)}</label>`).join('')
+      : `<div class="empty">${mode==='confirm'?'Semua gateway diblokir':'Tidak ada gateway diblokir'}</div>`;
+  };
+  $('#w-gw-c').innerHTML=box('confirm');
+  $('#w-gw-r').innerHTML=box('reject');
+}
+function onGwChange(e){
+  const t=e.target; if(!t.dataset.gw || t.checked) return;
+  const k=t.dataset.gw, ke=t.dataset.from==='confirm'?'reject':'confirm';
+  cfg.mode[k]=ke; saveCfg(); renderGw(); renderPending();
+  log('info', ke==='reject' ? `Gateway ${k} diblokir → Auto Reject (double confirm tetap cek refund)` : `Gateway ${k} normal → Auto Confirm`);
+}
+$('#w-gw-c').addEventListener('change', onGwChange);
+$('#w-gw-r').addEventListener('change', onGwChange);
+
+function isiSelect(sel, pilih){
+  sel.innerHTML='';
+  const list=daftarAlasan().slice();
+  if(!list.length){
+    const o=document.createElement('option');
+    o.value=pilih||''; o.textContent='⏳ Alasan belum dimuat dari BO'; o.selected=true;
+    sel.appendChild(o); return;
+  }
+  if(pilih && !list.includes(pilih)) list.unshift(pilih);
+  list.forEach(r=>{
+    const o=document.createElement('option');
+    const ok=alasanValid(r);
+    o.value=r; o.textContent=(ok?'':'⚠ ')+(r.length>60?r.slice(0,57)+'...':r); o.title=ok?r:r+' (nggak ada di form BO)';
+    if(r===pilih) o.selected=true;
+    sel.appendChild(o);
+  });
+}
+function isiRemark(){
+  isiSelect($('#w-remark'), cfg.remark);
+  isiSelect($('#w-rfremark'), cfg.refundRemark);
+  isiSelect($('#w-mremark'), cfg.manualRemark);
+  $('#w-rlist').innerHTML=OPSI_BO.length
+    ? OPSI_BO.map(r=>`<div data-r="${esc(r)}" class="${r===cfg.remark?'act':''}">${esc(r)}</div>`).join('')
+    : '<div class="empty" style="cursor:default;border:0">Belum ada alasan dari BO. Tunggu ada WD pending, lalu klik "Muat ulang dari BO".</div>';
+  renderOpsiInfo();
+}
+function renderOpsiInfo(){
+  const el=$('#w-opsi-info'); if(!el) return;
+  el.textContent = OPSI_BO.length
+    ? `${OPSI_BO.length} alasan dari ${location.host} · dimuat ${OPSI_T?tglKey(new Date(OPSI_T)).split('-').reverse().join('/')+' '+jam(new Date(OPSI_T)):'-'}`
+    : `Belum dimuat dari ${location.host}`;
+}
+$('#w-remark').addEventListener('change', e=>{ cfg.remark=e.target.value; saveCfg(); isiRemark(); renderPending(); });
+$('#w-rfremark').addEventListener('change', e=>{ cfg.refundRemark=e.target.value; saveCfg(); renderPending(); });
+$('#w-mremark').addEventListener('change', e=>{ cfg.manualRemark=e.target.value; saveCfg(); });
+$('#w-rf-on').addEventListener('change', async e=>{ cfg.refundOn=e.target.checked; saveCfg(); log('info','Refund bridge '+(cfg.refundOn?'ON':'OFF — double confirm nggak bisa dicek, dibiarkan pending')); await bridgeSync(); tandaiRefund(); renderPending(); renderRefund(); });
+$('#w-rf-auto').addEventListener('change', e=>{ cfg.refundAuto=e.target.checked; saveCfg(); renderPending(); renderRefund(); log('info','Auto reject refund '+(cfg.refundAuto?'ON':'OFF')); });
+function renderRefund(){
+  if(!$('#w-rf-on')) return;
+  $('#w-rf-on').checked=cfg.refundOn; $('#w-rf-auto').checked=cfg.refundAuto;
+  const n=ROWS.filter(r=>r.refund).length, nDblRf=ROWS.filter(r=>r.refund && r.dbl).length;
+  $('#w-rf-n').textContent=n;
+  $('#w-rf-now').style.display = n ? '' : 'none';
+  $('#w-rf-info').innerHTML = !cfg.refundOn ? 'Bridge dimatikan — double confirm nggak bisa dicek refund'
+    : bridgeErr ? `<span style="color:#f87171">Bridge error: ${esc(bridgeErr)} — jalankan server lokal</span>`
+    : `${REFUND_IDS.size} ID refund di bridge · <b style="color:#fca5a5">${n}</b> cocok di tabel BO`+(nDblRf?` (${nDblRf} double confirm)`:'');
+}
+$('#w-rlist').addEventListener('click', e=>{
+  const d=e.target.closest('[data-r]'); if(!d) return;
+  cfg.remark=d.dataset.r; saveCfg(); isiRemark(); toast('Alasan default diganti');
+});
+$('#w-opsi-reload').addEventListener('click', async e=>{
+  const b=e.currentTarget; b.classList.add('busy');
+  try{
+    if(!ROWS.some(x=>x.rejectUrl) && !isRunning){ ROWS=scan(); }
+    toast(await muatOpsiBO(true) || 'Alasan reject udah terbaru');
+  } finally { b.classList.remove('busy'); }
+});
+
+function renderToggle(){
+  $('#w-tg-c').checked=cfg.autoConfirm; $('#w-tg-r').checked=cfg.autoReject;
+  $('#w-c-on').textContent=cfg.autoConfirm?'ON':'OFF';
+  $('#w-r-on').textContent=cfg.autoReject?'ON':'OFF';
+}
+$('#w-tg-c').addEventListener('change', e=>{ cfg.autoConfirm=e.target.checked; saveCfg(); renderToggle(); renderPending(); log('info','Auto Confirm '+(cfg.autoConfirm?'ON':'OFF')); });
+$('#w-tg-r').addEventListener('change', e=>{ cfg.autoReject=e.target.checked; saveCfg(); renderToggle(); renderPending(); log('info','Auto Reject '+(cfg.autoReject?'ON':'OFF')); });
+
+function planBadge(p){
+  if(p.a==='confirm') return '<span class="bd pc">→ Confirm</span>';
+  if(p.a==='reject') return `<span class="bd pr" title="${esc(p.alasan||'')}">→ Reject${p.src==='refund'?' (refund)':''}</span>`;
+  return `<span class="bd pm" title="${esc(p.why)}">Manual · ${esc(p.why)}</span>`;
+}
+function jamSaja(w){ const m=String(w).match(/\d{1,2}:\d{2}(:\d{2})?/); return m?m[0]:w; }
+// Warna baris: refund = merah, >= 2 juta = biru, sisanya pending = kuning
+function warnaBaris(r){
+  if(r.refund) return 'rw-red';
+  if(r.nominal!=null && r.nominal>=BATAS_BIRU) return 'rw-blue';
+  return 'rw-yellow';
+}
+function badgeSport(r){
+  const d=WL.get(playerIdDari(r.key));
+  return d && d.st==='ok' && d.adaSport ? '<span class="bd sp">SPORT</span> ' : '';
+}
+
+function renderPending(){
+  const per=cfg.perPage, pages=Math.max(1,Math.ceil(ROWS.length/per));
+  if(page>pages) page=pages;
+  const slice=ROWS.slice((page-1)*per, page*per);
+  PAGE_KEYS=slice.map(r=>r.key);
+  const nDbl=ROWS.filter(r=>r.dbl).length, nDblRf=ROWS.filter(r=>r.dbl && r.refund).length;
+  $('#w-pend-n').textContent='('+ROWS.length+')';
+  $('#w-nav-cnt').textContent=ROWS.length;
+  $('#w-card-dbl').innerHTML = nDbl ? `<span style="color:#fca5a5">${nDbl} double confirm · ${nDblRf} refund</span>` : 'Transaksi menunggu diproses';
+
+  const grup=w=>{ const l=ROWS.filter(r=>warnaBaris(r)===w); return {n:l.length, t:l.reduce((s,r)=>s+(r.nominal||0),0)}; };
+  const B=grup('rw-blue'), M=grup('rw-red'), K=grup('rw-yellow');
+  const rp=v=>'Rp '+(formatRibuan(v)||'0');
+  const totAll=B.t+M.t+K.t;
+  $('#w-pend-tot').textContent=formatRibuan(totAll)||'0';
+  $('#w-card-pend').innerHTML=`${ROWS.length} <span style="font-size:13px;font-weight:600;color:#fde68a">${rp(totAll)}</span>`;
+  $('#w-legend').innerHTML=
+    `<span><i style="background:#3b82f6"></i>≥ ${rp(BATAS_BIRU)}: <b>${B.n}</b> · ${rp(B.t)}</span>`+
+    `<span><i style="background:#ef4444"></i>Refund: <b>${M.n}</b> · ${rp(M.t)}</span>`+
+    `<span><i style="background:#f59e0b"></i>Pending: <b>${K.n}</b> · ${rp(K.t)}</span>`;
+
+  $('#w-pend-body').innerHTML = slice.length ? slice.map(r=>{
+    const dipilih=PILIH.has(r.key);
+    const u = ANCHORS.has(r.key) ? `<a class="ulink" data-key="${esc(r.key)}" title="Buka member details (tab baru)">${esc(r.user||'-')}</a>` : esc(r.user||'-');
+    return `<tr class="${warnaBaris(r)}${dipilih?' sel':''}" data-key="${esc(r.key)}">
+      <td><input type="checkbox" class="pick" data-key="${esc(r.key)}" ${dipilih?'checked':''}></td>
+      <td>${esc(jamSaja(r.waktu))}</td><td>${u}</td>
+      <td title="${esc(r.metodeTxt)}">${esc(r.gw || r.metodeTxt.slice(0,20) || '-')}</td>
+      <td class="rek">${r.rek?`<b>${esc(r.rek)}</b> <button class="cp" data-cp="${esc(r.rek)}" title="Copy nomor rekening">⧉</button>`:'<span style="color:#7d79a8">-</span>'}${r.rekNama?`<div class="hint" style="margin:1px 0 0">${esc(r.rekNama)}</div>`:''}</td>
+      <td class="nom">Rp ${r.nominal==null?'-':formatRibuan(r.nominal)}${htmlWL(r)}</td>
+      <td>${r.bo?`<i class="bosw" title="Warna di BO: ${r.bo}" style="background:${r.bo==='kuning'?'rgb(252,172,68)':'rgb(214,216,219)'}"></i>`:''}${r.refund?'<span class="bd dbl" style="background:#c62828;color:#fff">REFUND</span> ':''}${r.dbl?'<span class="bd dbl">DOUBLE CONFIRM</span> ':''}${badgeSport(r)}<span class="bd pend" title="${esc(r.statusTxt)}">${esc((r.statusTxt||'Pending').slice(0,24))}</span></td>
+      <td>${planBadge(rencana(r))}</td></tr>`;
+  }).join('') : '<tr><td colspan="8" class="empty">Nggak ada WD pending</td></tr>';
+
+  const s=Math.max(1,Math.min(page-2,pages-4)), e=Math.min(pages,s+4);
+  let h=`<button data-p="${page-1}" ${page<=1?'disabled':''}>‹</button>`;
+  for(let i=s;i<=e;i++) h+=`<button data-p="${i}" class="${i===page?'act':''}">${i}</button>`;
+  h+=`<button data-p="${page+1}" ${page>=pages?'disabled':''}>›</button>`;
+  $('#w-pg').innerHTML=h;
+  renderPilih();
+  renderRisk();
+  if(typeof amRenderUsers==='function') amRenderUsers();
+}
+function renderPilih(){
+  const dipilih=ROWS.filter(r=>PILIH.has(r.key));
+  $('#w-sel-n').textContent=dipilih.length;
+  $('#w-sel-tot').textContent=formatRibuan(dipilih.reduce((s,r)=>s+(r.nominal||0),0))||'0';
+  $('#w-sel-c').disabled=!dipilih.length;
+  $('#w-sel-r').disabled=!dipilih.length;
+  const all=$('#w-sel-all'), n=PAGE_KEYS.filter(k=>PILIH.has(k)).length;
+  all.checked = PAGE_KEYS.length>0 && n===PAGE_KEYS.length;
+  all.indeterminate = n>0 && n<PAGE_KEYS.length;
+}
+function rapikanPilih(){
+  const ada=new Set(ROWS.map(r=>r.key));
+  [...PILIH].forEach(k=>{ if(!ada.has(k)) PILIH.delete(k); });
+}
+$('#w-pg').addEventListener('click', e=>{ const b=e.target.closest('button[data-p]'); if(!b||b.disabled) return; page=+b.dataset.p; renderPending(); });
+$('#w-per').addEventListener('change', e=>{ cfg.perPage=+e.target.value; saveCfg(); page=1; renderPending(); });
+$('#w-sel-all').addEventListener('change', e=>{
+  PAGE_KEYS.forEach(k=>e.target.checked?PILIH.add(k):PILIH.delete(k));
+  renderPending();
+});
+$('#w-sel-clr').addEventListener('click', ()=>{ PILIH.clear(); renderPending(); });
+
+// Copy format risky level
+$('#w-risk-body').addEventListener('click', async e=>{
+  const b=e.target.closest('button[data-copy]'); if(!b) return;
+  const x=RISK_LIST[+b.dataset.copy]; if(!x) return;
+  await salin(x.teks);
+  b.textContent='✓ Tercopy'; setTimeout(()=>{ b.textContent='⧉ Copy'; },1500);
+});
+$('#w-risk-all').addEventListener('click', async ()=>{
+  if(!RISK_LIST.length) return;
+  await salin(RISK_LIST.map(x=>x.teks).join('\n\n'));
+  toast(RISK_LIST.length+' format tercopy');
+});
+
+// klik username -> member details di tab baru; klik baris -> centang / batal centang
+$('#w-pend-body').addEventListener('click', async e=>{
+  const cp=e.target.closest('[data-cp]');
+  if(cp){ e.stopPropagation(); await salin(cp.dataset.cp); toast('Nomor rekening tercopy: '+cp.dataset.cp); return; }
+  const a=e.target.closest('a.ulink');
+  if(a){
+    e.preventDefault();
+    const m=ANCHORS.get(a.dataset.key);
+    if(m && m.href){ window.open(m.href,'_blank'); return; }
+    if(m && m.el && m.el.isConnected){ m.el.setAttribute('target','_blank'); m.el.click(); return; }
+    toast('Link member nggak ketemu, klik Refresh dulu');
+    return;
+  }
+  if(e.target.closest('input.pick')) return; // ditangani event change
+  const tr=e.target.closest('tr[data-key]'); if(!tr) return;
+  const k=tr.dataset.key;
+  PILIH.has(k)?PILIH.delete(k):PILIH.add(k);
+  renderPending();
+});
+$('#w-pend-body').addEventListener('change', e=>{
+  const c=e.target.closest('input.pick'); if(!c) return;
+  c.checked?PILIH.add(c.dataset.key):PILIH.delete(c.dataset.key);
+  renderPending();
+});
+
+const LOG_IC={ok:'✓',rej:'✕',err:'!',scan:'⟳',info:'ⓘ'};
+function htmlLog(list){
+  return list.length ? list.map(l=>`<div class="lg"><span class="tm">${jam(new Date(l.t))}</span><span class="ico ${l.tipe}">${LOG_IC[l.tipe]||'•'}</span><div><span class="${l.tipe==='err'?'err':''}">${esc(l.teks)}</span>${l.sub?`<div class="sub">${esc(l.sub)}</div>`:''}</div></div>`).join('')
+    : '<div class="empty">Log kosong</div>';
+}
+function renderLog(){
+  if(!$('#w-log')) return;
+  $('#w-log').innerHTML=htmlLog(LOGS.slice(0,30));
+  $('#w-log-full').innerHTML=htmlLog(LOGS);
+}
+function clearLog(){ LOGS=[]; try{ localStorage.setItem(KEY_LOG,'[]'); }catch(e){} renderLog(); }
+$('#w-clr').addEventListener('click', clearLog);
+$('#w-clr2').addEventListener('click', clearLog);
+
+function renderStat(){
+  if(!$('#w-tot')) return;
+  const t=STAT[tglKey()]||{c:0,r:0};
+  $('#w-tot').textContent=t.c+t.r; $('#w-tot-c').textContent=t.c; $('#w-tot-r').textContent=t.r;
+  const keys=Object.keys(STAT).sort().reverse();
+  $('#w-stat').innerHTML = keys.length ? keys.map(k=>`<tr><td>${k}</td><td style="color:#4ade80">${STAT[k].c}</td><td style="color:#f87171">${STAT[k].r}</td><td>${STAT[k].c+STAT[k].r}</td></tr>`).join('')
+    : '<tr><td colspan="4" class="empty">Belum ada data</td></tr>';
+}
+
+// ===== NAVIGASI =====
+function bukaView(v){
+  root.querySelectorAll('.view').forEach(s=>s.classList.toggle('act', s.dataset.view===v));
+  root.querySelectorAll('.nav').forEach(n=>n.classList.toggle('act', n.dataset.v===v));
+  root.querySelectorAll('.tab').forEach(t=>t.classList.toggle('act', t.dataset.go===v));
+  if(v==='adjust'){ setTimeout(()=>{ const q=$('#adj-paste'); if(q && !ADJ_ROWS.length) q.focus(); }, 50); }
+  if(v==='account'){ setTimeout(()=>{ const q=$('#am-q-user'); if(q && !am.id) q.focus(); }, 50); amIsiAgent(); }
+}
+root.querySelectorAll('.nav').forEach(n=>n.addEventListener('click',()=>bukaView(n.dataset.v)));
+root.querySelectorAll('.tab').forEach(t=>t.addEventListener('click',()=>bukaView(t.dataset.go)));
+$('#w-card-pend-box').addEventListener('click', e=>{ if(e.target.closest('button')) return; bukaView('pending'); });
+
+function sembunyi(){ root.classList.add('hide'); fab.style.display='flex'; }
+$('#w-min').addEventListener('click', sembunyi);
+$('#w-close').addEventListener('click', sembunyi);
+fab.addEventListener('click', ()=>{ root.classList.remove('hide'); fab.style.display='none'; });
+
+// ===== INPUT NOMINAL & SIMPAN =====
+['#w-min-in','#w-max-in'].forEach(id=>{
+  const el=$(id);
+  el.addEventListener('input', function(){
+    const pos=this.selectionStart, before=this.value.length;
+    this.value=formatRibuan(this.value);
+    const d=this.value.length-before; this.setSelectionRange(pos+d,pos+d);
+  });
+});
+function flash(id){ const m=$(id); m.style.visibility='visible'; setTimeout(()=>m.style.visibility='hidden',1500); }
+$('#w-save-c').addEventListener('click', ()=>{
+  const mn=unformat($('#w-min-in').value), mx=unformat($('#w-max-in').value);
+  if(mx && mn>mx){ toast('Min nggak boleh lebih besar dari Max'); return; }
+  cfg.min=mn; cfg.max=mx; saveCfg(); renderPending(); flash('#w-msg-c');
+  log('info',`Batas nominal: Rp ${formatRibuan(mn)} – Rp ${formatRibuan(mx)}`);
+});
+$('#w-save-r').addEventListener('click', ()=>{ cfg.remark=$('#w-remark').value; saveCfg(); isiRemark(); flash('#w-msg-r'); });
+$('#w-warna-def').addEventListener('click', ()=>{ $('#w-warna').value=WARNA_DEFAULT; });
+$('#w-save-s').addEventListener('click', ()=>{
+  cfg.interval=Math.max(5,Math.min(300,parseInt($('#w-int').value)||10));
+  cfg.warna=$('#w-warna').value.trim()||WARNA_DEFAULT;
+  cfg.autoDouble=false;   // dikunci OFF
+  saveCfg(); isiSettings(); renderPending(); flash('#w-msg-s');
+  if(scriptActive) jadwal();
+});
+function isiSettings(){
+  $('#w-min-in').value=formatRibuan(cfg.min); $('#w-max-in').value=formatRibuan(cfg.max);
+  $('#w-int').value=cfg.interval; $('#w-warna').value=cfg.warna; $('#w-cdbl').checked=false;
+  $('#w-per').value=String(cfg.perPage); $('#w-f-int').textContent=cfg.interval;
+}
+
+// ==========================================================
+// 👥 ACCOUNT MANAGEMENT (Bank Helper)
+// - Cari username / rekening lewat /account_listing.
+// - Saldo, Status (On/Off) & Suspend (No/Suspended) member diambil dari Account Listing.
+//   Kolom Status & Suspend di BO isinya <span id="status_<id>_display">On</span> + <select> tersembunyi,
+//   jadi yang dibaca span _display-nya (bukan teks seluruh sel).
+// - Data rekening dibaca & diubah lewat halaman /member_details/<id> (iframe tersembunyi),
+//   jadi semua jalan dari dashboard tanpa pindah halaman.
+// ==========================================================
+const AM_LABEL = {5:'Bank', 7:'E-Wallet', 6:'Pulsa'};
+const AM_METHODS = [5, 7, 6];
+const AM_PKEY = 'wdm_am_providers';
+const AM_LIST_PATH = '/account_listing';
+const am = { frame:null, id:null, user:'', providers:[], loaded:false, running:false, loading:false, mode:'add', hasil:null, q:'', cs:null, csBusy:false, pick:{add:null, swap:null}, saldo:null };
+const SALDO = new Map();   // id member -> {bal, ref, sts, sus, t} (cache dari hasil Account Listing)
+
+// Status: On / Off  ·  Suspend: No / Suspended
+const amOn  = s => /^(on|active|aktif|1)$/i.test(String(s||'').trim());
+const amSus = s => /^(suspended|suspend|yes|1)$/i.test(String(s||'').trim());
+function htmlAkun(x){
+  if(!x || (!x.sts && !x.sus)) return '';
+  const on=amOn(x.sts), sus=amSus(x.sus);
+  return `<span class="bd ${on?'on':'off'}" title="Status">${on?'●':'○'} Status ${esc(x.sts||'-')}</span> `
+       + `<span class="bd ${sus?'lock':'on'}" title="Suspend">${sus?'🔒':'🔓'} ${sus?'Suspended':'Suspend '+esc(x.sus||'No')}</span>`;
+}
+
+async function amWait(fn, timeout=10000){
+  const t=Date.now();
+  while(Date.now()-t<timeout){
+    let v=null; try{ v=fn(); }catch(e){ v=null; }
+    if(v) return v;
+    await sleep(100);
+  }
+  return null;
+}
+function amIframe(src){
+  const f=document.createElement('iframe');
+  f.setAttribute('aria-hidden','true'); f.tabIndex=-1;
+  f.style.cssText='position:fixed;left:-20000px;top:0;width:1280px;height:900px;border:0;opacity:0;pointer-events:none;';
+  f.src=src; document.body.appendChild(f);
+  return f;
+}
+function amStatus(t, err){ const e=$('#am-st'); if(!e) return; e.textContent=t||''; e.style.color=err?'#f87171':'#a5d6a7'; }
+const amFW = () => am.frame && am.frame.contentWindow;
+const amFD = () => { try{ return am.frame && am.frame.contentDocument; }catch(e){ return null; } };
+const amJQ = (...a) => amFW().jQuery(...a);
+function amSetVal(el, v){
+  const E=amFW().Event;
+  el.value=v;
+  el.dispatchEvent(new E('input',{bubbles:true}));
+  el.dispatchEvent(new E('change',{bubbles:true}));
+}
+const amAktif = s => /active/i.test(s||'') && !/inactive/i.test(s||'');
+const amCleanNo = v => String(v||'').replace(/[\s-]/g,'');
+// provider dianggap sama kalau teksnya sama, atau sama-sama kebaca gateway yang sama
+const amSamaProv = (a, b) => {
+  if(normTeks(a) === normTeks(b)) return true;
+  const ga = matchGw(a), gb = matchGw(b);
+  return !!ga && ga === gb;
+};
+// Format saldo seperti di BO (1,234.00)
+const fmtSaldo = s => {
+  const v = angka(s);
+  return v == null ? (String(s||'').trim() || '-') : v.toLocaleString('en-US', {minimumFractionDigits:2, maximumFractionDigits:2});
+};
+
+// ---------- CARI USERNAME / REKENING ----------
+// Baca hasil Account Listing: id, username, + Balance / Referral Balance / Status / Suspend dari kolom tabel
+function amParseLinks(d){
+  const out=[], seen=new Set(), hdrCache=new Map();
+  const hdr=tbl=>{
+    if(!tbl) return [];
+    if(!hdrCache.has(tbl)) hdrCache.set(tbl, [...tbl.querySelectorAll('thead th')].map(th=>th.textContent.trim().toLowerCase().replace(/\s+/g,' ')));
+    return hdrCache.get(tbl);
+  };
+  d.querySelectorAll('a[href*="member_details/"], [onclick*="member_details/"]').forEach(el=>{
+    const s=(el.getAttribute('href')||'')+' '+(el.getAttribute('onclick')||'');
+    const m=s.match(/member_details\/([^'"?#\/\s)]+)/); if(!m) return;
+    const id=decodeURIComponent(m[1]);
+    const u=(el.innerText||el.textContent||'').trim();
+    if(!u || seen.has(id)) return;
+    seen.add(id);
+    const tr=el.closest('tr'), h=hdr(tr && tr.closest('table'));
+    const bersih=t=>String(t||'').trim().replace(/\s+/g,' ');
+    // Pakai span "<kolom>_<id>_display" kalau ada (sel Status / Suspend juga berisi <select> tersembunyi)
+    const disp=key=>{
+      const e=tr && (tr.querySelector(`[id="${key}_${id}_display"]`) || tr.querySelector(`[id^="${key}_"][id$="_display"]`));
+      return e ? bersih(e.textContent) : null;
+    };
+    const cel=(re, key)=>{
+      if(key){ const v=disp(key); if(v!=null) return v; }
+      const i=h.findIndex(t=>re.test(t));
+      const td=(i>=0 && tr) ? tr.children[i] : null;
+      if(!td) return '';
+      const sp=td.querySelector('[id$="_display"]');
+      if(sp) return bersih(sp.textContent);
+      // fallback: buang isi <select>/<input> tersembunyi
+      const c=td.cloneNode(true); c.querySelectorAll('select,option,input,script').forEach(x=>x.remove());
+      return bersih(c.textContent);
+    };
+    const x={id, username:u, agent:cel(/^(agent|member|player) id$/), bal:cel(/^balance$/), ref:cel(/^referral balance$/), sts:cel(/^status$/,'status'), sus:cel(/^suspend$/,'suspend')};
+    if(x.bal || x.sts || x.sus || x.agent) SALDO.set(id, {agent:x.agent, bal:x.bal, ref:x.ref, sts:x.sts, sus:x.sus, t:Date.now()});
+    out.push(x);
+  });
+  return out;
+}
+function amPendingMembers(){
+  const seen=new Set(), out=[];
+  ROWS.forEach(r=>{ const id=playerIdDari(r.key); if(!id || seen.has(id)) return; seen.add(id); out.push({id, username:r.user}); });
+  return out;
+}
+// Form Account Listing (POST /account_listing)
+let amFormCache=null;
+async function amFormListing(){
+  if(amFormCache) return amFormCache;
+  const r=await fetch(AM_LIST_PATH,{credentials:'include'});
+  if(r.redirected && /login|signin/i.test(r.url)) throw new Error('sesi BO habis');
+  if(!r.ok) throw new Error('Account Listing HTTP '+r.status);
+  const doc=new DOMParser().parseFromString(await r.text(),'text/html');
+  const f=doc.getElementById('member_search_form') || doc.querySelector('form[action*="account_listing"]');
+  if(!f) throw new Error('form Account Listing nggak ketemu (sesi BO habis?)');
+  const pairs=[];
+  [...f.elements].forEach(el=>{
+    if(!el.name || el.disabled) return;
+    const t=(el.type||'').toLowerCase();
+    if(t==='submit' || t==='button' || t==='file') return;
+    if((t==='checkbox' || t==='radio') && !el.checked) return;
+    if(el.tagName==='SELECT'){
+      const sel=[...el.options].filter(o=>o.selected);
+      if(el.multiple){ sel.forEach(o=>pairs.push([el.name,o.value])); return; }
+      pairs.push([el.name, (sel[0]||el.options[0]||{}).value||'']); return;
+    }
+    pairs.push([el.name, el.value||'']);
+  });
+  amFormCache={action:absUrl(f.getAttribute('action')||AM_LIST_PATH), pairs};
+  return amFormCache;
+}
+// Cari lewat Account Listing. mode: 'user' (username) / 'bank' (nomor / nama rekening)
+async function amListing(mode, q){
+  const bank=mode==='bank';
+  let hasil=null;
+  for(let coba=0; coba<2 && !hasil; coba++){
+    const f=await amFormListing();
+    const body=new URLSearchParams();
+    f.pairs.forEach(([k,v])=>{
+      if(k==='_token') v=csrf()||v;
+      else if(k==='form_select') v=bank?'user_account_number':'user_name';
+      else if(k==='user_name') v=bank?'':q;
+      else if(k==='all') v='0';
+      else if(k==='rows') v='100';
+      else if(k==='user_account_number') v=bank?q:'';
+      else if(k==='user_mobile' || k==='user_email') v='';
+      body.append(k,v);
+    });
+    const fld=bank?'user_account_number':'user_name';
+    if(!f.pairs.some(([k])=>k===fld)) body.append(fld,q);
+    const r=await fetch(f.action,{method:'POST', credentials:'include', headers:{'Content-Type':'application/x-www-form-urlencoded'}, body:body.toString()});
+    if(r.redirected && /login|signin/i.test(r.url)) throw new Error('sesi BO habis');
+    if(r.status===419){ amFormCache=null; continue; }   // token kadaluarsa -> ambil form baru
+    if(!r.ok) throw new Error('HTTP '+r.status);
+    const doc=new DOMParser().parseFromString(await r.text(),'text/html');
+    if(doc.querySelector('input[type=password]')) throw new Error('sesi BO habis');
+    hasil=amParseLinks(doc);
+  }
+  if(!hasil) throw new Error('search gagal, coba lagi');
+  return hasil;
+}
+
+// ---------- SALDO + STATUS + SUSPEND MEMBER ----------
+let amSaldoReq=0;
+function amRenderCsBar(){
+  const s=am.saldo, ok=s && s.st==='ok' && s.sus;
+  const bSus=root.querySelector('#cs-bar [data-cs="sus"]'), bUn=root.querySelector('#cs-bar [data-cs="unsus"]');
+  if(!bSus || !bUn) return;
+  const kunci = ok && amSus(s.sus);
+  bSus.classList.toggle('dim', !!kunci);
+  bUn.classList.toggle('dim', !!(ok && !kunci && amOn(s.sts)));
+  bSus.title = ok ? `Sekarang: Status ${s.sts||'-'} · Suspend ${s.sus||'-'}` : 'Kunci akun (Status Off + Suspended)';
+  bUn.title  = ok ? `Sekarang: Status ${s.sts||'-'} · Suspend ${s.sus||'-'}` : 'Buka kunci akun (Status On + Suspend No)';
+}
+// Member ID (Agent ID dari Account Listing) di header, klik = buka Member details
+function amAgent(id){ const s=SALDO.get(id); return (s && s.agent) || ''; }
+function amRenderMid(){
+  const a=$('#am-d-mid'); if(!a) return;
+  const s=am.saldo, ag=(s && s.agent) || amAgent(am.id);
+  a.textContent = ag || (s && s.st==='load' ? '…' : (s && s.st==='err' ? '?' : '-'));
+  a.href = am.id ? location.origin+'/member_details/'+encodeURIComponent(am.id) : '#';
+}
+function amRenderSaldo(){
+  amRenderMid();
+  const el=$('#am-d-bal'), ak=$('#am-d-akun'); if(!el) return;
+  const s=am.saldo;
+  if(!s || s.st==='load'){ el.className='am-bal'; el.innerHTML='💰 Saldo …'; el.title='Memuat saldo dari Account Listing'; if(ak) ak.innerHTML='<span class="bd pm">Status …</span>'; amRenderCsBar(); return; }
+  if(s.st==='err'){ el.className='am-bal err'; el.innerHTML='💰 Saldo ?'; el.title='Gagal ambil saldo: '+s.pesan+' (klik untuk coba lagi)'; if(ak) ak.innerHTML='<span class="bd off">Status ?</span>'; amRenderCsBar(); return; }
+  const v=angka(s.bal);
+  el.className='am-bal'+(v>0?' pos':'');
+  el.innerHTML=`💰 Saldo <b>${esc(fmtSaldo(s.bal))}</b>`+(angka(s.ref)?` <small>· Ref ${esc(fmtSaldo(s.ref))}</small>`:'');
+  el.title='Balance dari Account Listing · diambil '+jam(new Date(s.t))+' · klik untuk refresh';
+  if(ak) ak.innerHTML = htmlAkun(s) || '<span class="bd pm">Status / Suspend nggak kebaca</span>';
+  amRenderCsBar();
+}
+// Simpan hasil Account Listing ke header member yang lagi dibuka
+function amSetAkun(id, x){
+  if(id!==am.id) return;
+  am.saldo = x ? {st:'ok', agent:x.agent, bal:x.bal, ref:x.ref, sts:x.sts, sus:x.sus, t:Date.now()}
+               : {st:'err', pesan:'member nggak ketemu di Account Listing'};
+  amRenderSaldo();
+  amRenderUsers();
+}
+async function amMuatSaldo(id, user){
+  const my=++amSaldoReq;
+  am.saldo={st:'load'}; amRenderSaldo();
+  try{
+    const hasil=await amListing('user', user);
+    if(my!==amSaldoReq || id!==am.id) return;   // member udah ganti, abaikan hasil lama
+    const x=hasil.find(h=>h.id===id);
+    if(x && !x.bal && !x.sts && !x.sus){ am.saldo={st:'err', pesan:'kolom Balance / Status nggak kebaca'}; amRenderSaldo(); return; }
+    amSetAkun(id, x || null);
+  }catch(e){
+    if(my!==amSaldoReq) return;
+    am.saldo={st:'err', pesan:e.message};
+    amRenderSaldo();
+  }
+}
+
+async function amCari(mode, q){
+  q=String(q||'').trim();
+  if(!q){ am.hasil=null; amRenderUsers(); return; }
+  if(am.running || am.loading){ amStatus('Masih memproses, tunggu sebentar...'); return; }
+  const btn=root.querySelector(`.am-search button[data-go="${mode}"]`);
+  if(btn) btn.classList.add('busy');
+  amStatus('Mencari "'+q+'"...');
+  try{
+    const hasil=await amListing(mode, q);
+    const ql=q.toLowerCase();
+    // mode Bank: hasil BO dipakai apa adanya (yang dicari nomor / nama rekening, bukan username)
+    const cocok = mode==='bank' ? hasil
+      : hasil.filter(x=>x.username.toLowerCase().includes(ql)).sort((a,b)=>(b.username.toLowerCase()===ql)-(a.username.toLowerCase()===ql));
+    am.hasil=cocok; am.q=(mode==='bank'?'rek ':'')+q;
+    amRenderUsers();
+    if(!cocok.length){ amStatus((mode==='bank'?'Rekening':'Username')+' "'+q+'" nggak ketemu', true); return; }
+    const pas=cocok.filter(x=>x.username.toLowerCase()===ql);
+    if(pas.length===1 || cocok.length===1){ const x=pas[0]||cocok[0]; amStatus(''); amLoad(x.id, x.username, false); }
+    else amStatus(cocok.length+' member cocok — klik salah satu');
+  }catch(e){
+    amStatus('Gagal cari: '+e.message, true);
+  }finally{
+    if(btn) btn.classList.remove('busy');
+  }
+}
+function amRenderUsers(){
+  const body=$('#am-users'); if(!body) return;
+  const list=am.hasil || amPendingMembers();
+  $('#am-list-t').textContent = am.hasil ? `Hasil cari "${am.q}" (${list.length})` : `Member WD pending (${list.length})`;
+  $('#am-list-reset').style.display = am.hasil ? '' : 'none';
+  body.innerHTML = list.length ? list.map((x,i)=>{
+    const sd=SALDO.get(x.id);
+    return `<tr data-id="${esc(x.id)}" data-user="${esc(x.username)}" class="${x.id===am.id?'on':''}">
+      <td>${i+1}</td>
+      <td><b>${esc(x.username)}</b> <button class="cp" data-cp="${esc(x.username)}" title="Copy username">⧉</button></td>
+      <td>${(()=>{ const ag=(sd && sd.agent) || x.agent || '';
+        return `<a class="ulink" data-open="1" href="${esc(location.origin+'/member_details/'+encodeURIComponent(x.id))}" target="_blank" rel="noopener" title="Buka Member details (tab baru) · ID BO ${esc(x.id)}"${ag?'':' style="opacity:.6"'}>${esc(ag || x.id)}</a> <button class="cp" data-cp="${esc(ag || x.id)}" title="Copy Member ID">⧉</button>`; })()}</td>
+      <td class="saldo">${sd && sd.bal ? esc(fmtSaldo(sd.bal)) : '<span style="color:#7d79a8">-</span>'}</td>
+      <td>${(sd && htmlAkun(sd)) || '<span style="color:#7d79a8">-</span>'}</td>
+      <td><button class="btn sm ghost" type="button">Pilih</button></td></tr>`;
+  }).join('')
+    : `<tr><td colspan="6" class="empty">${am.hasil?'Nggak ada hasil':'Nggak ada member WD pending'}</td></tr>`;
+}
+
+// Member ID (Agent ID) member WD pending diambil di belakang, satu-satu, cuma yang belum ada di cache
+let amAgentJalan=false;
+const AM_AGENT_GAGAL=new Set();
+async function amIsiAgent(){
+  if(amAgentJalan) return;
+  amAgentJalan=true;
+  try{
+    for(const x of amPendingMembers()){
+      if(amAgent(x.id) || AM_AGENT_GAGAL.has(x.id) || !x.username) continue;
+      try{
+        const h=await amListing('user', x.username);
+        if(!h.some(y=>y.id===x.id && y.agent)) AM_AGENT_GAGAL.add(x.id);
+      }catch(e){ AM_AGENT_GAGAL.add(x.id); if(/sesi BO habis/.test(e.message)) break; }
+      amRenderUsers();
+      await sleep(150);
+    }
+  } finally { amAgentJalan=false; }
+}
+
+// ---------- IFRAME MEMBER_DETAILS ----------
+function amOpenFrame(id){
+  if(am.frame) am.frame.remove();
+  am.frame=amIframe(location.origin+'/member_details/'+encodeURIComponent(id));
+  am.id=id; am.loaded=false;
+}
+function amFrameReady(timeout=20000){
+  return amWait(()=>{
+    const d=amFD(), w=amFW();
+    if(!(d && d.readyState==='complete' && d.body && w && w.jQuery && /member_details/.test(w.location.pathname))) return null;
+    w.confirm=()=>true;   // dialog konfirmasi di halaman tersembunyi otomatis OK
+    if(!w.__wdmAlert){ w.__wdmAlert=true; w.alert=m=>{ am.alertMsg=String(m==null?'':m); }; }   // alert BO (mis. habis Delete) dicatat, nggak ngeblok
+    return d;
+  }, timeout);
+}
+// Tab Bank Listing dimuat lewat ajax, openModal baru ada setelah tab itu terbuka
+const amBankTabLoaded = () => amFD().querySelector('[onclick*="add_bank_listing"]') && typeof amFW().openModal==='function';
+async function amBankTab(){
+  if(!(await amFrameReady())) return false;
+  if(amBankTabLoaded()) return true;
+  const tab=amFD().querySelector('a[href="#member_banklisting"]');
+  if(tab) tab.click();
+  return !!(await amWait(amBankTabLoaded, 15000));
+}
+const amAccName = () => { const d=amFD(); const el=d && d.getElementById('account_name'); return ((el && el.value)||'').trim().toUpperCase(); };
+function amRows(){
+  const d=amFD(); if(!d) return [];
+  return [...d.querySelectorAll('[id^="acc_no_"]')]
+    .filter(e=>!e.id.startsWith('acc_no_edit_'))
+    .map(e=>{
+      const id=e.id.slice('acc_no_'.length);
+      const g=p=>(d.getElementById(p+id)?.innerText||'').trim();
+      return { id, provider:g('acc_code_'), name:g('acc_name_'), no:g('acc_no_'), status:g('acc_status_'), method:d.getElementById('method_'+id)?.value||'' };
+    });
+}
+async function amOpenAddModal(method){
+  amJQ('#addBankDetails select[name=bank_name]').empty();
+  amFW().openModal('/add_bank_listing', am.id, method);
+  return amWait(()=>{
+    const m=amFD().getElementById('addBankDetails');
+    const s=m && m.querySelector('select[name=bank_name]');
+    return s && s.options.length && m.classList.contains('show') ? m : null;
+  });
+}
+async function amCloseAddModal(){
+  amJQ('#addBankDetails').modal('hide');
+  await sleep(500);
+  amJQ('.modal-backdrop').remove();
+  amJQ('body').removeClass('modal-open').css('padding-right','');
+}
+// Daftar Bank / E-wallet / Pulsa dibaca dari form bawaan BO (di-cache per sesi tab)
+async function amHarvest(force){
+  if(!force){
+    try{ const c=JSON.parse(sessionStorage.getItem(AM_PKEY)); if(c && c.length) return c; }catch(e){}
+  }
+  const out=[];
+  for(const m of AM_METHODS){
+    const modal=await amOpenAddModal(m);
+    if(modal) [...modal.querySelector('select[name=bank_name]').options].forEach(o=>{ if(o.value) out.push({method:m, value:o.value, text:o.text}); });
+    await amCloseAddModal();
+  }
+  if(out.length) sessionStorage.setItem(AM_PKEY, JSON.stringify(out));
+  return out;
+}
+
+// ---------- AKSI ----------
+const amVisible = el => {
+  if(!el || !el.getClientRects().length) return false;
+  const cs=amFW().getComputedStyle(el);
+  return cs.display!=='none' && cs.visibility!=='hidden' && cs.opacity!=='0';
+};
+function amFindSwal(){
+  const d=amFD(); if(!d) return null;
+  return [...d.querySelectorAll('.swal-overlay--show-modal .swal-modal, .sweet-alert, .swal2-popup')].find(amVisible) || null;
+}
+async function amCloseSwal(){
+  const b=amFindSwal(); if(!b) return;
+  const btn=b.querySelector('.swal-button, button.confirm, .swal2-confirm, button');
+  if(btn) btn.click();
+  else if(amFW().swal && amFW().swal.close) amFW().swal.close();
+  await amWait(()=>!amFindSwal(), 3000);
+}
+async function amStepAdd(s){
+  const modal=await amOpenAddModal(s.method);
+  if(!modal) throw new Error('Form tambah tidak terbuka');
+  amJQ(modal).find('select[name=bank_name]').val(s.provider).trigger('change');
+  amSetVal(modal.querySelector('input[name=acc_no]'), s.no);
+  amSetVal(modal.querySelector('input[name=acc_name]'), String(s.name).toUpperCase());
+  await sleep(300);
+  modal.querySelector('#validateButton2').click();
+  // tunggu respon BO: popup, pesan error di form, atau modal ketutup
+  const h=await amWait(()=>{
+    const sw=amFindSwal();
+    if(sw) return {swal:true, teks:(sw.textContent||'').replace(/\s+/g,' ').trim()};
+    const err=[...modal.querySelectorAll('.text-danger,.invalid-feedback,.alert-danger,label.error,.error')]
+      .find(e=>amVisible(e) && e.textContent.trim().length>3);
+    if(err) return {teks:err.textContent.replace(/\s+/g,' ').trim()};
+    if(!modal.classList.contains('show')) return {teks:''};
+    return null;
+  }, 10000);
+  if(h && h.swal) await amCloseSwal();
+  if(h && h.teks && !/success|berhasil|completed/i.test(h.teks) && /exist|already|registered|terdaftar|sudah|used|duplicate|fail|gagal|error|invalid/i.test(h.teks)){
+    await amCloseAddModal();
+    throw new Error('BO: '+h.teks.slice(0,150));
+  }
+}
+async function amStepDelete(s){
+  const d=amFD();
+  const btn=d.querySelector(`[onclick^="deleteBank('${s.id}'"]`);
+  if(!btn) throw new Error('Tombol Delete rekening tidak ditemukan');
+  amFW().confirm=()=>true;
+  am.alertMsg='';
+  btn.click();
+  const hilang=()=>!d.querySelector(`[onclick^="deleteBank('${s.id}'"]`) || !amFD().querySelector(`[onclick^="deleteBank('${s.id}'"]`);
+  await amWait(()=>{
+    const sw=amFindSwal();
+    if(sw){ const b=sw.querySelector('.swal2-confirm, .swal-button--confirm, button.confirm'); if(b) b.click(); }
+    return hilang() || am.alertMsg;
+  }, 8000);
+  if(am.alertMsg && !/success|berhasil|deleted|completed/i.test(am.alertMsg) && AM_RE_GAGAL.test(am.alertMsg)) throw new Error('BO: '+am.alertMsg.slice(0,150));
+}
+async function amStepEdit(s){
+  const d=amFD();
+  const editBtn=d.querySelector(`[onclick^="showEdit('${s.id}'"]`);
+  if(!editBtn) throw new Error('Rekening tidak ditemukan');
+  editBtn.click();
+  await sleep(300);
+  if(s.no!=null) amSetVal(d.getElementById('bank_no_'+s.id), s.no);
+  if(s.status!=null) amJQ('#bank_status_'+s.id).val(String(s.status)).trigger('change');
+  await sleep(300);
+  const sub=d.querySelector(`[onclick^="submitEdit('${s.id}'"]`);
+  if(!sub) throw new Error('Tombol simpan rekening tidak ditemukan');
+  am.alertMsg='';
+  sub.click();
+  const teks=p=>(amFD().getElementById(p+s.id)?.innerText||'').trim();
+  const beres=()=>{
+    if(s.no!=null && amCleanNo(teks('acc_no_'))!==String(s.no)) return false;
+    if(s.status!=null && amAktif(teks('acc_status_'))!==(String(s.status)==='1')) return false;
+    return true;
+  };
+  await amTungguHasil(beres, 8000);
+}
+// Ganti Account Name di Details member dulu (Save Changes)
+async function amStepRename(s){
+  const d=amFD();
+  await amWait(()=>d.getElementById('editUser') && d.getElementById('account_name'), 10000);
+  const form=d.getElementById('editUser'), acc=d.getElementById('account_name');
+  if(!form || !acc) throw new Error('Form Account Name tidak ditemukan');
+  const name=String(s.name).trim().toUpperCase();
+  if(acc.value.trim().toUpperCase()===name) return;
+  await amCloseSwal();
+  amSetVal(acc, name);
+  const btn=form.querySelector('[name=changename]') || form.querySelector('[type=submit]');
+  if(form.requestSubmit) form.requestSubmit(btn || undefined);
+  else if(btn) btn.click();
+  else amJQ(form).trigger('submit');
+  const b=await amWait(amFindSwal, 15000);
+  if(!b) throw new Error('Simpan Account Name tidak ada respon');
+  const ok=/success|completed/i.test(b.textContent||'');
+  await amCloseSwal();
+  if(!ok) throw new Error('Simpan Account Name gagal');
+}
+
+// v2.15.0: refresh tabel rekening pakai fungsi BO getBankListing (ajax), tanpa reload halaman Member details
+async function amRefreshBank(){
+  const W=amFW(), d=amFD();
+  const cont=d && d.getElementById('member_details_banklisting');
+  if(!cont || typeof W.getBankListing!=='function') return false;
+  d.getElementById('wdm-mark')?.remove();
+  const mark=d.createElement('i'); mark.id='wdm-mark'; mark.style.display='none'; cont.appendChild(mark);
+  try{ W.getBankListing(am.id); }catch(e){ return false; }
+  return !!(await amWait(()=>!d.getElementById('wdm-mark') && amBankTabLoaded(), 8000));
+}
+// Tunggu respon BO habis simpan: popup SweetAlert, toast, atau kondisi cek() udah terpenuhi
+const AM_RE_GAGAL=/exist|already|registered|terdaftar|sudah|used|duplicate|fail|gagal|error|invalid|tidak/i;
+async function amTungguHasil(cek, ms=8000){
+  const h=await amWait(()=>{
+    const sw=amFindSwal();
+    if(sw) return {swal:true, teks:(sw.textContent||'').replace(/\s+/g,' ').trim()};
+    const t=[...amFD().querySelectorAll('.jq-toast-single, .toast')].find(amVisible);
+    if(t) return {teks:(t.textContent||'').replace(/\s+/g,' ').trim()};
+    if(am.alertMsg) return {teks:am.alertMsg};
+    if(cek && cek()) return {teks:'', ok:true};
+    return null;
+  }, ms);
+  if(h && h.swal) await amCloseSwal();
+  if(h && h.teks && !/success|berhasil|completed|updated|deleted/i.test(h.teks) && AM_RE_GAGAL.test(h.teks)) throw new Error('BO: '+h.teks.slice(0,150));
+  return h;
+}
+// Muat ulang cepat (ajax), kalau gagal baru reload halaman penuh
+async function amMuatCepat(){
+  if(am.frame && (await amFrameReady(3000)) && amBankTabLoaded() && (await amRefreshBank())){ am.loaded=true; amRefresh(); return true; }
+  return amMuatUlang();
+}
+
+async function amMuatUlang(){
+  amOpenFrame(am.id);
+  if(await amBankTab()){ await amWait(()=>amFD().getElementById('account_name'), 8000); am.loaded=true; amRefresh(); return true; }
+  return false;
+}
+async function amRun(steps, ringkas){
+  am.running=true;
+  $('#am-detail').classList.add('busy');
+  const user=am.user;
+  try{
+    for(const s of steps){
+      amStatus(s.label+'...');
+      if(s.type==='rename'){
+        if(!(await amFrameReady())) throw new Error('Halaman member tidak siap');
+        await amStepRename(s);
+        await sleep(300);
+        continue;
+      }
+      if(!(await amBankTab())) throw new Error('Tab Bank Listing gagal dimuat');
+      if(s.type==='add'){
+        const sebelum=new Set(amRows().map(r=>r.id));
+        await amStepAdd(s);
+        const m=amFD().getElementById('addBankDetails');
+        if(m && m.classList.contains('show')) await amCloseAddModal();
+        // refresh tabel rekening (ajax) & pastikan rekening baru beneran masuk ke member ini
+        amStatus('Cek '+s.text+' '+s.no+' sudah masuk...');
+        const masuk=()=>amRows().some(r=>!sebelum.has(r.id) && amCleanNo(r.no)===s.no);
+        let ok=false;
+        for(let i=0;i<4 && !ok;i++){
+          if(await amRefreshBank()) ok=!!(await amWait(masuk, i?1200:600));
+          else {   // fungsi BO nggak ada -> cara lama (reload halaman)
+            amOpenFrame(am.id);
+            if(!(await amBankTab())) throw new Error('Tab Bank Listing gagal dimuat');
+            ok=!!(await amWait(masuk, 5000));
+            break;
+          }
+        }
+        if(!ok) throw new Error(`${s.text} ${s.no} nggak masuk ke member ini — kemungkinan sudah terdaftar pada ID lain`);
+        continue;
+      }
+      if(s.type==='delete') await amStepDelete(s);
+      else await amStepEdit(s);
+      await sleep(200);
+    }
+    log('ok', `Account: ${ringkas}`, user);
+    amStatus('Memuat ulang data...');
+    await amMuatCepat();
+    amStatus('Selesai ✓ ('+user+')');
+    toast('Selesai: '+ringkas);
+  }catch(e){
+    log('err', `Account gagal: ${ringkas}`, user+' · '+e.message);
+    amStatus('Gagal: '+e.message, true);
+    // muat ulang biar tabel rekening sesuai kondisi BO
+    try{ await amMuatUlang(); }catch(_){}
+  }finally{
+    am.running=false;
+    $('#am-detail').classList.remove('busy');
+  }
+}
+
+// ---------- TAMPILAN ----------
+// Tombol pilih provider, dipisah Bank / E-Wallet (yang ada tulisan QRIS di-skip)
+function amChips(form){
+  const box=$('#am-'+form+'-chips'); if(!box) return;
+  const p=am.pick[form];
+  const grup=[[5,'🏦 Bank'],[7,'👛 E-Wallet'],[6,'📱 Pulsa']];
+  box.innerHTML = grup.map(([m,lbl])=>{
+    const list=am.providers.filter(x=>x.method==m && !/qris/i.test(x.text));
+    if(!list.length) return '';
+    return `<div class="am-pgrp"><div class="am-pgrp-h">${lbl}</div><div class="am-chips">${
+      list.map(x=>`<button type="button" data-m="${m}" data-v="${esc(x.value)}" class="${p && p.method==m && p.value===x.value?'act':''}">${esc(x.text)}</button>`).join('')
+    }</div></div>`;
+  }).join('') || '<div class="hint" style="margin:0">Daftar bank belum dimuat</div>';
+  $('#am-'+form+'-pick').textContent = p ? '· '+p.text : '';
+}
+function amRowOptions(sel, onlyActive, pilih){
+  const lama=pilih || sel.value;
+  sel.innerHTML='';
+  amRows().filter(r=>!onlyActive || amAktif(r.status)).forEach(r=>{
+    const o=new Option(`${r.provider} – ${r.no} (${r.name}) [${r.status}]`, r.id);
+    if(r.id===lama) o.selected=true;
+    sel.appendChild(o);
+  });
+  if(!sel.options.length) sel.appendChild(new Option('— tidak ada rekening —',''));
+}
+function amIsiNama(){
+  const first=amRows().find(r=>r.name);
+  const def=(amAccName() || (first?first.name:'')).toUpperCase();
+  ['#am-add-name','#am-swap-name'].forEach(id=>{ const el=$(id); if(!el.value.trim()) el.value=def; });
+}
+// Rekening masuk jenis apa: pakai method dari BO, kalau kosong tebak dari nama provider
+function amMethodRow(r){
+  const m=+r.method;
+  if(AM_METHODS.includes(m)) return m;
+  return EWALLETS.some(o=>o.a.some(a=>norm(r.provider).includes(' '+a+' '))) ? 7 : 5;
+}
+function amRenderAcc(){
+  const rows=amRows();
+  const nAktif=rows.filter(r=>amAktif(r.status)).length;
+  $('#am-acc-info').textContent = rows.length ? `${rows.length} rekening terdaftar · ${nAktif} aktif` : '';
+  // urut: aktif dulu, lalu per jenis (Bank, E-Wallet, Pulsa)
+  const urut=rows.slice().sort((a,b)=>(amAktif(b.status)-amAktif(a.status)) || (AM_METHODS.indexOf(amMethodRow(a))-AM_METHODS.indexOf(amMethodRow(b))));
+  $('#am-acc-body').innerHTML = urut.length ? urut.map((r,i)=>{
+    const on=amAktif(r.status), m=amMethodRow(r);
+    return `<tr style="${on?'':'opacity:.55'}">
+      <td>${i+1}</td>
+      <td><span class="bd ${m===7?'sp':'pm'}">${m===7?'👛':m===6?'📱':'🏦'} ${esc(AM_LABEL[m])}</span></td>
+      <td><b>${esc(r.provider)}</b></td>
+      <td><span style="font-variant-numeric:tabular-nums;font-weight:700;color:#fff">${esc(r.no)}</span> <button class="cp" data-cp="${esc(r.no)}" title="Copy nomor">⧉</button></td>
+      <td>${esc(r.name)}</td>
+      <td><span class="bd ${on?'on':'off'}">${esc(r.status||'-')}</span></td>
+      <td><div class="am-act">
+        <button type="button" data-act="swap" data-id="${esc(r.id)}" ${on?'':'disabled style="opacity:.4"'}>🔁 Ganti</button>
+        <button type="button" data-act="fix" data-id="${esc(r.id)}">🛠 Perbaiki</button>
+        <button type="button" data-act="${on?'off':'on'}" data-id="${esc(r.id)}">${on?'⛔ Nonaktifkan':'✅ Aktifkan'}</button>
+        <button type="button" class="del" data-act="del" data-id="${esc(r.id)}">🗑 Delete</button>
+      </div></td></tr>`;
+  }).join('') : `<tr><td colspan="7" class="empty">Belum ada rekening terdaftar</td></tr>`;
+}
+function amRefresh(){
+  amChips('add'); amChips('swap');
+  amRowOptions($('#am-swap-old'), true);
+  amRowOptions($('#am-fix-old'), false);
+  amIsiNama();
+  $('#am-d-acc').textContent=amAccName() || '-';
+  amRenderAcc();
+}
+function amSetMode(mode){
+  am.mode=mode;
+  $('#am-modes').querySelectorAll('button').forEach(b=>b.classList.toggle('act', b.dataset.mode===mode));
+  root.querySelectorAll('.am-sec').forEach(s=>s.classList.toggle('act', s.dataset.s===mode));
+}
+function amFocusNo(){
+  const sec=root.querySelector('.am-sec.act');
+  const inp=sec && sec.querySelector('input[id$="-no"]');
+  if(inp) inp.focus();
+}
+
+async function amLoad(id, user, force){
+  if(am.running || am.loading){ amStatus('Masih memproses, tunggu sebentar...'); return false; }
+  am.loading=true;
+  try{
+    if(force || !am.frame || id!==am.id){
+      ['#am-add-no','#am-add-name','#am-swap-no','#am-swap-name','#am-fix-no'].forEach(s=>$(s).value='');
+      amOpenFrame(id);
+    }
+    am.user=user;
+    $('#am-empty').style.display='none';
+    $('#am-detail').style.display='';
+    $('#am-d-user').textContent=user;
+    $('#am-d-id').textContent=id;
+    $('#am-d-acc').textContent='-';
+    $('#am-acc-body').innerHTML='<tr><td colspan="7" class="empty">Memuat data rekening…</td></tr>';
+    amRenderUsers();
+    amMuatSaldo(id, user);   // saldo + status + suspend jalan paralel, nggak nunggu iframe
+    csWarm();                // siapin Account Listing buat CS Tools di belakang
+    amStatus('Memuat data '+user+'...');
+    if(!(await amBankTab())){ amStatus('Halaman member gagal dimuat (sesi BO habis?)', true); return false; }
+    await amWait(()=>amFD().getElementById('account_name'), 8000);
+    am.providers=await amHarvest(force);
+    am.loaded=true;
+    amRefresh();
+    amStatus('Siap · '+user);
+    amFocusNo();
+    return true;
+  }catch(e){
+    amStatus('Gagal memuat: '+e.message, true);
+    return false;
+  }finally{
+    am.loading=false;
+  }
+}
+function amReady(){
+  if(am.running){ amStatus('Masih memproses, tunggu sebentar...'); return false; }
+  if(am.loading){ amStatus('Masih memuat data...'); return false; }
+  if(!am.id || !am.loaded){ amStatus('Pilih member dulu', true); return false; }
+  return true;
+}
+const amRenameStep = name => name && name!==amAccName() ? [{type:'rename', label:'Mengganti Account Name', name}] : [];
+
+// Cek nomor udah dipakai member lain. Return true kalau aman.
+async function amCekLain(no){
+  am.running=true; $('#am-detail').classList.add('busy');
+  amStatus('Cek nomor '+no+' di ID lain...');
+  try{
+    const lain=(await amListing('bank', no)).filter(x=>x.id!==am.id);
+    if(lain.length){
+      const daftar=lain.map(x=>x.username+' ('+x.id+')').join(', ');
+      amStatus(`⚠ Nomor ${no} sudah terdaftar pada ID lain: ${daftar}`, true);
+      log('err', `Account: nomor ${no} sudah terdaftar pada ID lain`, am.user+' · '+daftar);
+      am.hasil=lain; am.q='rek '+no; amRenderUsers();   // tampilkan member lain itu di tabel bawah
+      return false;
+    }
+    return true;
+  }catch(e){
+    amStatus('Gagal cek ID lain: '+e.message, true);
+    return false;
+  }finally{
+    am.running=false; $('#am-detail').classList.remove('busy');
+  }
+}
+// nomor sama + provider sama + aktif di member ini = dobel (nomor sama beda provider tetap boleh)
+const amDobel = (no, p) => amRows().some(r=>amCleanNo(r.no)===no && amAktif(r.status) && amSamaProv(r.provider, p.text));
+
+// ---------- EVENT ----------
+root.querySelectorAll('.am-search button[data-go]').forEach(b=>b.addEventListener('click', ()=>amCari(b.dataset.go, $('#am-q-'+b.dataset.go).value)));
+['user','bank'].forEach(m=>$('#am-q-'+m).addEventListener('keydown', e=>{
+  if(e.key==='Enter' && !e.isComposing){ e.preventDefault(); amCari(m, e.target.value); }
+}));
+$('#am-list-reset').addEventListener('click', ()=>{ am.hasil=null; amRenderUsers(); });
+$('#am-reload').addEventListener('click', ()=>{ if(am.id) amLoad(am.id, am.user, true); });
+$('#am-open').addEventListener('click', ()=>{ if(am.id) window.open(location.origin+'/member_details/'+encodeURIComponent(am.id), '_blank'); });
+$('#am-d-cp').addEventListener('click', async ()=>{ if(am.id){ await salin(am.id); toast('ID BO tercopy'); } });
+$('#am-d-mcp').addEventListener('click', async ()=>{ const ag=(am.saldo && am.saldo.agent) || amAgent(am.id); if(ag){ await salin(ag); toast('Member ID tercopy: '+ag); } else toast('Member ID belum kebaca'); });
+$('#am-d-mid').addEventListener('click', e=>{ if(!am.id){ e.preventDefault(); return; } });
+$('#am-d-ucp').addEventListener('click', async ()=>{ if(am.user){ await salin(am.user); toast('Username tercopy: '+am.user); } });
+const amRefreshAkun = ()=>{
+  if(!am.id) return;
+  if(am.saldo && am.saldo.st==='load') return;
+  amMuatSaldo(am.id, am.user);
+};
+$('#am-d-bal').addEventListener('click', amRefreshAkun);
+$('#am-d-akun').addEventListener('click', amRefreshAkun);
+
+$('#am-users').addEventListener('click', async e=>{
+  if(e.target.closest('a[data-open]')) return;   // link Member ID -> buka tab baru, baris nggak ikut kepilih
+  const cp=e.target.closest('[data-cp]');
+  if(cp){ e.stopPropagation(); await salin(cp.dataset.cp); toast('Tercopy: '+cp.dataset.cp); return; }
+  const tr=e.target.closest('tr[data-id]'); if(!tr) return;
+  amLoad(tr.dataset.id, tr.dataset.user, false);
+});
+
+// pilih Bank / E-Wallet lewat tombol
+['add','swap'].forEach(f=>$('#am-'+f+'-chips').addEventListener('click', e=>{
+  const b=e.target.closest('button[data-v]'); if(!b) return;
+  const p=am.providers.find(x=>x.method==b.dataset.m && x.value===b.dataset.v); if(!p) return;
+  am.pick[f]=p; amChips(f);
+  $('#am-'+f+'-no').focus();
+}));
+
+$('#am-modes').addEventListener('click', e=>{
+  const b=e.target.closest('button[data-mode]'); if(!b) return;
+  amSetMode(b.dataset.mode);
+  if(am.loaded) amRefresh();
+  amFocusNo();
+});
+$('#am-quick-add').addEventListener('click', ()=>{ amSetMode('add'); if(am.loaded) amRefresh(); $('#am-add-no').focus(); });
+
+// tombol per baris rekening
+$('#am-acc-body').addEventListener('click', async e=>{
+  const cp=e.target.closest('[data-cp]');
+  if(cp){ await salin(cp.dataset.cp); toast('Nomor tercopy'); return; }
+  const b=e.target.closest('button[data-act]'); if(!b || b.disabled) return;
+  const r=amRows().find(x=>x.id===b.dataset.id); if(!r) return;
+  const act=b.dataset.act;
+  if(act==='swap'){
+    amSetMode('swap'); amRefresh(); amRowOptions($('#am-swap-old'), true, r.id);
+    $('#am-swap-no').value=''; $('#am-swap-no').focus();
+    return;
+  }
+  if(act==='fix'){
+    amSetMode('fix'); amRefresh(); amRowOptions($('#am-fix-old'), false, r.id);
+    $('#am-fix-no').value=r.no; $('#am-fix-no').focus(); $('#am-fix-no').select();
+    return;
+  }
+  if(!amReady()) return;
+  if(act==='del'){
+    if(!window.confirm(`HAPUS rekening ${r.provider} ${r.no} (${r.name}) milik ${am.user}?\n\nRekening dihapus permanen dari member, nggak bisa di-undo.`)) return;
+    amRun([{type:'delete', label:'Menghapus rekening', id:r.id}], `Delete ${r.provider} ${r.no} (${r.name})`);
+    return;
+  }
+  const on=act==='on';
+  if(!window.confirm(`${on?'Aktifkan':'Nonaktifkan'} rekening ${r.provider} ${r.no} (${r.name}) milik ${am.user}?`)) return;
+  amRun([{type:'edit', label:(on?'Mengaktifkan':'Menonaktifkan')+' rekening', id:r.id, status:on?1:0}],
+    `${on?'Aktifkan':'Nonaktifkan'} ${r.provider} ${r.no}`);
+});
+
+['#am-add-name','#am-swap-name'].forEach(id=>$(id).addEventListener('input', e=>{
+  const el=e.target, pos=el.selectionStart;
+  el.value=el.value.toUpperCase();
+  try{ el.setSelectionRange(pos,pos); }catch(_){}
+}));
+
+// TAMBAH
+$('#am-add-go').addEventListener('click', async ()=>{
+  if(!amReady()) return;
+  const p=am.pick.add;
+  if(!p) return amStatus('Pilih Bank / E-Wallet dulu', true);
+  const no=amCleanNo($('#am-add-no').value);
+  const name=($('#am-add-name').value.trim() || amAccName()).toUpperCase();
+  if(!no || !name) return amStatus('Nomor & nama wajib diisi', true);
+  if(amDobel(no, p)) return amStatus(`${p.text} ${no} sudah terdaftar & aktif di member ini`, true);
+  if(!(await amCekLain(no))) return;
+  $('#am-add-no').value='';
+  amRun([
+    ...amRenameStep(name),
+    {type:'add', label:'Menambah '+p.text, method:p.method, provider:p.value, text:p.text, no, name}
+  ], `Tambah ${p.text} ${no} (${name})`);
+});
+
+// GANTI: tambah yang baru dulu, rekening lama baru dinonaktifkan kalau yang baru beneran masuk
+$('#am-swap-go').addEventListener('click', async ()=>{
+  if(!amReady()) return;
+  const old=amRows().find(r=>r.id===$('#am-swap-old').value);
+  if(!old) return amStatus('Pilih rekening lama', true);
+  const p=am.pick.swap;
+  if(!p) return amStatus('Pilih Bank / E-Wallet baru dulu', true);
+  const no=amCleanNo($('#am-swap-no').value);
+  if(!no) return amStatus('Nomor baru wajib diisi', true);
+  const name=($('#am-swap-name').value.trim() || amAccName() || old.name).toUpperCase();
+  if(amDobel(no, p)) return amStatus(`${p.text} ${no} sudah terdaftar & aktif di member ini`, true);
+  if(!(await amCekLain(no))) return;
+  $('#am-swap-no').value='';
+  amRun([
+    ...amRenameStep(name),
+    {type:'add', label:'Menambah '+p.text+' baru', method:p.method, provider:p.value, text:p.text, no, name},
+    {type:'edit', label:'Menonaktifkan rekening lama', id:old.id, status:0}
+  ], `Ganti ${old.provider} ${old.no} → ${p.text} ${no} (${name})`);
+});
+
+// PERBAIKI
+$('#am-fix-go').addEventListener('click', ()=>{
+  if(!amReady()) return;
+  const old=amRows().find(r=>r.id===$('#am-fix-old').value);
+  if(!old) return amStatus('Pilih rekening', true);
+  const no=amCleanNo($('#am-fix-no').value);
+  if(!no) return amStatus('Nomor baru wajib diisi', true);
+  if(no===amCleanNo(old.no)) return amStatus('Nomornya masih sama', true);
+  $('#am-fix-no').value='';
+  amRun([{type:'edit', label:'Memperbaiki nomor', id:old.id, no}], `Perbaiki ${old.provider} ${old.no} → ${no}`);
+});
+
+// Tekan Enter = jalan
+const AM_ENTER = {
+  'am-add-no':'#am-add-go','am-add-name':'#am-add-go',
+  'am-swap-old':'#am-swap-go','am-swap-no':'#am-swap-go','am-swap-name':'#am-swap-go',
+  'am-fix-old':'#am-fix-go','am-fix-no':'#am-fix-go'
+};
+$('#am-detail').addEventListener('keydown', e=>{
+  if(e.key!=='Enter' || e.isComposing || e.repeat) return;
+  const t=AM_ENTER[e.target.id]; if(!t) return;
+  e.preventDefault(); e.stopPropagation();
+  $(t).click();
+});
+
+// ==========================================================
+// ⚡ CS TOOLS (dari script CS Tools lama)
+// Account Listing dibuka di iframe tersembunyi, member dicari pakai username,
+// lalu tombol bawaan BO (Edit / Password / Reset PIN) diklik di baris member itu.
+// Pengaturan pakai key yang sama dengan script lama (csToolsSettingsV1), jadi kebawa.
+// Kunci / Buka Kunci: Status & Suspend dicek dulu (Account Listing), lalu dicek ulang setelah disimpan.
+// ==========================================================
+const CS_KEY='csToolsSettingsV1';
+function csCfg(){
+  let s={}; try{ s=JSON.parse(localStorage.getItem(CS_KEY)||'{}')||{}; }catch(e){ s={}; }
+  return { password:s.password||'Aass@1122', suspendNote:s.suspendNote||s.note||'done', unsuspendNote:s.unsuspendNote||s.note||'done' };
+}
+const CS_LABEL={pass:'Reset Password', unsus:'Buka Kunci', sus:'Kunci', pin:'Reset PIN', nama:'Ganti Nama'};
+// Nilai <select> di form Edit Account Listing
+const CS_VAL = { statusOn:'1', statusOff:'0', susNo:'0', susYes:'1' };
+
+// Buka Account Listing di iframe tersembunyi dan cari member-nya
+async function csBukaFrame(id, user, slot){
+  const fr=amIframe(location.origin+AM_LIST_PATH);
+  slot.frame=fr;
+  const D=()=>{ try{ return fr.contentDocument; }catch(e){ return null; } };
+  const W=()=>fr.contentWindow;
+  const siap=()=>{ const d=D(); return d && d.readyState==='complete' && d.getElementById('member_search_form') && W().jQuery ? d : null; };
+  let d=await amWait(siap, 20000);
+  if(!d) throw new Error('Account Listing gagal dimuat (sesi BO habis?)');
+  W().confirm=()=>true;
+  const pilihan=d.querySelector('select[name="form_select"]');
+  if(pilihan){ W().jQuery(pilihan).val('user_name').trigger('change'); }
+  const inp=d.querySelector('input[name="user_name"]');
+  if(!inp) throw new Error('kolom Username di Account Listing nggak ketemu');
+  inp.value=user;
+  inp.dispatchEvent(new (W().Event)('input',{bubbles:true}));
+  inp.dispatchEvent(new (W().Event)('change',{bubbles:true}));
+  const btn=d.getElementById('agent_search');
+  if(btn) btn.click(); else d.getElementById('member_search_form').submit();
+  // tunggu hasil: baris member dengan ID yang sama
+  const link=await amWait(()=>{
+    const dd=siap(); if(!dd) return null;
+    return [...dd.querySelectorAll('a[href*="member_details/"]')].find(a=>(a.getAttribute('href')||'').includes('member_details/'+id)) || null;
+  }, 20000);
+  if(!link) throw new Error('member '+user+' nggak ketemu di Account Listing');
+  d=D(); W().confirm=()=>true;
+  const tr=link.closest('tr');
+  const q=s=>(tr && tr.querySelector(s)) || d.querySelector(s);
+  return {d, W:W(), q, tr, id};
+}
+// v2.14.0: Account Listing buat CS Tools disiapin duluan (pas member dipilih & habis tiap aksi),
+// jadi pas tombol diklik iframe-nya biasanya udah siap -> nggak nunggu loading halaman lagi.
+const CS_PREP_TTL_MS = 5 * 60 * 1000;
+let csPrep=null;   // {id, user, t, used, frame, p}
+function csBuang(){ if(csPrep && csPrep.frame) csPrep.frame.remove(); csPrep=null; }
+function csWarm(){
+  if(!am.id || !am.user) return;
+  if(csPrep && csPrep.id===am.id && !csPrep.used && Date.now()-csPrep.t<CS_PREP_TTL_MS) return;
+  csBuang();
+  const slot={id:am.id, user:am.user, t:Date.now(), used:false, frame:null};
+  slot.p=csBukaFrame(slot.id, slot.user, slot);
+  slot.p.catch(()=>{ if(slot.frame) slot.frame.remove(); if(csPrep===slot) csPrep=null; });
+  csPrep=slot;
+}
+async function csSiapkan(){
+  const slot=csPrep;
+  if(slot && slot.id===am.id && !slot.used && Date.now()-slot.t<CS_PREP_TTL_MS){
+    slot.used=true;
+    try{
+      const F=await slot.p;
+      if(slot.frame && slot.frame.isConnected && F.tr && F.tr.isConnected) return F;
+    }catch(e){}
+  }
+  // belum ada yang siap -> buka baru
+  csBuang();
+  const baru={id:am.id, user:am.user, t:Date.now(), used:true, frame:null};
+  csPrep=baru;
+  return csBukaFrame(baru.id, baru.user, baru);
+}
+function csSet(F, el, v){
+  el.value=v;
+  el.dispatchEvent(new F.W.Event('input',{bubbles:true}));
+  el.dispatchEvent(new F.W.Event('change',{bubbles:true}));
+}
+// Pilih value di <select> (lewat jQuery BO kalau ada, biar event-nya kepanggil)
+function csPilih(F, sel, v){
+  sel.value=v;
+  if(F.W.jQuery) F.W.jQuery(sel).val(v).trigger('change');
+  else sel.dispatchEvent(new F.W.Event('change',{bubbles:true}));
+  return sel.value===v;
+}
+// Teks Status / Suspend yang lagi tampil di baris member (span _display)
+function csDisp(F, key){
+  const e=(F.tr && (F.tr.querySelector(`[id="${key}_${F.id}_display"]`) || F.tr.querySelector(`[id^="${key}_"][id$="_display"]`)))
+    || F.d.getElementById(`${key}_${F.id}_display`);
+  return e ? e.textContent.trim().replace(/\s+/g,' ') : '';
+}
+async function csTunggu(fn, ms=12000){ const v=await amWait(fn, ms); if(!v) throw new Error('timeout'); return v; }
+const csVis = (F, el) => !!el && el.getClientRects().length>0 && F.W.getComputedStyle(el).display!=='none';
+function csSwalTeks(F){
+  const p=[...F.d.querySelectorAll('.swal2-popup, .swal-modal, .sweet-alert')].find(x=>csVis(F,x));
+  return p ? (p.textContent||'').replace(/\s+/g,' ').trim().slice(0,120) : '';
+}
+// Ambil Status & Suspend terbaru member dari Account Listing (lewat request, tanpa iframe)
+async function csCekAkun(id, user){
+  const x=(await amListing('user', user)).find(h=>h.id===id) || null;
+  amSetAkun(id, x);
+  return x;
+}
+
+const CS_AKSI = {
+  async pass(F){
+    const c=csCfg();
+    const edit=await csTunggu(()=>F.q('a[onclick*="account_password_edit"]'));
+    edit.click();
+    const inp=await csTunggu(()=>F.d.querySelector('input[id^="chg_password_"]'));
+    csSet(F, inp, c.password);
+    const sub=await csTunggu(()=>F.d.querySelector('button.pass.btn-success'), 5000);
+    sub.click();
+    return 'password → '+c.password;
+  },
+  async pin(F){
+    const edit=await csTunggu(()=>F.q('a[onclick*="account_password_edit"]'));
+    edit.click();
+    const btn=await csTunggu(()=>F.d.querySelector('a[onclick*="reset_pin"]'));
+    btn.click();
+    await sleep(700);
+    btn.click();
+    const close=await csTunggu(()=>F.d.querySelector('button.close[data-dismiss="modal"]'), 5000);
+    await sleep(500);
+    close.click();
+    return '';
+  },
+  async sus(F){ return csSuspend(F, true); },
+  async unsus(F){ return csSuspend(F, false); },
+  async nama(F, nama){
+    const edit=await csTunggu(()=>F.q('a[onclick*="edit_button"]'));
+    edit.click();
+    const inp=await csTunggu(()=>F.q('input[id^="firstname_"]'));
+    csSet(F, inp, nama);
+    const sub=await csTunggu(()=>F.q('a[onclick*="submit_button"]'), 5000);
+    sub.click();
+    return 'nama → '+nama;
+  }
+};
+// kunci=true  -> Status Off (0) + Suspend Suspended (1)
+// kunci=false -> Status On (1)  + Suspend No (0)
+async function csSuspend(F, kunci){
+  const c=csCfg();
+  const awal=`Status ${csDisp(F,'status')||'-'} / Suspend ${csDisp(F,'suspend')||'-'}`;
+  const edit=await csTunggu(()=>F.q('a[onclick*="edit_button"]'));
+  edit.click();
+  const st=await csTunggu(()=>F.q(`select[id="status_${F.id}"]`) || F.q('select[id^="status_"]'));
+  const sp=await csTunggu(()=>F.q(`select[id="suspend_${F.id}"]`) || F.q('select[id^="suspend_"]'));
+  const vSt = kunci ? CS_VAL.statusOff : CS_VAL.statusOn;
+  const vSp = kunci ? CS_VAL.susYes    : CS_VAL.susNo;
+  if(!csPilih(F, st, vSt)) throw new Error('opsi Status "'+vSt+'" nggak ada di form BO');
+  if(!csPilih(F, sp, vSp)) throw new Error('opsi Suspend "'+vSp+'" nggak ada di form BO');
+  const teksOpt = sel => (sel.options[sel.selectedIndex]||{}).text || sel.value;
+  const tujuan=`Status ${teksOpt(st).trim()} / Suspend ${teksOpt(sp).trim()}`;
+  const save=await csTunggu(()=>F.q('a[onclick*="submit_button"]'), 5000);
+  save.click();
+  const reason=await csTunggu(()=>F.d.querySelector('#reason'), 9000);
+  const note=(kunci?c.suspendNote:c.unsuspendNote).trim() || 'done';
+  csSet(F, reason, note);
+  const ok=await csTunggu(()=>F.d.querySelector('.swal2-confirm'), 5000);
+  ok.click();
+  // tunggu tampilan baris di BO ikut berubah (kalau BO update tanpa reload)
+  await amWait(()=>amSus(csDisp(F,'suspend'))===kunci, 6000);
+  return `${awal} → ${tujuan} · alasan: ${note}`;
+}
+
+async function csJalan(aksi, arg){
+  if(!am.id || !am.user){ amStatus('Pilih member dulu', true); return; }
+  if(am.csBusy || am.running){ amStatus('Masih memproses, tunggu sebentar...'); return; }
+  const user=am.user, id=am.id, lbl=CS_LABEL[aksi];
+  const kunci = aksi==='sus', cekSus = aksi==='sus' || aksi==='unsus';
+  am.csBusy=true; $('#cs-bar').classList.add('busy');
+  // iframe Account Listing disiapin barengan sama cek status (nggak antri)
+  const fP=csSiapkan(); fP.catch(()=>{});
+  try{
+    // 1) cek Status & Suspend sekarang
+    if(cekSus){
+      amStatus('Cek Status & Suspend '+user+'...');
+      const x=await csCekAkun(id, user);
+      if(!x) throw new Error('member nggak ketemu di Account Listing');
+      if(!x.sus) throw new Error('kolom Suspend nggak kebaca di Account Listing');
+      const udah = kunci ? amSus(x.sus) && !amOn(x.sts) : !amSus(x.sus) && amOn(x.sts);
+      if(udah){
+        amStatus(`${user} udah ${kunci?'terkunci':'terbuka'} (Status ${x.sts||'-'} · Suspend ${x.sus||'-'}) — nggak diproses`);
+        toast(`${user} udah ${kunci?'terkunci':'terbuka'}`);
+        return;
+      }
+    }
+    // 2) jalankan aksi di Account Listing
+    amStatus(lbl+' '+user+'...');
+    const F=await fP;
+    let info=await CS_AKSI[aksi](F, arg);
+    // tunggu popup respon BO (maks 2,5 detik), nggak jeda tetap
+    await amWait(()=>csSwalTeks(F)||null, cekSus?1200:2500);
+    await sleep(300);
+    const sw=csSwalTeks(F);
+    if(sw && /fail|gagal|error|invalid/i.test(sw)) throw new Error(sw);
+    // 3) verifikasi ulang ke Account Listing
+    if(cekSus){
+      amStatus('Verifikasi Status & Suspend '+user+'...');
+      let x=null;
+      for(let i=0;i<4;i++){
+        x=await csCekAkun(id, user);
+        if(x && amSus(x.sus)===kunci) break;
+        await sleep(800);
+      }
+      if(!x) throw new Error('member nggak ketemu waktu verifikasi');
+      if(amSus(x.sus)!==kunci) throw new Error(`BO masih Status ${x.sts||'-'} / Suspend ${x.sus||'-'} — belum ${kunci?'terkunci':'terbuka'}`);
+      info += ` · sekarang Status ${x.sts||'-'} / Suspend ${x.sus||'-'}`;
+    }
+    log('ok', `CS: ${lbl}`, user+(info?' · '+info:'')+(sw?' · BO: '+sw:''));
+    amStatus(lbl+' selesai ✓ ('+user+')'+(aksi==='pass'?' · username tercopy':''));
+    toast(lbl+' selesai: '+user);
+  }catch(e){
+    log('err', `CS gagal: ${lbl}`, user+' · '+e.message);
+    amStatus(lbl+' gagal: '+e.message, true);
+  }finally{
+    if(csPrep && csPrep.used) csBuang();
+    am.csBusy=false; $('#cs-bar').classList.remove('busy');
+    setTimeout(csWarm, 400);   // siapin lagi buat aksi berikutnya
+  }
+}
+
+function csIsiSet(){ const c=csCfg(); $('#cs-pass').value=c.password; $('#cs-snote').value=c.suspendNote; $('#cs-unote').value=c.unsuspendNote; }
+$('#cs-bar').addEventListener('click', e=>{
+  const b=e.target.closest('button[data-cs]'); if(!b) return;
+  const a=b.dataset.cs;
+  if(a==='set'){ csIsiSet(); $('#cs-set-box').style.display=$('#cs-set-box').style.display==='none'?'flex':'none'; $('#cs-nama-box').style.display='none'; return; }
+  if(a==='nama'){ $('#cs-nama-box').style.display='flex'; $('#cs-set-box').style.display='none'; $('#cs-nama').value=''; $('#cs-nama').focus(); return; }
+  if(!am.id){ amStatus('Pilih member dulu', true); return; }
+  const c=csCfg(), s=am.saldo;
+  const skrg = s && s.st==='ok' && (s.sts || s.sus) ? `\nSekarang: Status ${s.sts||'-'} · Suspend ${s.sus||'-'}` : '';
+  const tanya={
+    pass:`Reset password ${am.user} jadi "${c.password}"?`,
+    pin:`Reset PIN ${am.user}?`,
+    sus:`KUNCI akun ${am.user}?${skrg}\nJadi: Status Off · Suspend Suspended\nAlasan: ${c.suspendNote}`,
+    unsus:`Buka kunci akun ${am.user}?${skrg}\nJadi: Status On · Suspend No\nAlasan: ${c.unsuspendNote}`
+  }[a];
+  if(a==='pass') salin(am.user);   // copy username langsung (masih dalam klik, biar clipboard diizinkan)
+  if(!window.confirm(tanya)) return;
+  csJalan(a);
+});
+// Ganti Nama lewat Member Details (Account Name → Save Changes), sama kayak waktu Tambah / Ganti rekening
+function csNamaGo(){
+  const n=$('#cs-nama').value.trim().toUpperCase();
+  if(!n){ amStatus('Nama tidak boleh kosong', true); return; }
+  if(!amReady()) return;
+  if(n===amAccName()){ amStatus('Account Name sudah "'+n+'"', true); return; }
+  if(!window.confirm(`Ganti Account Name ${am.user}\ndari "${amAccName()||'-'}" jadi "${n}"?`)) return;
+  $('#cs-nama-box').style.display='none';
+  amRun([{type:'rename', label:'Mengganti Account Name', name:n}], `Ganti Nama ${amAccName()||'-'} → ${n}`);
+}
+$('#cs-nama-go').addEventListener('click', csNamaGo);
+$('#cs-nama').addEventListener('keydown', e=>{ if(e.key==='Enter' && !e.isComposing){ e.preventDefault(); csNamaGo(); } });
+$('#cs-nama').addEventListener('input', e=>{ const el=e.target, pos=el.selectionStart; el.value=el.value.toUpperCase(); try{ el.setSelectionRange(pos,pos); }catch(_){} });
+$('#cs-nama-x').addEventListener('click', ()=>{ $('#cs-nama-box').style.display='none'; });
+$('#cs-set-x').addEventListener('click', ()=>{ $('#cs-set-box').style.display='none'; });
+$('#cs-set-go').addEventListener('click', ()=>{
+  const password=$('#cs-pass').value, suspendNote=$('#cs-snote').value.trim(), unsuspendNote=$('#cs-unote').value.trim();
+  if(!password){ toast('Password reset tidak boleh kosong'); return; }
+  if(!suspendNote || !unsuspendNote){ toast('Alasan Kunci & Buka Kunci tidak boleh kosong'); return; }
+  try{ localStorage.setItem(CS_KEY, JSON.stringify({password, suspendNote, unsuspendNote})); }catch(e){}
+  toast('Pengaturan CS tersimpan'); $('#cs-set-box').style.display='none';
+});
+
+// ==========================================================
+// 💸 ADJUST DEPOSIT / WITHDRAWAL (v2.17.0)
+// Halaman /admin_deposit atau /admin_withdrawal dibuka di iframe tersembunyi:
+//   1) cari member (Username dulu, kalau nggak ada User ID)
+//   2) isi form:
+//      - Deposit Biasa   : Deposit Method Bank · Sender Fund Account pertama · Bank QRISHOKI · No Promotion · nominal · reference
+//      - Manual Adjust   : centang Adjustment dulu -> Jumlah Adjustment + Reason
+//      - Adjust Withdraw : Wallet Type -> centang Adjustment dulu -> Withdraw Amount + Reason
+//   3) Submit lewat tombol Submit BO (validasi BO tetap jalan)
+//   4) CONFIRM: transaksi barunya dicari di tabel Instant Transaction (halaman ini) lalu di-Confirm
+//      lewat link Confirm BO (sama kayak klik Confirm + OK). Transaksi yang minta pilih Payment Gateway nggak disentuh.
+// Reference yang udah pernah di-submit disimpan di localStorage -> nggak bisa dobel.
+// ==========================================================
+const ADJ_KEY_DONE = 'wdm_adj_done', ADJ_KEY_CFG = 'wdm_adj_cfg';
+const ADJ_JEDA_MS = 1200;
+const ADJ_PAGE = {
+  dep: { path:'/admin_deposit',    form:'save_admin_deposit',    box:'admin_deposit_form',    saldo:'credit_balance',      siap:'deposit_amount', nama:'Admin Deposit',    tipe:'1' },
+  wd:  { path:'/admin_withdrawal', form:'save_admin_withdrawal', box:'admin_Withdrawal_form', saldo:'game_credit_balance', siap:'amount1',        nama:'Admin Withdrawal', tipe:'2' }
+};
+const JENIS_LBL = { biasa:'Adjust Deposit', manual:'Manual Adjustment', wd:'Adjust Withdrawal' };
+const adj = { frames:{}, busy:false, mode:'biasa', swal:'', alert:'', confirmed:new Set() };
+let ADJ_ROWS = [];        // hasil filter paste
+const ADJ_MANUAL = [];    // riwayat manual adjustment / withdrawal (sesi ini)
+
+function adjCfg(){
+  let c={}; try{ c=JSON.parse(localStorage.getItem(ADJ_KEY_CFG)||'{}')||{}; }catch(e){ c={}; }
+  return { bank: String(c.bank||'QRISHOKI').toUpperCase(), reason: String(c.reason||'') };
+}
+function adjSimpanCfg(){
+  try{ localStorage.setItem(ADJ_KEY_CFG, JSON.stringify({ bank: $('#adj-bank').value.trim().toUpperCase() || 'QRISHOKI', reason: $('#adj-reason').value.trim() })); }catch(e){}
+}
+function adjDone(){
+  let o={}; try{ o=JSON.parse(localStorage.getItem(ADJ_KEY_DONE)||'{}')||{}; }catch(e){ o={}; }
+  const batas=Date.now()-60*864e5; for(const k in o) if(!o[k] || o[k].t<batas) delete o[k];
+  return o;
+}
+function adjTandaiDone(ref, info){
+  if(!ref) return;
+  const o=adjDone(); o[ref.toLowerCase()]=Object.assign({t:Date.now()}, info||{});
+  try{ localStorage.setItem(ADJ_KEY_DONE, JSON.stringify(o)); }catch(e){}
+}
+const adjSudah = ref => !!ref && !!adjDone()[ref.toLowerCase()];
+
+// ---------- FILTER BARIS PASTE (auto detect, urutan bebas) ----------
+// Tiap transaksi butuh: Username + Deposit Amount (wajib), Reference No (opsional tapi disarankan).
+// Bisa format apa aja:
+//   - baris lengkap dari BO (tanggal, username, kode, reference, status, nominal, fee, net, remark…)
+//   - urutan acak: "01a12670-… keleng1 49.000" / "keleng1 Rp49rb"
+//   - pakai label: "user: keleng1  ref: 01a1…  amount: 49000"
+//   - 1 transaksi dipecah beberapa baris (username / nominal / reference di baris sendiri-sendiri)
+// Yang kurang bisa diisi langsung di tabel.
+const ADJ_RE_REF = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/i;
+const ADJ_RE_WAKTU = /^(\d{4}-\d{2}-\d{2}|\d{1,2}:\d{2}(:\d{2})?|\d{4}-\d{2}-\d{2} \d{1,2}:\d{2}(:\d{2})?|\d{1,2}\/\d{1,2}\/\d{2,4})$/;
+const ADJ_STOP = new Set(('failed fail success successful sukses pending approved approve rejected reject in progress done gagal berhasil ' +
+  'the promotion max limit has reached is was of to and a an for with not no yes by on at from ' +
+  'qris qrishoki qrissuper agent bank dana ovo gopay linkaja shopeepay bca bri bni mandiri bsi cimb seabank jago neo ' +
+  'deposit depo dp withdraw withdrawal wd rp idr username user userid member id ref reference refno trx kode code nominal amount jumlah ' +
+  'manual adjustment adjust game wallet commission transfer ewallet e-wallet pulsa crypto status remark fee net total tid trxid txid transaction').split(/\s+/));
+// 49,000 / 49.000 / 49000 / 49,000.00 / Rp49.000 / 49k / 49rb / 1,5jt -> angka
+function adjAngka(s){
+  s=String(s||'').trim().replace(/^(rp\.?|idr)\s*/i,'').replace(/[,.]-$/,'');
+  let m=s.match(/^(\d+(?:[.,]\d+)?)\s*(k|rb|ribu|jt|juta)$/i);
+  if(m){ const v=parseFloat(m[1].replace(',','.')); return Math.round(v*(/^(k|rb|ribu)$/i.test(m[2])?1e3:1e6)); }
+  if(/^\d{1,3}(,\d{3})+(\.\d{1,2})?$/.test(s)) return Math.floor(+s.replace(/,/g,''));
+  if(/^\d{1,3}(\.\d{3})+(,\d{1,2})?$/.test(s)) return Math.floor(+s.replace(/\./g,'').replace(',','.'));
+  if(/^\d+([.,]\d{1,2})?$/.test(s)) return Math.floor(+s.replace(',','.'));
+  return null;
+}
+// angka yang masuk akal sebagai nominal (bukan nomor HP / rekening / tahun)
+const adjUang = t => { const v=adjAngka(t); if(v==null || v<1000) return null; const dig=String(t).replace(/\D/g,''); if(/^0\d{8,}$/.test(dig) || (!/[.,kKrRjJ]/.test(t) && dig.length>=10)) return null; return v; };
+const adjPecah = t => { const a=t.split('\t').map(x=>x.trim()).filter(Boolean); return a.length>1 ? a : t.split(/\s+/).filter(Boolean); };
+const adjCalonUser = t => /^[A-Za-z0-9_.@-]{3,30}$/.test(t) && /[A-Za-z]/.test(t) && !ADJ_RE_REF.test(t) && adjAngka(t)==null && !ADJ_STOP.has(t.toLowerCase()) && !/^(rp|idr)\d/i.test(t);
+
+// Ambil field dari 1 baris. Return {id, alt, ref, amt, status, remark} (yang nggak ketemu = kosong)
+function adjBacaBaris(l){
+  const f={};
+  // 1) pakai label
+  const lab=(re)=>{ const m=l.match(re); return m ? m[m.length-1].trim() : ''; };
+  const lUser=lab(/(?:^|[^A-Za-z])(?:username|user\s*name|user|member|userid|user\s*id|id)\s*[:=]\s*([A-Za-z0-9_.@-]+)/i);
+  const lRef=lab(/\b(?:reference\s*no|reference|ref\s*no|refno|no\s*ref|ref|trx\s*id|transaction\s*id|trans\s*id|tid|trx|kode)\s*[:=]\s*([A-Za-z0-9_-]+)/i);
+  const lAmt=lab(/\b(?:deposit\s*amount|amount|nominal|jumlah|deposit|depo|dp)\s*[:=]?\s*((?:rp\.?\s*)?[\d.,]+\s*(?:k|rb|ribu|jt|juta)?)(?![\d.,])/i);
+  if(lUser && adjCalonUser(lUser)) f.id=lUser;
+  if(lRef) f.ref=lRef;
+  if(lAmt && adjUang(lAmt)) f.amt=adjUang(lAmt);
+  // 2) reference format uuid
+  const mRef=l.match(ADJ_RE_REF);
+  if(!f.ref && mRef) f.ref=mRef[0];
+  let tok=adjPecah(l);
+  const tab=l.includes('\t');
+  // 3) baris lengkap dari BO (ada tanggal + reference): pakai posisi kolom
+  const nWaktu=tok.filter(t=>ADJ_RE_WAKTU.test(t) || /^\d{4}-\d{2}-\d{2} \d/.test(t)).length;
+  if(mRef && nWaktu>=2){
+    const kiri=adjPecah(l.slice(0, mRef.index)).filter(t=>!ADJ_RE_WAKTU.test(t) && !/^\d{4}-\d{2}-\d{2} \d/.test(t));
+    const kanan=adjPecah(l.slice(mRef.index+mRef[0].length));
+    if(!f.id){ const u=kiri.length>1 ? kiri[kiri.length-2] : kiri[0]; if(u && adjCalonUser(u)) f.id=u; }
+    if(kiri.length>1) f.alt=kiri[kiri.length-1];
+    const iAmt=kanan.findIndex(t=>adjAngka(t)!=null);
+    if(!f.amt && iAmt>=0) f.amt=adjAngka(kanan[iAmt]);
+    f.status=(kanan.slice(0, iAmt<0?kanan.length:iAmt).find(t=>/^[a-z]+$/i.test(t))||'');
+    let j=iAmt; while(j>=0 && j<kanan.length && adjAngka(kanan[j])!=null) j++;
+    f.remark=(j>=0 && j<kanan.length) ? (tab ? kanan[j] : kanan.slice(j).join(' ')) : '';
+    return f;
+  }
+  // 4) urutan bebas: tebak dari bentuk tiap token
+  // buang label ("TID :", "Nominal:" dll) biar labelnya nggak ketebak jadi username
+  tok=adjPecah(l.replace(/(^|\s)[A-Za-z][A-Za-z ]{0,24}?\s*[:=]/g,' '));
+  tok=tok.flatMap(t=>t.split(/[|;]+/)).map(t=>t.replace(/^[("'\[]+|[)"'\],:]+$/g,'')).filter(Boolean)
+         .filter(t=>!ADJ_RE_WAKTU.test(t) && !ADJ_RE_REF.test(t));
+  // gabung "Rp 49.000" / "49 rb"
+  const gab=[];
+  tok.forEach(t=>{
+    const p=gab[gab.length-1];
+    if(p && /^(rp\.?|idr)$/i.test(p) && /^\d/.test(t)) gab[gab.length-1]=p+t;
+    else if(p && /^\d[\d.,]*$/.test(p) && /^(k|rb|ribu|jt|juta)$/i.test(t)) gab[gab.length-1]=p+t;
+    else gab.push(t);
+  });
+  const st=gab.find(t=>/^(failed|fail|success|sukses|pending|gagal|approved|rejected)$/i.test(t));
+  if(st) f.status=st;
+  if(!f.amt){
+    const uang=gab.map(t=>({t, v:adjUang(t), fmt:/[.,kKrRjJ]|^rp/i.test(t)})).filter(x=>x.v!=null);
+    // prioritas: yang ada format uang (49.000 / Rp / rb), lalu yang paling besar
+    uang.sort((a,b)=>(b.fmt-a.fmt) || (b.v-a.v));
+    if(uang.length) f.amt=uang[0].v;
+  }
+  // baris yang isinya cuma kalimat (tanpa nominal / reference / label) -> bukan transaksi
+  if(!f.amt && !f.ref && !lUser && gab.length>1) return {};
+  if(!f.id){
+    const calon=gab.filter(adjCalonUser).map((t,i)=>({t, s:(/\d/.test(t)&&/[a-z]/i.test(t)?3:0) + (t.length>=4?1:0) - i*0.01}));
+    calon.sort((a,b)=>b.s-a.s);
+    if(calon.length) f.id=calon[0].t;
+  }
+  return f;
+}
+function adjValidasi(r){
+  r.err='';
+  if(!r.id) r.err='Username belum ada';
+  else if(!r.amt || r.amt<=0) r.err='Nominal belum ada';
+  if(r.err){ r.state='err'; r.pilih=false; return r; }
+  if(r.ref && adjSudah(r.ref)){ r.state='dobel'; r.pilih=false; return r; }
+  if(r.state==='err' || r.state==='dobel' || !r.state) r.state='siap';
+  return r;
+}
+function adjFilter(teks){
+  const recs=[];
+  let cur=null;
+  const tutup=()=>{ if(cur && (cur.id||cur.amt||cur.ref)) recs.push(cur); cur=null; };
+  String(teks||'').split(/\r?\n/).forEach(line=>{
+    const l=line.trim();
+    if(!l){ tutup(); return; }
+    const f=adjBacaBaris(l);
+    if(!(f.id||f.amt||f.ref)) return;   // baris sampah
+    // field yang udah ada di transaksi sekarang -> berarti transaksi baru
+    if(cur && ((f.id && cur.id) || (f.amt && cur.amt) || (f.ref && cur.ref))) tutup();
+    if(!cur) cur={raw:'', id:'', alt:'', ref:'', amt:null, status:'', remark:'', jenis:'biasa'};
+    cur.raw=(cur.raw?cur.raw+'\n':'')+l;
+    ['id','alt','ref','amt','status','remark'].forEach(k=>{ if(f[k] && !cur[k]) cur[k]=f[k]; });
+  });
+  tutup();
+  const seen=new Set();
+  return recs.map(r=>{
+    adjValidasi(r);
+    if(!r.err && r.ref){
+      if(seen.has(r.ref.toLowerCase())){ r.err='Reference dobel di paste-an ini'; r.state='err'; }
+      seen.add(r.ref.toLowerCase());
+    }
+    r.pilih = !r.err && r.state==='siap' && !/^success/i.test(r.status||'');
+    return r;
+  });
+}
+
+// ---------- TAMPILAN ----------
+function adjBadge(r){
+  const p=esc(r.pesan||'');
+  switch(r.state){
+    case 'err':   return `<span class="bd off" title="${esc(r.raw)}">✕ ${esc(r.err)}</span>`;
+    case 'dobel': return `<span class="bd warn" title="Reference ini udah pernah di-submit lewat menu Adjust">⚠ Udah pernah di-submit</span>`;
+    case 'jalan': return `<span class="bd run">⟳ ${p||'Memproses…'}</span>`;
+    case 'ok':    return `<span class="bd ok2">✓ Sukses &amp; Confirmed</span><div class="hint" style="margin:2px 0 0">${p}</div>`;
+    case 'warn':  return `<span class="bd warn">⚠ Cek BO</span><div class="hint" style="margin:2px 0 0">${p}</div>`;
+    case 'gagal': return `<span class="bd off">✕ Gagal</span><div class="hint" style="margin:2px 0 0;color:#f87171">${p}</div>`;
+    default:      return '<span class="bd pm">Siap</span>';
+  }
+}
+function adjRender(){
+  const body=$('#adj-body'); if(!body) return;
+  body.innerHTML = ADJ_ROWS.length ? ADJ_ROWS.map((r,i)=>{
+    const bisa = !r.err && !adj.busy && r.state!=='ok';
+    const ed = !adj.busy && r.state!=='ok' && r.state!=='jalan';
+    return `<tr data-i="${i}">
+      <td><input type="checkbox" class="pick" data-i="${i}" ${r.pilih?'checked':''} ${bisa?'':'disabled'}></td>
+      <td>${i+1}</td>
+      <td><input class="adj-in${r.id?'':' kosong'}" data-i="${i}" data-f="id" value="${esc(r.id||'')}" placeholder="username" ${ed?'':'disabled'}>${r.member && r.member!==r.id?`<div class="hint" style="margin:1px 0 0">BO: ${esc(r.member)}</div>`:''}</td>
+      <td style="color:#9a96c0">${esc(r.alt||'-')}</td>
+      <td class="nom"><input class="adj-in num${r.amt?'':' kosong'}" data-i="${i}" data-f="amt" value="${r.amt?formatRibuan(r.amt):''}" placeholder="nominal" inputmode="numeric" ${ed?'':'disabled'}></td>
+      <td class="ref"><input class="adj-in ref${r.ref?'':' opsi'}" data-i="${i}" data-f="ref" value="${esc(r.ref||'')}" placeholder="(tanpa reference)" ${ed?'':'disabled'}></td>
+      <td>${r.status?`<span class="bd ${/fail/i.test(r.status)?'off':'pm'}">${esc(r.status)}</span>`:''}${r.remark?`<div class="hint" style="margin:2px 0 0">${esc(r.remark)}</div>`:''}</td>
+      <td>${adjBadge(r)}</td></tr>`;
+  }).join('') : '<tr><td colspan="8" class="empty">Paste baris transaksi di atas lalu klik Filter</td></tr>';
+  const pilih=ADJ_ROWS.filter(r=>r.pilih && !r.err);
+  $('#adj-n').textContent=pilih.length;
+  $('#adj-tot').textContent=formatRibuan(pilih.reduce((s,r)=>s+(r.amt||0),0))||'0';
+  $('#adj-go').disabled = adj.busy || !pilih.length;
+  const bisaAll=ADJ_ROWS.filter(r=>!r.err && r.state!=='ok');
+  $('#adj-all').checked = bisaAll.length>0 && bisaAll.every(r=>r.pilih);
+  $('#adj-all').indeterminate = bisaAll.some(r=>r.pilih) && !bisaAll.every(r=>r.pilih);
+}
+function adjRenderManual(){
+  const b=$('#adj-m-body'); if(!b) return;
+  b.innerHTML = ADJ_MANUAL.length ? ADJ_MANUAL.map(r=>`<tr><td>${jam(new Date(r.t))}</td>
+      <td><span class="bd ${r.jenis==='wd'?'off':'pm'}">${r.jenis==='wd'?'💳 Withdraw':'✍️ Deposit'}</span></td>
+      <td><b>${esc(r.member||r.id)}</b></td><td class="nom">Rp ${formatRibuan(r.amt)}</td><td>${adjBadge(r)}</td></tr>`).join('')
+    : '<tr><td colspan="5" class="empty">Belum ada</td></tr>';
+  ['#adj-m-go','#adj-w-go'].forEach(id=>{ $(id).disabled = adj.busy; });
+}
+function adjStatus(t, err){ const e=$('#adj-st'); if(!e) return; e.textContent=t||''; e.style.color=err?'#f87171':'#a5d6a7'; }
+function adjSetBusy(b){
+  adj.busy=b;
+  ['#adj-go','#adj-m-go','#adj-w-go','#adj-filter','#adj-clear'].forEach(id=>{ const el=$(id); if(el) el.classList.toggle('busy', b); });
+  adjRender(); adjRenderManual();
+}
+
+// ---------- IFRAME ADMIN DEPOSIT / WITHDRAWAL ----------
+const adjFW = k => adj.frames[k] && adj.frames[k].contentWindow;
+const adjFD = k => { try{ return adj.frames[k] && adj.frames[k].contentDocument; }catch(e){ return null; } };
+function adjBuang(k){ if(adj.frames[k]){ adj.frames[k].remove(); adj.frames[k]=null; } }
+async function adjSiap(k){
+  const P=ADJ_PAGE[k];
+  if(!adj.frames[k] || !adj.frames[k].isConnected) adj.frames[k]=amIframe(location.origin+P.path);
+  const d=await amWait(()=>{
+    const d=adjFD(k), w=adjFW(k);
+    if(!(d && d.readyState==='complete' && w && w.jQuery && d.getElementById('agent_search') && d.getElementById(P.box))) return null;
+    if(d.querySelector('input[type=password]')) return null;
+    if(!w.__wdmAdj){
+      w.__wdmAdj=true;
+      w.confirm=()=>true;
+      w.alert=m=>{ adj.alert=String(m==null?'':m); };
+      // pesan BO (swal / toastMessage) dicatat, nggak ngeblok
+      w.swal=(a,b)=>{ adj.swal=[a,b].filter(x=>typeof x==='string').join(': ') || 'swal'; return Promise.resolve(true); };
+      if(typeof w.toastMessage==='function'){ const asli=w.toastMessage; w.toastMessage=function(h,m){ adj.swal=[h,m].filter(x=>typeof x==='string').join(': '); try{ return asli.apply(this, arguments); }catch(e){} }; }
+    }
+    return d;
+  }, 20000);
+  if(!d){
+    const dd=adjFD(k);
+    if(dd && dd.querySelector('input[type=password]')) throw new Error('sesi BO habis');
+    throw new Error(`halaman ${P.nama} gagal dimuat`);
+  }
+  return d;
+}
+const adjVis = (k, el) => !!el && el.getClientRects().length>0 && adjFW(k).getComputedStyle(el).display!=='none';
+function adjSet(k, el, v){
+  const w=adjFW(k);
+  el.value=v;
+  if(w.jQuery) w.jQuery(el).trigger('input').trigger('keyup').trigger('change');
+  else { el.dispatchEvent(new w.Event('input',{bubbles:true})); el.dispatchEvent(new w.Event('change',{bubbles:true})); }
+}
+function adjPilih(k, sel, v){
+  const w=adjFW(k);
+  if(w.jQuery) w.jQuery(sel).val(v).trigger('change'); else { sel.value=v; sel.dispatchEvent(new w.Event('change',{bubbles:true})); }
+  return sel.value===v;
+}
+// Elemen di dalam form yang lagi aktif (BO punya id dobel di bagian adjust / non-adjust)
+const adjAktif = (k, d, sel) => [...d.querySelectorAll(`#${ADJ_PAGE[k].form} ${sel}`)].find(e=>!e.disabled && adjVis(k, e)) || null;
+
+// Cari member. key: 'user_name' (Username) / 'agent_id' (User ID)
+async function adjCari(k, d, q, key){
+  const P=ADJ_PAGE[k];
+  const box=d.getElementById(P.box);
+  box.innerHTML='';
+  adj.swal='';
+  const opt=d.getElementById('member_option');
+  if(opt && !adjPilih(k, opt, key)) throw new Error('opsi cari "'+key+'" nggak ada di BO');
+  const inp=d.querySelector('input#player_id[type=text]') || d.getElementById('player_id');
+  inp.value=q;
+  const btn=d.getElementById('agent_search');
+  btn.disabled=false; btn.removeAttribute('disabled');
+  btn.click();
+  const h=await amWait(()=>{
+    if(adj.swal) return {err:adj.swal};
+    const u=box.querySelector('#user_name');
+    if(u && d.getElementById(P.siap)) return {ok:true, member:(u.value||'').trim(), saldo:angka((d.getElementById(P.saldo)||{}).value)};
+    const t=(box.textContent||'').replace(/\s+/g,' ').trim();
+    if(t && /not exist|not found|tidak (ada|ditemukan)/i.test(t)) return {err:t.slice(0,80)};
+    return null;
+  }, 15000);
+  if(!h) throw new Error('search member timeout');
+  return h;
+}
+// Urutan cari: Username -> User ID -> (kalau ada) kode cadangan
+async function adjCariMember(k, d, id, alt){
+  const coba=[[id,'user_name'],[id,'agent_id']];
+  if(alt && alt!==id) coba.push([alt,'user_name'],[alt,'agent_id']);
+  for(const [q,key] of coba){
+    const h=await adjCari(k, d, q, key);
+    if(!h.err){ h.key=key; h.q=q; return h; }
+  }
+  throw new Error(`member "${id}" nggak ketemu di ${ADJ_PAGE[k].nama}`);
+}
+
+// Centang Adjustment DULU, tunggu kolom jumlah adjustment kebuka (kayak klik manual di BO)
+async function adjCentang(k, d, idJumlah){
+  const w=adjFW(k);
+  const cb=d.querySelector(`#${ADJ_PAGE[k].form} #adjustment`) || d.getElementById('adjustment');
+  if(!cb) throw new Error('centang Adjustment nggak ada di form BO');
+  const terbuka=()=>{ const e=d.getElementById(idJumlah); return e && !e.disabled && adjVis(k, e) ? e : null; };
+  if(!cb.checked) cb.click();
+  let el=await amWait(terbuka, 2500);
+  if(!el){
+    // klik belum ke-handle -> paksa lewat handler jQuery BO
+    if(!cb.checked) cb.checked=true;
+    if(w.jQuery) w.jQuery(cb).triggerHandler('click');
+    el=await amWait(terbuka, 2500);
+  }
+  if(!el){
+    // terakhir: buka bagian adjust persis kayak handler BO
+    const $j=w.jQuery;
+    if($j){
+      $j('.non-adjust').addClass('d-none'); $j('.adjust').removeClass('d-none');
+      $j('.adjust input').attr('disabled', false);
+      $j('.non-adjust select').attr('disabled', true); $j('.non-adjust input').attr('disabled', true);
+    }
+    el=await amWait(terbuka, 1500);
+  }
+  if(!el || !cb.checked) throw new Error('centang Adjustment nggak kebuka (kolom jumlah adjustment masih terkunci)');
+  return el;
+}
+async function adjIsiJumlah(k, el, amt){
+  adjSet(k, el, String(amt));
+  await sleep(1200);   // BO validasi nominal / limit lewat ajax
+  const nilai=parseInt(String(el.value).replace(/[^\d.]/g,''))||0;
+  if(nilai!==amt) throw new Error(`jumlah ditolak BO (jadi "${el.value}")${adj.swal?' · '+adj.swal:''}${adj.alert?' · '+adj.alert:''}`);
+}
+function adjIsiReason(k, d, teks){
+  const rs=adjAktif(k, d, '[name="reason"]');
+  if(rs) adjSet(k, rs, teks||'');
+}
+
+// Deposit biasa
+async function adjIsiBiasa(d, r, cfgA){
+  const k='dep';
+  const cb=d.getElementById('adjustment');
+  if(cb && cb.checked){ cb.click(); await sleep(400); }
+  const dm=d.getElementById('deposit_method');
+  if(dm){
+    const o=[...dm.options].find(x=>/^bank$/i.test(x.text.trim())) || [...dm.options].find(x=>/bank/i.test(x.text));
+    if(!o) throw new Error('Deposit Method "Bank" nggak ada');
+    adjPilih(k, dm, o.value);
+    await sleep(700);
+  }
+  const snd=await amWait(()=>{
+    const s=d.getElementById('sender_bank_id'); if(!s || s.disabled) return null;
+    const o=[...s.options].find(x=>x.value && !/please select|pilih/i.test(x.text));
+    return o ? {s, o} : null;
+  }, 8000);
+  if(!snd) throw new Error('member nggak punya Sender Fund Account');
+  adjPilih(k, snd.s, snd.o.value);
+  const reB=new RegExp('^\\s*'+cfgA.bank.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'\\b','i');
+  const sels=[...d.querySelectorAll('#save_admin_deposit select[name="new_method_id"]')];
+  const bankSel=sels.find(s=>!s.disabled && [...s.options].some(o=>reB.test(o.text)));
+  if(!bankSel){
+    const ada=sels.some(s=>[...s.options].some(o=>reB.test(o.text)));
+    throw new Error(ada ? `Bank ${cfgA.bank} ada tapi bukan di Deposit Method Bank` : `Bank ${cfgA.bank} nggak ada di pilihan Bank BO`);
+  }
+  const bo=[...bankSel.options].find(o=>reB.test(o.text));
+  adjPilih(k, bankSel, bo.value);
+  await sleep(700);
+  const pr=d.getElementById('promotion_id');
+  if(pr){ const kosong=[...pr.options].find(o=>!o.value || /no promotion/i.test(o.text)); if(kosong) adjPilih(k, pr, kosong.value); }
+  const amtEl=d.getElementById('deposit_amount');
+  if(!amtEl || amtEl.disabled) throw new Error('kolom Deposit Amount nggak aktif');
+  await adjIsiJumlah(k, amtEl, r.amt);
+  const ref=d.getElementById('reference_no');
+  if(ref && r.ref) adjSet(k, ref, r.ref);
+  adjIsiReason(k, d, cfgA.reason);
+  return `${snd.o.text.replace(/\s+/g,' ').trim().slice(0,30)} → ${bo.text.replace(/\s+/g,' ').trim().slice(0,30)}`;
+}
+// Manual adjustment deposit: centang Adjustment -> Jumlah Adjustment -> Reason
+async function adjIsiManual(d, r){
+  const el=await adjCentang('dep', d, 'deposit_amount1');
+  await adjIsiJumlah('dep', el, r.amt);
+  adjIsiReason('dep', d, r.reason);
+  return 'Adjustment';
+}
+// Adjust withdrawal: Wallet Type -> centang Adjustment -> Withdraw Amount -> Reason
+async function adjIsiWd(d, r){
+  const k='wd';
+  const wt=d.getElementById('wallet_type');
+  if(wt && r.wallet!=null && wt.value!==String(r.wallet)){
+    if(!adjPilih(k, wt, String(r.wallet))) throw new Error('Wallet Type nggak ada di BO');
+    await sleep(500);
+  }
+  const el=await adjCentang(k, d, 'amount1');
+  await adjIsiJumlah(k, el, r.amt);
+  adjIsiReason(k, d, r.reason);
+  return 'Adjustment · wallet '+(r.wallet==1?'Commission':'Game');
+}
+
+// Pesan hasil dari halaman respon BO
+function adjBacaRespon(doc, url){
+  if(/login|signin/i.test(url||'') || doc.querySelector('input[type=password]')) return {ok:false, pesan:'sesi BO habis'};
+  const s=[...doc.scripts].filter(x=>!x.src).map(x=>x.textContent).join('\n');
+  let m=s.match(/swal\(\s*(['"`])([^'"`]*)\1\s*,\s*(['"`])([^'"`]*)\3\s*,\s*(['"`])(success|error|warning|info)\5/i);
+  if(m) return {ok:m[6].toLowerCase()==='success', pesan:(m[2]+' '+m[4]).trim()};
+  m=s.match(/toastr\.(success|error|warning|info)\(\s*(['"`])([^'"`]*)\2/i);
+  if(m) return {ok:m[1].toLowerCase()==='success', pesan:m[3]};
+  const al=[...doc.querySelectorAll('.alert-success,.alert-danger,.alert-warning,.alert')]
+    .map(e=>e.textContent.replace(/[×\s]+/g,' ').trim()).filter(x=>x && x.length<300)[0];
+  if(al) return {ok: /success|berhasil|sukses/i.test(al) && !/fail|error|gagal|invalid/i.test(al) ? true : (/fail|error|gagal|invalid|exceed|limit|not|insufficient/i.test(al) ? false : null), pesan:al};
+  return {ok:null, pesan:''};
+}
+// Submit lewat tombol Submit BO (handler + validasi BO tetap jalan), tunggu halaman hasil
+async function adjSubmit(k, d){
+  const P=ADJ_PAGE[k], w=adjFW(k);
+  const f=d.getElementById(P.form);
+  if(!f) throw new Error(`form ${P.nama} nggak ketemu`);
+  const btn=f.querySelector('#submit, button[type=submit]');
+  adj.swal=''; adj.alert='';
+  w.__wdmLama=true;
+  if(f.requestSubmit) f.requestSubmit(btn||undefined); else if(btn) btn.click(); else f.submit();
+  const h=await amWait(()=>{
+    const w2=adjFW(k); let d2=null; try{ d2=adj.frames[k].contentDocument; }catch(e){}
+    if(w2 && !w2.__wdmLama && d2 && d2.readyState==='complete' && d2.body) return {nav:true, d:d2, url:String(w2.location.href)};
+    if(w2 && w2.__wdmLama && (adj.swal || adj.alert)) return {msg:adj.swal||adj.alert};
+    return null;
+  }, 25000);
+  if(!h) return {ok:null, pesan:'nggak ada respon dari BO', terkirim:true};
+  if(h.msg){
+    // validasi BO nolak (halaman nggak pindah). Tunggu sebentar kalau ternyata tetap ke-submit.
+    const nav=await amWait(()=>{ const w2=adjFW(k); return w2 && !w2.__wdmLama ? true : null; }, 2500);
+    if(!nav) return {ok:false, pesan:h.msg, terkirim:false};
+    await amWait(()=>{ const dd=adjFD(k); return dd && dd.readyState==='complete' ? dd : null; }, 15000);
+    return Object.assign(adjBacaRespon(adjFD(k), String(adjFW(k).location.href)), {terkirim:true});
+  }
+  return Object.assign(adjBacaRespon(h.d, h.url), {terkirim:true});
+}
+
+// ---------- CONFIRM DI INSTANT TRANSACTION ----------
+function adjTrxRows(){
+  const t=cariTabel(); if(!t) return [];
+  const ths=[...t.querySelectorAll('thead th')].map(th=>th.innerText.trim().toLowerCase());
+  const ix=(re,def)=>{ const i=ths.findIndex(x=>re.test(x)); return i>=0?i:def; };
+  const K={date:ix(/transaction date/,1), trx:ix(/transaction id/,2), user:ix(/username/,4), ref:ix(/^ref/,5), method:ix(/fund method/,6), status:ix(/^status/,8), debit:ix(/^debit/,10), credit:ix(/^credit/,11)};
+  let trs=null;
+  try{ if(window.jQuery && jQuery.fn.dataTable && jQuery.fn.dataTable.isDataTable(t)) trs=[...jQuery(t).DataTable().rows().nodes()]; }catch(e){ trs=null; }
+  if(!trs || !trs.length) trs=[...t.querySelectorAll('tbody tr')];
+  return trs.map(tr=>{
+    const a=tr.querySelector('a.confirm-link'); if(!a) return null;
+    const c=i=>tr.children[i] ? tr.children[i].innerText.trim().replace(/\s+/g,' ') : '';
+    const href=a.getAttribute('href')||'';
+    const m=href.match(/\/confirm\/([^/?#]+)/);
+    return { a, href, id:m?m[1]:c(K.trx), user:c(K.user), ref:c(K.ref), method:c(K.method), status:c(K.status),
+             debit:angka(c(K.debit)), credit:angka(c(K.credit)), date:c(K.date), type:String(a.dataset.type||'') };
+  }).filter(Boolean);
+}
+async function adjRefreshTabel(){ klikSearch(); await sleep(2500); }
+// Cari transaksi baru hasil submit: member + nominal sama, belum ada sebelum submit, ref sama kalau ada
+function adjCariTrx(r, k, sebelum){
+  const user=String(r.member||r.id).toLowerCase(), tipe=ADJ_PAGE[k].tipe;
+  const list=adjTrxRows().filter(x=>{
+    if(x.user.toLowerCase()!==user) return false;
+    if(x.type && x.type!==tipe) return false;
+    const nom = k==='wd' ? (x.debit||x.credit) : (x.credit||x.debit);
+    if(nom==null || Math.round(nom)!==r.amt) return false;
+    if(adj.confirmed.has(x.id)) return false;
+    return true;
+  });
+  if(r.ref){ const pas=list.find(x=>x.ref && x.ref.toLowerCase().includes(r.ref.toLowerCase())); if(pas) return pas; }
+  const baru=list.filter(x=>!sebelum.has(x.id));
+  if(!baru.length) return null;
+  return baru.sort((a,b)=>String(b.date).localeCompare(String(a.date)))[0];
+}
+// Confirm = request yang sama dengan klik tombol Confirm BO + OK di popup "Are you sure…"
+async function adjConfirmTrx(x){
+  const pay=String(x.a.dataset.payment||'');
+  if(pay && !/coin2pay/i.test(pay)) return {ok:false, pesan:'transaksi ini minta pilih Payment Gateway — confirm manual di tabel'};
+  const vr=(document.querySelector('input[name="view_redirect"]')||{}).value||'';
+  const href=absUrl(x.href);
+  const url=href+(href.includes('?')?'&':'?')+'view_redirect='+encodeURIComponent(vr);
+  const res=await fetch(url, {credentials:'include', headers:{'X-Requested-With':'XMLHttpRequest','Accept':'application/json, text/javascript, */*'}});
+  if(res.redirected && /login|signin/i.test(res.url)) return {ok:false, pesan:'sesi BO habis'};
+  const t=await res.text();
+  let d=null; try{ d=JSON.parse(t); }catch(e){}
+  if(!d) return {ok:res.ok?null:false, pesan:res.ok?'respon confirm bukan JSON':'HTTP '+res.status};
+  const ok = d.s==='success' || d.status==='success' || d.success===true;
+  return {ok, pesan:d.m||d.message||''};
+}
+async function adjKonfirmasi(r, k, sebelum, lbl){
+  let x=null;
+  for(let i=0;i<4 && !x;i++){
+    lbl(`Cari transaksi di Instant Transaction${i?' ('+(i+1)+')':''}…`);
+    await adjRefreshTabel();
+    x=adjCariTrx(r, k, sebelum);
+  }
+  if(!x) return {ok:false, pesan:'transaksinya nggak ketemu di Instant Transaction — confirm manual'};
+  lbl('Confirm '+x.id+'…');
+  const h=await adjConfirmTrx(x);
+  if(h.ok!==false) adj.confirmed.add(x.id);
+  klikSearch();
+  return Object.assign(h, {id:x.id});
+}
+
+// ---------- SATU TRANSAKSI: cari -> isi -> submit -> confirm ----------
+async function adjSatu(r, cfgA){
+  const jenis=r.jenis, k = jenis==='wd' ? 'wd' : 'dep';
+  const rend=()=>jenis==='biasa'?adjRender():adjRenderManual();
+  const lbl=s=>{ r.pesan=s; rend(); };
+  if(jenis==='biasa' && adjSudah(r.ref)) throw new Error('Reference ini udah pernah di-submit');
+  let d=await adjSiap(k);
+  lbl('Cari member '+r.id+'…');
+  const m=await adjCariMember(k, d, r.id, r.alt);
+  r.member=m.member;
+  if(jenis==='wd' && r.wallet!=1 && m.saldo!=null && m.saldo<r.amt) throw new Error(`saldo Game ${fmtSaldo(m.saldo)} kurang dari Rp ${formatRibuan(r.amt)}`);
+  lbl('Isi form '+m.member+'…');
+  const info = jenis==='biasa' ? await adjIsiBiasa(d, r, cfgA) : jenis==='manual' ? await adjIsiManual(d, r) : await adjIsiWd(d, r);
+  // transaksi member ini yang udah ada sebelum submit (biar yang di-confirm pasti yang baru)
+  await adjRefreshTabel();
+  const sebelum=new Set(adjTrxRows().map(x=>x.id));
+  lbl('Submit…');
+  const h=await adjSubmit(k, d);
+  if(h.ok===false && !h.terkirim) throw new Error('BO: '+(h.pesan||'gagal'));
+  if(h.ok===false) throw new Error('BO: '+(h.pesan||'gagal'));
+  if(jenis==='biasa') adjTandaiDone(r.ref, {id:r.id, amt:r.amt, member:m.member});
+  // CONFIRM di Instant Transaction
+  const c=await adjKonfirmasi(r, k, sebelum, lbl);
+  if(c.ok===false) return {state:'warn', pesan:`submit OK${h.pesan?' ('+h.pesan+')':''} · ${c.pesan}`};
+  // cek saldo sesudah confirm
+  lbl('Cek saldo…');
+  let saldo=null;
+  try{ d=await adjSiap(k); const m2=await adjCari(k, d, m.q, m.key); saldo=m2.saldo; }catch(e){}
+  const ket=(m.saldo!=null && saldo!=null) ? `saldo ${fmtSaldo(m.saldo)} → ${fmtSaldo(saldo)}` : '';
+  return {state:c.ok?'ok':'warn', pesan:[`confirm ${c.id}${c.pesan?': '+c.pesan:''}`, ket, info].filter(Boolean).join(' · ')};
+}
+
+async function adjJalan(list){
+  if(adj.busy){ toast('Adjust masih jalan, tunggu sebentar'); return; }
+  if(typeof isRunning!=='undefined' && isRunning){ await amWait(()=>!isRunning || null, 15000); }
+  const cfgA=adjCfg();
+  adjSetBusy(true);
+  let nOk=0, nGagal=0;
+  try{
+    for(let i=0;i<list.length;i++){
+      const r=list[i];
+      const rend=()=>r.jenis==='biasa'?adjRender():adjRenderManual();
+      r.state='jalan'; r.pesan='';
+      adjStatus(`Memproses ${i+1}/${list.length} · ${r.id} · Rp ${formatRibuan(r.amt)}`);
+      rend();
+      const nama=JENIS_LBL[r.jenis];
+      const lbl=`${r.id} – Rp ${formatRibuan(r.amt)}${r.ref?' · '+r.ref:''}`;
+      try{
+        const h=await adjSatu(r, cfgA);
+        r.state=h.state; r.pesan=h.pesan; r.pilih=false;
+        if(h.state==='ok'){ nOk++; log('ok', `${nama}: ${lbl}`, (r.member||'')+' · '+h.pesan); }
+        else log('info', `${nama} (cek BO): ${lbl}`, (r.member||'')+' · '+h.pesan);
+      }catch(e){
+        nGagal++;
+        r.state='gagal'; r.pesan=e.message;
+        log('err', `${nama} gagal: ${lbl}`, e.message);
+        adjBuang('dep'); adjBuang('wd');   // halaman baru buat transaksi berikutnya
+        if(/sesi BO habis/.test(e.message)){ adjStatus('Sesi BO habis — login ulang dulu', true); break; }
+      }
+      rend();
+      if(i<list.length-1) await sleep(ADJ_JEDA_MS);
+    }
+    adjStatus(`Selesai · ${nOk} sukses${nGagal?' · '+nGagal+' gagal':''}`, nGagal>0);
+    toast(`Adjust selesai: ${nOk} sukses${nGagal?', '+nGagal+' gagal':''}`);
+  } finally {
+    adjSetBusy(false);
+    refreshData().catch(()=>{});
+  }
+}
+
+// ---------- EVENT ----------
+$('#adj-modes').addEventListener('click', e=>{
+  const b=e.target.closest('button[data-mode]'); if(!b) return;
+  adj.mode=b.dataset.mode;
+  $('#adj-modes').querySelectorAll('button').forEach(x=>x.classList.toggle('act', x===b));
+  root.querySelectorAll('.adj-sec').forEach(s=>s.classList.toggle('act', s.dataset.s===adj.mode));
+  ({manual:$('#adj-m-id'), wd:$('#adj-w-id')}[adj.mode] || $('#adj-paste')).focus();
+});
+const adjDoFilter = ()=>{
+  if(adj.busy) return;
+  adjSimpanCfg();
+  ADJ_ROWS=adjFilter($('#adj-paste').value);
+  adjRender();
+  const ok=ADJ_ROWS.filter(r=>!r.err).length, dob=ADJ_ROWS.filter(r=>r.state==='dobel').length;
+  adjStatus(ADJ_ROWS.length ? `${ok} transaksi kebaca${dob?' · '+dob+' udah pernah di-submit':''}${ok<ADJ_ROWS.length?' · '+(ADJ_ROWS.length-ok)+' baris nggak valid':''}` : 'Nggak ada baris', !ok);
+};
+$('#adj-filter').addEventListener('click', adjDoFilter);
+$('#adj-paste').addEventListener('paste', ()=>setTimeout(adjDoFilter, 50));
+$('#adj-clear').addEventListener('click', ()=>{ if(adj.busy) return; $('#adj-paste').value=''; ADJ_ROWS=[]; adjRender(); adjStatus(''); $('#adj-paste').focus(); });
+['#adj-bank','#adj-reason'].forEach(id=>$(id).addEventListener('change', adjSimpanCfg));
+$('#adj-bank').addEventListener('input', e=>{ const el=e.target, pos=el.selectionStart; el.value=el.value.toUpperCase(); try{ el.setSelectionRange(pos,pos); }catch(_){} });
+$('#adj-body').addEventListener('change', e=>{
+  const c=e.target.closest('input.pick[data-i]'); if(!c) return;
+  const r=ADJ_ROWS[+c.dataset.i]; if(r) r.pilih=c.checked;
+  adjRender();
+});
+// edit langsung di tabel (username / nominal / reference)
+$('#adj-body').addEventListener('change', e=>{
+  const inp=e.target.closest('input.adj-in'); if(!inp) return;
+  const r=ADJ_ROWS[+inp.dataset.i]; if(!r || adj.busy) return;
+  const v=inp.value.trim();
+  if(inp.dataset.f==='amt') r.amt=adjAngka(v.replace(/\s+/g,''));
+  else if(inp.dataset.f==='ref') r.ref=v;
+  else r.id=v;
+  const lama=r.state;
+  adjValidasi(r);
+  if(!r.err && r.ref && ADJ_ROWS.some(x=>x!==r && x.ref && x.ref.toLowerCase()===r.ref.toLowerCase())){ r.err='Reference dobel di paste-an ini'; r.state='err'; }
+  if(!r.err && (lama==='err' || inp.dataset.f!=='ref') && r.state==='siap') r.pilih=true;
+  adjRender();
+});
+$('#adj-body').addEventListener('input', e=>{
+  const inp=e.target.closest('input.adj-in.num'); if(!inp) return;
+  const pos=inp.selectionStart, before=inp.value.length; inp.value=formatRibuan(inp.value); const d=inp.value.length-before; try{ inp.setSelectionRange(pos+d,pos+d); }catch(_){}
+});
+$('#adj-all').addEventListener('change', e=>{
+  ADJ_ROWS.forEach(r=>{ if(!r.err && r.state!=='ok') r.pilih=e.target.checked; });
+  adjRender();
+});
+$('#adj-go').addEventListener('click', ()=>{
+  if(adj.busy) return;
+  adjSimpanCfg();
+  const list=ADJ_ROWS.filter(r=>r.pilih && !r.err);
+  if(!list.length){ adjStatus('Centang dulu transaksi yang mau di-submit', true); return; }
+  const dob=list.filter(r=>adjSudah(r.ref));
+  if(dob.length){ adjStatus(`${dob.length} reference udah pernah di-submit — hilangkan centangnya`, true); dob.forEach(r=>{ r.state='dobel'; r.pilih=false; }); adjRender(); return; }
+  const c=adjCfg();
+  const tot=list.reduce((s,r)=>s+r.amt,0);
+  const tanpaRef=list.filter(r=>!r.ref).length;
+  const rinci=list.slice(0,10).map(r=>`• ${r.id} – Rp ${formatRibuan(r.amt)}`).join('\n')+(list.length>10?`\n… +${list.length-10} lagi`:'');
+  if(!window.confirm(`Submit & CONFIRM ${list.length} Admin Deposit (total Rp ${formatRibuan(tot)})?\nBank: ${c.bank} · Promotion: tidak ada${c.reason?'\nReason: '+c.reason:''}${tanpaRef?`\n\n⚠ ${tanpaRef} transaksi TANPA Reference No (nggak bisa dicek dobel).`:''}\n\n${rinci}`)) return;
+  adjJalan(list);
+});
+// Manual adjustment deposit & adjust withdrawal
+['#adj-m-amt','#adj-w-amt'].forEach(id=>$(id).addEventListener('input', function(){ const pos=this.selectionStart, before=this.value.length; this.value=formatRibuan(this.value); const d=this.value.length-before; try{ this.setSelectionRange(pos+d,pos+d); }catch(_){} }));
+function adjSatuanGo(jenis){
+  if(adj.busy) return;
+  const p = jenis==='wd' ? 'w' : 'm';
+  const id=$(`#adj-${p}-id`).value.trim(), amt=unformat($(`#adj-${p}-amt`).value), reason=$(`#adj-${p}-reason`).value.trim();
+  const wallet = jenis==='wd' ? +$('#adj-w-wallet').value : null;
+  if(!id){ adjStatus('Username / ID wajib diisi', true); $(`#adj-${p}-id`).focus(); return; }
+  if(!amt){ adjStatus('Jumlah wajib diisi', true); $(`#adj-${p}-amt`).focus(); return; }
+  const teks = jenis==='wd'
+    ? `ADJUST WITHDRAWAL ${id}\nWallet: ${wallet==1?'Commission':'Game'} · Rp ${formatRibuan(amt)}${reason?'\nReason: '+reason:''}\n\nSubmit lalu langsung CONFIRM?`
+    : `Manual Adjustment (Deposit) ${id} sebesar Rp ${formatRibuan(amt)}?${reason?'\nReason: '+reason:''}\n\nSubmit lalu langsung CONFIRM?`;
+  if(!window.confirm(teks)) return;
+  const r={t:Date.now(), jenis, id, amt, reason, wallet, state:'siap'};
+  ADJ_MANUAL.unshift(r); if(ADJ_MANUAL.length>30) ADJ_MANUAL.length=30;
+  $(`#adj-${p}-amt`).value='';
+  adjJalan([r]);
+}
+$('#adj-m-go').addEventListener('click', ()=>adjSatuanGo('manual'));
+$('#adj-w-go').addEventListener('click', ()=>adjSatuanGo('wd'));
+[['m','manual'],['w','wd']].forEach(([p,j])=>[`#adj-${p}-id`,`#adj-${p}-amt`,`#adj-${p}-reason`].forEach(id=>$(id).addEventListener('keydown', e=>{ if(e.key==='Enter' && !e.isComposing && !e.repeat){ e.preventDefault(); adjSatuanGo(j); } })));
+// init
+{ const c=adjCfg(); $('#adj-bank').value=c.bank; $('#adj-reason').value=c.reason; }
+adjRender(); adjRenderManual();
+
+// ===== MAIN FLOW =====
+let scriptActive=false, timer=null, runId=0, isRunning=false, nextAt=0, lastScan=null;
+
+function renderRun(){
+  const b=$('#w-run');
+  b.className='pill '+(scriptActive?'run':'stop');
+  $('#w-run-t').textContent=scriptActive?'Running':'Stopped';
+  const f=$('#w-f-st'); f.textContent=scriptActive?'● Script Aktif':'● Script Berhenti'; f.className=scriptActive?'':'off';
+  document.getElementById('wdm-fab-dot').className='dot'+(scriptActive?' on':'');
+  document.getElementById('wdm-fab-t').textContent='WD Manager · '+(scriptActive?'Running':'Stopped');
+  if(lastScan) $('#w-f-last').textContent=tglKey(lastScan).split('-').reverse().join('/')+' '+jam(lastScan);
+}
+setInterval(()=>{
+  const el=$('#w-next'); if(!el) return;
+  if(!scriptActive) el.textContent='-';
+  else if(isRunning) el.textContent='memproses…';
+  else if(nextAt){ const s=Math.max(0,Math.ceil((nextAt-Date.now())/1000)); el.textContent=jam(new Date(nextAt))+' ('+s+'s)'; }
+}, 1000);
+function setBusy(b){ ['#w-proc','#w-sel-c','#w-sel-r'].forEach(id=>$(id).classList.toggle('busy', b)); }
+
+async function refreshData(){
+  klikSearch();
+  await sleep(2000);
+  ROWS=scan(); lastScan=new Date();
+  await bridgeSync(); tandaiRefund();
+  await muatOpsiBO();
+  rapikanPilih();
+  renderPending(); renderRun(); renderRefund();
+  cekWL();   // win/lose + cek sport, jalan di belakang (nggak ditunggu)
+  if(root.querySelector('.view.act[data-view="account"]')) amIsiAgent();
+}
+
+// Baris yang gagal: manual -> langsung boleh diproses auto lagi; auto -> coba lagi setelah 30 detik
+// Kuncinya per aksi, jadi gagal confirm nggak ngeblok reject (dan sebaliknya).
+function tandaGagal(r){
+  const k=r.plan.a+':'+r.key;
+  if(r.plan.src==='manual') SUDAH.delete(k);
+  else SUDAH.set(k, Date.now()-SUDAH_TTL_MS+RETRY_GAGAL_MS);
+}
+
+// Cek langsung di tabel BO: baris ini sekarang double confirm?
+function masihDouble(key){
+  const t=cariTabel(); if(!t) return false;
+  const k=kolom(t);
+  return [...t.querySelectorAll('tbody tr')].some(tr=>{
+    const cb=tr.querySelector('input.multi_check[name="multi[]"]');
+    const c=tr.children[k.trx];
+    const trx=c?c.innerText.trim().replace(/\s+/g,' '):'';
+    return ((cb&&cb.value)===key || trx===key) && isDouble(tr);
+  });
+}
+
+// Reject per baris. Return false kalau proses harus berhenti.
+// v2.13.0: auto reject non-refund (gateway diblokir) NGGAK PERNAH nyentuh double confirm.
+//          Double confirm cuma lewat jalur refund (dicek ulang ke bridge tepat sebelum reject).
+async function doReject(rej, stopped){
+  for(let i=0;i<rej.length;i++){
+    if(stopped()) return false;
+    const r=rej[i];
+    const tagSrc=(({refund:' [REFUND]', manual:' [MANUAL]'})[r.plan.src]||'')+(r.dbl?' [DOUBLE CONFIRM]':'');
+    const lbl=`${r.user} (${r.gw||'-'}) – Rp ${formatRibuan(r.nominal||0)}${tagSrc}`;
+    // pengaman: auto reject selain refund nggak boleh kena double confirm
+    if(r.plan.src!=='refund' && r.plan.src!=='manual' && (r.dbl || masihDouble(r.key))){
+      log('info',`Dilewati: ${lbl}`,'DOUBLE CONFIRM — cuma boleh di-reject kalau REFUND');
+      continue;
+    }
+    SUDAH.set('reject:'+r.key, Date.now());
+    if(!r.rejectUrl){ log('err',`Reject gagal: ${lbl}`,'tombol reject nggak ada di baris'); tandaGagal(r); continue; }
+    // refund auto: cek ulang ke bridge detik ini, masih refund nggak
+    if(r.plan.src==='refund'){
+      let fresh;
+      try{ fresh=await fetchRefunds(); }catch(e){ log('err',`Reject refund dibatalkan: ${lbl}`,'bridge nggak bisa dicek'); tandaGagal(r); continue; }
+      if(!fresh.has(normTid(r.trx))){ log('info',`Dilewati: ${lbl}`,'udah nggak refund di bridge'); continue; }
+    }
+    let h;
+    try{ h=await rejectSatu(r.rejectUrl, r.plan.alasan); }catch(e){ h={ok:false, pesan:e.message}; }
+    if(h.ok){
+      tambahStat('r',1); log('rej',`Reject: ${lbl}`,'Alasan: '+r.plan.alasan);
+      if(r.refund || r.plan.src==='refund'){ DONE[normTid(r.trx)]=Date.now(); simpanDone(); }
+    }
+    else {
+      log('err',`Reject gagal: ${lbl}`, h.pesan||'gagal');
+      tandaGagal(r);
+      if(/sesi BO habis/.test(h.pesan)){ matikan('Sesi BO habis. Login ulang lalu Start lagi.'); return false; }
+    }
+    if(i<rej.length-1) await sleep(JEDA_REJECT_MS);
+  }
+  return true;
+}
+
+// Confirm (tombol BO dulu, lalu checkbox per PG). SELALU lewat Payment Gateway. Return false kalau proses harus berhenti.
+// v2.12.1: baris DOUBLE CONFIRM dibuang dari daftar sebelum apa pun dikirim.
+async function doConfirm(con, stopped){
+  con=con.filter(c=>{
+    if(!c.dbl) return true;
+    log('info',`Dilewati: ${c.user} – Rp ${formatRibuan(c.nominal||0)} [DOUBLE CONFIRM]`,'double confirm nggak boleh di-confirm');
+    return false;
+  });
+  const conTombol=con.filter(c=>c.plan.via==='tombol');
+  for(let i=0;i<conTombol.length;i++){
+    if(stopped()) return false;
+    const c=conTombol[i];
+    SUDAH.set('confirm:'+c.key, Date.now());
+    const lbl=`${c.user} (${c.gw||'-'}) – Rp ${formatRibuan(c.nominal||0)}`;
+    let h;
+    try{ h=await confirmLewatTombol(c.key); }catch(e){ h={ok:false, pesan:e.message}; }
+    if(h.ok){ tambahStat('c',1); log('ok',`Confirm: ${lbl}`, h.pesan); }
+    else { log('err',`Confirm gagal: ${lbl}`, h.pesan||'gagal'); tandaGagal(c); }
+    // tabel BO bisa ke-refresh setelah confirm, jadi baca ulang biar tombol berikutnya masih valid
+    if(i<conTombol.length-1){ await sleep(JEDA_REJECT_MS); ROWS=scan(); tandaiRefund(); }
+  }
+  if(stopped()) return false;
+
+  // checkbox: dikelompokkan per PG, tiap grup 1 request dengan payment = PG itu
+  const conMulti=con.filter(c=>c.plan.via==='multi');
+  const grup={};
+  conMulti.forEach(c=>{
+    if(!c.pgw || c.pgw==='0'){ log('info',`Dilewati: ${c.user} – Rp ${formatRibuan(c.nominal||0)}`,'nggak ada PG, dibiarkan pending (anti manual)'); return; }
+    (grup[c.pgw]=grup[c.pgw]||[]).push(c);
+  });
+  for(const [pg, list] of Object.entries(grup)){
+    if(stopped()) return false;
+    list.forEach(c=>SUDAH.set('confirm:'+c.key, Date.now()));
+    try{
+      const h=await confirmBanyak(list);
+      if(h.ok){
+        tambahStat('c',list.length);
+        list.forEach(c=>log('ok',`Confirm via PG ${pg}: ${c.user} (${c.gw||'-'}) – Rp ${formatRibuan(c.nominal||0)}`));
+        if(h.pesan) log('info','BO: '+h.pesan);
+      } else { log('err',`Confirm ${list.length} WD via PG ${pg} gagal`, h.pesan||'gagal'); list.forEach(c=>tandaGagal(c)); }
+    }catch(e){
+      log('err',`Confirm via PG ${pg} gagal`, e.message);
+      list.forEach(c=>tandaGagal(c));
+      if(/sesi BO habis/.test(e.message)){ matikan('Sesi BO habis. Login ulang lalu Start lagi.'); return false; }
+    }
+  }
+  return true;
+}
+
+async function jalankan(force, cuma){
+  if(isRunning) return;
+  if(!scriptActive && !force) return;
+  isRunning=true;
+  const myId=runId, stopped=()=>myId!==runId;
+  setBusy(true);
+  try{
+    await refreshData();
+    if(stopped()) return;
+    // plan dulu, baru cek "udah diproses" per aksi -> WD yang barusan di-confirm tetap bisa di-reject kalau jadi refund
+    const tgt=ROWS.map(r=>Object.assign({}, r, {plan:rencana(r)})).filter(r=>!sudahDiproses(r.plan.a+':'+r.key));
+    let rej=tgt.filter(r=>r.plan.a==='reject'), con=tgt.filter(r=>r.plan.a==='confirm' && !r.dbl);
+    if(cuma==='refund'){ rej=rej.filter(r=>r.plan.src==='refund'); con=[]; }
+    if(!rej.length && !con.length) return;
+    log('scan',`Scan: ${ROWS.length} pending · ${con.length} confirm · ${rej.length} reject`);
+    if(!await doReject(rej, stopped)) return;
+    if(!await doConfirm(con, stopped)) return;
+    if(!stopped()) await refreshData();
+  } finally {
+    if(myId===runId) isRunning=false;
+    setBusy(false);
+    if(scriptActive && myId===runId) nextAt=Date.now()+cfg.interval*1000;
+  }
+}
+
+// ===== PROSES MANUAL (baris yang dicentang) =====
+async function prosesManual(aksi){
+  if(isRunning){ toast('Lagi memproses, tunggu sebentar'); return; }
+  const keys=new Set(PILIH);
+  const awal=ROWS.filter(r=>keys.has(r.key));
+  if(!awal.length){ toast('Centang dulu WD yang mau diproses'); return; }
+  const alasan=cfg.manualRemark;
+
+  if(aksi==='confirm'){
+    if(cfg.refundOn && bridgeErr){ toast('Bridge refund error — confirm ditahan dulu'); return; }
+    const bisa=awal.filter(r=>!r.refund && !r.dbl);
+    const nRf=awal.filter(r=>r.refund).length, nDbl=awal.filter(r=>r.dbl && !r.refund).length;
+    if(!bisa.length){ toast('Yang dicentang semuanya REFUND / DOUBLE CONFIRM — nggak bisa di-confirm'); return; }
+    const tot=bisa.reduce((s,r)=>s+(r.nominal||0),0);
+    const catatan=(nRf?`\n\n${nRf} WD REFUND dilewati (nggak akan di-confirm).`:'')+(nDbl?`\n${nDbl} WD DOUBLE CONFIRM dilewati (nggak akan di-confirm).`:'');
+    if(!window.confirm(`Confirm ${bisa.length} WD (total Rp ${formatRibuan(tot)||0}) lewat Payment Gateway?`+catatan)) return;
+  } else {
+    if(!alasanValid(alasan)){ toast('Alasan itu nggak ada di form BO — pilih alasan lain'); return; }
+    const tot=awal.reduce((s,r)=>s+(r.nominal||0),0);
+    const nDblBukanRf=awal.filter(r=>r.dbl && !r.refund).length;
+    const warn=nDblBukanRf?`\n\n⚠ ${nDblBukanRf} WD DOUBLE CONFIRM yang dicentang BUKAN refund (nggak ada di bridge). Yakin tetap di-reject?`:'';
+    if(!window.confirm(`Reject ${awal.length} WD (total Rp ${formatRibuan(tot)||0}) pakai alasan:\n${alasan}?`+warn)) return;
+  }
+
+  isRunning=true;
+  const myId=runId, stopped=()=>myId!==runId;
+  setBusy(true);
+  try{
+    await refreshData();   // baca ulang tabel biar data paling baru
+    if(stopped()) return;
+    const fresh=ROWS.filter(r=>keys.has(r.key));
+    const hilang=keys.size-fresh.length;
+    if(hilang>0) log('info',`${hilang} WD terpilih udah nggak ada di tabel`,'mungkin udah diproses');
+
+    if(aksi==='confirm'){
+      if(cfg.refundOn && bridgeErr){ log('err','Confirm manual dibatalkan','bridge refund error'); return; }
+      const list=[];
+      fresh.forEach(r=>{
+        if(r.refund){ log('info',`Dilewati: ${r.user} – Rp ${formatRibuan(r.nominal||0)} [REFUND]`,'refund nggak pernah di-confirm'); return; }
+        if(r.dbl){ log('info',`Dilewati: ${r.user} – Rp ${formatRibuan(r.nominal||0)} [DOUBLE CONFIRM]`,'double confirm nggak boleh di-confirm'); return; }
+        const via=viaConfirm(r);
+        if(!via){ log('err',`Confirm gagal: ${r.user}`,'nggak ada checkbox / tombol Confirm di BO'); return; }
+        list.push(Object.assign({}, r, {plan:{a:'confirm', via, src:'manual'}}));
+      });
+      if(list.length){ log('scan',`Manual: confirm ${list.length} WD`); await doConfirm(list, stopped); }
+    } else {
+      const list=fresh.map(r=>Object.assign({}, r, {plan:{a:'reject', alasan, src:'manual'}}));
+      if(list.length){ log('scan',`Manual: reject ${list.length} WD`); await doReject(list, stopped); }
+    }
+    PILIH.clear();
+    if(!stopped()) await refreshData();
+  } finally {
+    if(myId===runId) isRunning=false;
+    setBusy(false);
+    renderPending();
+    if(scriptActive && myId===runId) nextAt=Date.now()+cfg.interval*1000;
+  }
+}
+$('#w-sel-c').addEventListener('click', ()=>prosesManual('confirm'));
+$('#w-sel-r').addEventListener('click', ()=>prosesManual('reject'));
+
+function jadwal(){
+  clearTimeout(timer);
+  if(!scriptActive) return;
+  nextAt=Date.now()+cfg.interval*1000;
+  timer=setTimeout(async()=>{ await jalankan(); jadwal(); }, cfg.interval*1000);
+}
+function mulai(){
+  scriptActive=true; runId++; renderRun();
+  log('info','Sistem: siklus pemrosesan dimulai');
+  jalankan().then(jadwal);
+}
+function matikan(pesan){
+  scriptActive=false; runId++; clearTimeout(timer); timer=null; isRunning=false; nextAt=0;
+  renderRun();
+  log(pesan?'err':'info', pesan || 'Sistem: script dihentikan');
+  if(pesan) toast(pesan);
+}
+$('#w-run').addEventListener('click', ()=>{ scriptActive ? matikan() : mulai(); });
+$('#w-rf-now').addEventListener('click', async ()=>{
+  if(isRunning){ toast('Lagi memproses, tunggu sebentar'); return; }
+  const n=ROWS.filter(r=>r.refund).length;
+  if(!n) return;
+  if(!window.confirm(`Reject ${n} WD refund pakai alasan:\n${cfg.refundRemark}?`)) return;
+  const asli=cfg.refundAuto; cfg.refundAuto=true;
+  try{ await jalankan(true, 'refund'); } finally { cfg.refundAuto=asli; renderPending(); }
+});
+$('#w-proc').addEventListener('click', ()=>{
+  if(isRunning){ toast('Lagi memproses, tunggu sebentar'); return; }
+  jalankan(true);
+});
+const manualRefresh=async()=>{ if(isRunning){ toast('Lagi memproses…'); return; } await refreshData(); toast('Tabel di-refresh'); };
+$('#w-ref').addEventListener('click', manualRefresh);
+$('#w-ref2').addEventListener('click', manualRefresh);
+
+// ===== UPDATE DARI GITHUB =====
+// Bandingin @version di GitHub sama VERSI. Kalau lebih baru, buka file .user.js-nya -> Tampermonkey nampilin tombol Install/Update.
+const verAngka = v => String(v||'').split('.').map(n=>parseInt(n)||0);
+function verLebihBaru(a, b){
+  const x=verAngka(a), y=verAngka(b);
+  for(let i=0;i<Math.max(x.length,y.length);i++){ if((x[i]||0)!==(y[i]||0)) return (x[i]||0)>(y[i]||0); }
+  return false;
+}
+let verGithub='';
+async function cekUpdate(diam){
+  const b=$('#w-upd'), t=$('#w-upd-t');
+  if(!diam){ t.textContent='Cek…'; b.classList.add('busy'); }
+  try{
+    const r=await fetch(UPDATE_URL+'?t='+Date.now(), {cache:'no-store', credentials:'omit'});
+    if(!r.ok) throw new Error('GitHub HTTP '+r.status);
+    const m=(await r.text()).match(/@version\s+([\d.]+)/);
+    if(!m) throw new Error('@version nggak ketemu di file GitHub');
+    verGithub=m[1];
+    try{ localStorage.setItem(KEY_UPD, JSON.stringify({t:Date.now(), v:verGithub})); }catch(e){}
+    const baru=verLebihBaru(verGithub, VERSI);
+    b.classList.toggle('upd-new', baru);
+    t.textContent = baru ? 'Update v'+verGithub : 'Update';
+    b.title = baru ? `Versi baru v${verGithub} (sekarang v${VERSI}) — klik untuk install` : `Udah versi terbaru (v${VERSI})`;
+    return baru;
+  }catch(e){
+    t.textContent='Update';
+    b.title='Gagal cek update: '+e.message;
+    if(!diam) toast('Gagal cek update: '+e.message);
+    return null;
+  }finally{ b.classList.remove('busy'); }
+}
+$('#w-upd').addEventListener('click', async ()=>{
+  const baru = verGithub && verLebihBaru(verGithub, VERSI) ? true : await cekUpdate(false);
+  if(baru===null) return;
+  if(!baru){ toast(`Udah versi terbaru (v${VERSI})`); return; }
+  if(scriptActive && !window.confirm(`Update ke v${verGithub}?\nScript lagi Running — habis install, refresh halaman lalu Start lagi.`)) return;
+  log('info', `Update: v${VERSI} → v${verGithub}`, 'buka halaman install Tampermonkey');
+  window.open(UPDATE_URL+'?t='+Date.now(), '_blank');
+});
+
+// ===== INIT =====
+saveCfg();   // simpan autoDouble=false & rejectDouble=false ke storage
+renderGw(); isiRemark(); renderToggle(); isiSettings(); renderLog(); renderStat(); renderRefund();
+ROWS=scan(); renderPending(); renderRun();
+cekWL();
+setTimeout(()=>cekUpdate(true), 3000);   // cek diam-diam pas halaman dibuka
+bridgeSync().then(()=>{ tandaiRefund(); renderPending(); renderRefund(); return muatOpsiBO(); });
+console.log(`✅ WD Auto Manager v${VERSI} (Adjust Deposit / Withdrawal + auto confirm + No. Rekening di WD Pending + Tambah/Ganti/Perbaiki cepat + Member ID klik ke Member details + CS Tools lebih cepat + anti manual + DOUBLE CONFIRM wajib cek refund + Account Management + saldo/status/suspend member + cek ID lain) siap. Klik "Stopped" di kanan atas untuk Start.`);
+})();
