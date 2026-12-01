@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.36.0
+// @version      2.37.0
 // @description  Dashboard auto confirm / reject WD per gateway & nominal + Refund Bridge + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction. Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO
 // @author       You
 // @include      *instant_transaction*
@@ -149,8 +149,12 @@ function workerQH(){
 .wdm-bo.bahaya{background:#dc2626;animation:wdmb 1s infinite}@keyframes wdmb{50%{opacity:.45}}
 tr.wdm-bahaya > td{background:#fee2e2 !important}`;
   (document.head || document.documentElement).appendChild(css);
+  // v2.37.0: status BO yang PERNAH kebaca diingat. Pengecekan ulang jalan di belakang; badge cuma berubah kalau statusnya berubah.
+  const INGAT = new Map();   // id -> {st, user, t}
   function badgeBO(bo){
     const segar = bo && Date.now() - bo.t < 10000, map = (bo && bo.map) || {}, minta = new Set();
+    Object.entries(map).forEach(([id, x]) => { const l = INGAT.get(id); if(x && x.st && (!l || (x.t||0) >= (l.t||0))) INGAT.set(id, x); });
+    if(INGAT.size > 5000) [...INGAT.keys()].slice(0, 1000).forEach(k => INGAT.delete(k));
     document.querySelectorAll('table').forEach(t => {
       const ths = [...t.querySelectorAll('thead th')].map(th => th.textContent.replace(/\s+/g,' ').trim().toLowerCase());
       const iW = ths.findIndex(x => /whitelabel transaction id/.test(x)), iS = ths.findIndex(x => /^status$/.test(x));
@@ -168,7 +172,7 @@ tr.wdm-bahaya > td{background:#fee2e2 !important}`;
         let el = cS.querySelector('.wdm-bo');
         const isi = [...cS.childNodes].filter(n => !(n.nodeType === 1 && n.classList.contains('wdm-bo'))).map(n => n.textContent).join(' ');
         const stQH = (isi.match(/\b(Draft|Scheduled|Pending|Waiting|Pre-Processing|Processing|Success|Failed|Expired|Refund)\b/i) || ['',''])[1];
-        const x = map[id];
+        const x = map[id] || INGAT.get(id);   // belum ada di kiriman terbaru -> pakai status terakhir yang diketahui
         const jenisId = /[A-Za-z]/.test(asli) ? 'GIGA' : 'UG';
         const adaBO = segar && (!bo.jenis || !Object.keys(bo.jenis).length || bo.jenis[jenisId]);
         let kls = 'unk', teks = adaBO ? '… cek BO' : '⚠ tab BO ' + jenisId + ' nggak kebuka';
