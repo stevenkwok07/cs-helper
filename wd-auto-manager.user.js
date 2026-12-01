@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.23.1
+// @version      2.24.0
 // @description  Dashboard auto confirm / reject WD per gateway & nominal + Refund Bridge + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction. Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO
 // @author       You
 // @match        https://giga6-ns2.portal-backoffice.com/transactions/instant_transaction*
@@ -1211,6 +1211,7 @@ root.innerHTML=`
         <b>Terpilih: <span id="w-sel-n">0</span></b><span style="color:#a9a5d1">· Rp <span id="w-sel-tot">0</span></span>
         <button class="btn sm ghost" id="w-sel-clr">Batal pilih</button>
         <span class="grow"></span>
+        <button class="btn sm" id="w-big-c" style="background:linear-gradient(90deg,#2563eb,#1d4ed8)" title="Centang & confirm semua WD ≥ Rp 2.000.000 yang bisa di-confirm">✓ Confirm ≥ 2jt (<span id="w-big-n">0</span>)</button>
         <button class="btn sm green" id="w-sel-c">✓ Confirm Terpilih</button>
         <select id="w-mremark" title="Alasan untuk Reject Terpilih"></select>
         <button class="btn sm red" id="w-sel-r">✕ Reject Terpilih</button>
@@ -1403,6 +1404,7 @@ root.innerHTML=`
       • WD <b style="color:#f87171">DOUBLE CONFIRM</b> nggak pernah di-confirm (auto maupun Confirm Terpilih).<br>
       • WD <b style="color:#f87171">DOUBLE CONFIRM</b> <b>wajib dicek ke Refund Bridge</b>, walaupun gateway-nya lagi diblokir (bank gangguan): kalau <b>refund</b> → di-reject pakai Alasan Reject Refund (Auto reject refund harus ON); kalau <b>bukan refund</b> / bridge OFF / bridge error → dibiarkan pending (manual).<br>
       • Gateway yang diblokir di-reject semua (berapapun nominalnya) dengan alasan default, <b>kecuali</b> yang DOUBLE CONFIRM.<br>
+      • Tombol <b style="color:#60a5fa">✓ Confirm ≥ 2jt</b>: sekali klik nyentang semua WD Rp 2.000.000 ke atas yang bisa di-confirm (bukan refund / double confirm / oren di BO / gateway diblokir), lalu minta konfirmasi sebelum dikirim lewat Payment Gateway.<br>
       • Menu <b>WD Pending</b>: centang WD lalu klik <b style="color:#4ade80">Confirm Terpilih</b> / <b style="color:#f87171">Reject Terpilih</b>. Kolom <b>No. Rekening</b> = rekening tujuan WD (klik ⧉ buat copy). Warna baris: <b style="color:#60a5fa">biru</b> = Rp 2.000.000 ke atas, <b style="color:#f87171">merah</b> = refund, <b style="color:#cbd5e1">abu</b> = bisa diproses (abu di BO), <b style="color:#fbbf24">kuning</b> = lagi diproses Payment Gateway (oren di BO, nggak disentuh kecuali refund). Transaksi Deposit di tabel nggak ikut ditampilkan.<br>
       • Baris <b style="color:#60a5fa">biru</b> otomatis nampilin win/lose per betting type + <b>TOTAL</b> + <b>TO</b> member dari Game Statement (tanggal WIB: kemarin – hari ini, ganti jam 00:00 WIB), di-cache 1 menit per member. Arahkan kursor ke "↳ x tiket" untuk detail tiket sport.<br>
       • <b>Cek Risky Level (Sport)</b> di bawah WD Pending: semua member WD pending dicek, yang ada taruhan sport otomatis dibikinin format "Hi team di bantu cek risky level" (ID agent + jenis sport). Klik <b>Copy</b> buat salin.<br>
@@ -1585,7 +1587,14 @@ function renderPending(){
   renderRisk();
   if(typeof amRenderUsers==='function') amRenderUsers();
 }
+// v2.24.0: tombol Confirm >= 2 juta (manual, sekali klik). Yang dilewati: refund, double confirm,
+// oren di BO (udah diproses PG), gateway yang lagi diblokir, dan baris tanpa jalur confirm PG.
+function kandidatBesar(){
+  return ROWS.filter(r=>r.nominal!=null && r.nominal>=BATAS_BIRU && !r.refund && !r.dbl && r.bo!=='kuning'
+    && !(r.gw && cfg.mode[r.gw]==='reject') && viaConfirm(r));
+}
 function renderPilih(){
+  if($('#w-big-n')){ const n=kandidatBesar().length; $('#w-big-n').textContent=n; $('#w-big-c').disabled=!n; }
   const dipilih=ROWS.filter(r=>PILIH.has(r.key));
   $('#w-sel-n').textContent=dipilih.length;
   $('#w-sel-tot').textContent=formatRibuan(dipilih.reduce((s,r)=>s+(r.nominal||0),0))||'0';
@@ -3490,7 +3499,7 @@ const tickNext = setInterval(()=>{
   else if(isRunning) el.textContent='memproses…';
   else if(nextAt){ const s=Math.max(0,Math.ceil((nextAt-Date.now())/1000)); el.textContent=jam(new Date(nextAt))+' ('+s+'s)'; }
 }, 1000);
-function setBusy(b){ ['#w-proc','#w-sel-c','#w-sel-r'].forEach(id=>$(id).classList.toggle('busy', b)); }
+function setBusy(b){ ['#w-proc','#w-sel-c','#w-sel-r','#w-big-c'].forEach(id=>$(id).classList.toggle('busy', b)); }
 
 async function refreshData(){
   if(appStop) return;
@@ -3702,6 +3711,13 @@ async function prosesManual(aksi){
   }
 }
 $('#w-sel-c').addEventListener('click', ()=>prosesManual('confirm'));
+$('#w-big-c').addEventListener('click', ()=>{
+  if(isRunning){ toast('Lagi memproses, tunggu sebentar'); return; }
+  const list=kandidatBesar();
+  if(!list.length){ toast('Nggak ada WD ≥ 2 juta yang bisa di-confirm'); return; }
+  PILIH.clear(); list.forEach(r=>PILIH.add(r.key)); renderPending();
+  prosesManual('confirm');   // popup konfirmasi jumlah & total muncul di sini
+});
 $('#w-sel-r').addEventListener('click', ()=>prosesManual('reject'));
 
 function jadwal(){
