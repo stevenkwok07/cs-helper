@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.29.0
+// @version      2.30.0
 // @description  Dashboard auto confirm / reject WD per gateway & nominal + Refund Bridge + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction. Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO
 // @author       You
 // @include      *instant_transaction*
@@ -1634,7 +1634,7 @@ root.innerHTML=`
       • Tombol <b>—</b> / <b>✕</b> cuma menyembunyikan dashboard; script tetap jalan. Buka lagi lewat tombol kiri bawah.<br>
       • <b>Refund &amp; status qrishoki</b>: sumber bisa dipilih — <b>Qrishoki langsung</b> (tab BO ngambil data qrishoki sendiri pakai login qrishoki di Chrome ini, tab qrishoki nggak perlu dibuka), <b>Tab qrishoki kebuka</b> (buka linkpembayaran.online di Chrome ini &amp; biarin kebuka, datanya dioper ke tab BO instan), atau <b>Bridge lokal</b>. Dua mode qrishoki: 100 WD terbaru dicek <b>tiap 1 detik</b> (Pending / Refund baru langsung kebaca) + cek lengkap kemarin–hari ini tiap 30 detik.<br>
       • <b>Tab qrishoki</b> (linkpembayaran.online): tiap baris Withdraw Report dapet badge status BO (<b>✓ REJECTED DI BO</b> / <b>✓ CONFIRMED DI BO</b> / <b>⏳ … DI BO</b>). Baris merah kedip = qrishoki masih Pending tapi BO udah Rejected. Tab BO harus kebuka.<br>
-      • <b>🔒 Auto suspend</b> (panel Refund): qrishoki masih Pending / Processing tapi di BO udah Rejected → dicek ulang dua-duanya, lalu akun dikunci (Status Off + Suspended) &amp; dicek ulang. Kalau gagal, Log nulis "kunci manual!".<br>
+      • <b>🔒 Auto suspend</b> (panel Refund): qrishoki masih Pending / Processing tapi di BO udah Rejected → dicek ulang dua-duanya. Lalu dicek di halaman <b>Transaction</b> (kemarin–hari ini): kalau udah <b>ditarik</b> (Adjustment Debit Confirmed, Notes ada <b>PENDING</b>, nominal sama) → <b>nggak di-suspend</b>. Kalau belum ditarik / nominal nggak pas → akun dikunci (Status Off + Suspended) &amp; dicek ulang. Kalau gagal, Log nulis "kunci manual!".<br>
       • <b>Confirm &amp; reject jalan di belakang layar</b> lewat request langsung ke BO (sama dengan pilih Payment Gateway di modal), beberapa barengan, jadi tabel tetap di-Search walau lagi proses. Baris refund ditandai merah, nggak pernah di-confirm, dan langsung di-reject kalau Auto reject refund ON — termasuk WD DOUBLE CONFIRM dan yang barusan di-confirm lalu balik jadi Need Double Confirm.<br>
       • Daftar alasan reject diambil langsung dari form reject BO <b>situs yang lagi dipakai</b> (disimpan per domain, dicek ulang tiap 10 menit, atau klik <b>Muat ulang dari BO</b> di menu Alasan Reject). Alasan bertanda ⚠ nggak ada di BO dan nggak bakal dipakai.<br>
       • Urutan aturan: Double confirm (cek refund) → Refund → Gateway diblokir → Auto confirm.<br>
@@ -3088,7 +3088,8 @@ async function boStatus(idRaw, segar){
     || txt.match(/Status\s*:?\s*(Need Double Confirm|In Progress|In Progess|Rejected|Confirmed|Confirm|Approved|Pending|Completed|Success|Cancel\w*)/)
     || [])[1]||'').trim();
   if(!st) throw new Error('status BO nggak kebaca');
-  const x={st, user, t:Date.now()};
+  const amt=angka(((txt.match(/Amount\s*:?\s*([\d,]+(?:\.\d+)?)/)||[])[1])||'');
+  const x={st, user, amt, t:Date.now()};
   BOST.set(id, x);
   if(BOST.size>1500){ [...BOST.keys()].slice(0,500).forEach(k=>BOST.delete(k)); }
   return x;
@@ -3117,8 +3118,13 @@ const susBaca=()=>{ try{ return JSON.parse(localStorage.getItem(K_SUSDONE)||'{}'
 const susTulis=o=>{ const batas=Date.now()-14*864e5; for(const k in o) if(!o[k] || o[k].t<batas) delete o[k]; try{ localStorage.setItem(K_SUSDONE, JSON.stringify(o)); }catch(e){} };
 // status qrishoki transaksi ini DETIK INI (bukan dari cache)
 async function qhStatusSegar(id){
-  const wl=MQ.wl.get(id);
-  if(!wl) throw new Error('whitelabel ID qrishoki belum kebaca');
+  let wl=MQ.wl.get(id);
+  if(!wl){
+    // v2.30.0: ID whitelabel belum kebaca (mis. data dari tab qrishoki versi lama) -> tarik ulang daftar lengkap qrishoki sekarang
+    MQ.tFull=0; await MQ.full();
+    wl=MQ.wl.get(id);
+    if(!wl){ const st=MQ.stat().get(id); if(st) return st; throw new Error('transaksi nggak ketemu di daftar Pending qrishoki'); }
+  }
   const q=new URLSearchParams({page:'1', limit:'5', 'filter[whitelabel_transaction_id]':wl, 'filter[transaction_date]':qhIsoWIB(2,true)+','+qhIsoWIB(0,false)});
   const j=await gmJson(QH_API+'?'+q.toString());
   const x=(Array.isArray(j&&j.data)?j.data:[]).find(y=>qhTid(y.whitelabel_transaction_id)===id);
@@ -3126,18 +3132,96 @@ async function qhStatusSegar(id){
   return String(x.status||'');
 }
 const qhBelumSelesai = st => QH_STAT_LIST.some(x=>x.toLowerCase()===String(st).toLowerCase());
+
+// v2.30.0 CEK TARIK (UG): WD di-reject waktu qrishoki masih Pending -> CS biasanya "narik" saldonya lagi pakai
+// Adjustment (Debit, Confirmed) dengan Notes ada tulisan PENDING (mis. "QRISHOKI WD PENDING").
+// Dicek di halaman Transaction (POST /transaction_ajax), username member, kemarin 00:00 s/d hari ini 23:59 (jam BO).
+// GIGA belum (halaman Transaction-nya beda) -> return null = nggak bisa dicek.
+const TARIK_DIPAKAI = new Set();   // ID transaksi adjustment yang udah dipakai buat 1 WD (biar nggak dipakai dobel)
+let trxFormCache=null;
+async function formTransaksi(){
+  if(trxFormCache) return trxFormCache;
+  const r=await fetch('/transaction', {credentials:'include'});
+  if(r.redirected && /login|signin/i.test(r.url)) throw new Error('sesi BO habis');
+  if(!r.ok) throw new Error('halaman Transaction HTTP '+r.status);
+  const d=new DOMParser().parseFromString(await r.text(),'text/html');
+  const f=d.getElementById('searchForm');
+  if(!f) throw new Error('form Transaction nggak ketemu');
+  const pairs=[];
+  [...f.elements].forEach(el=>{
+    if(!el.name || el.disabled) return;
+    const t=(el.type||'').toLowerCase();
+    if(t==='submit' || t==='button' || t==='file') return;
+    if((t==='checkbox' || t==='radio') && !el.checked) return;
+    if(el.tagName==='SELECT'){ const sel=[...el.options].filter(o=>o.selected); if(el.multiple) sel.forEach(o=>pairs.push([el.name,o.value])); else pairs.push([el.name,(sel[0]||el.options[0]||{}).value||'']); return; }
+    pairs.push([el.name, el.value||'']);
+  });
+  trxFormCache=pairs;
+  return pairs;
+}
+async function cekTarik(user, amt){
+  if(/^\/transactions\//.test(location.pathname)) return null;      // GIGA: nanti
+  const pairs=await formTransaksi();
+  const dr=(pairs.find(([k])=>k==='daterange')||[])[1]||'';
+  const hari=(dr.match(/\d{4}-\d{2}-\d{2}/)||[tglWIB(0)])[0];
+  const kemarin=new Date(new Date(hari+'T00:00:00Z').getTime()-864e5).toISOString().slice(0,10);
+  const body=new URLSearchParams();
+  body.append('promo_data',''); body.append('show_subsidi','true');
+  pairs.forEach(([k,v])=>{
+    if(k==='_token') v=csrf()||v;
+    else if(k==='daterange') v=kemarin+' 00:00:00 - '+hari+' 23:59:59';
+    else if(k==='form_option') v='user_name';
+    else if(k==='user_name') v=user;
+    body.append(k,v);
+  });
+  if(!pairs.some(([k])=>k==='user_name')) body.append('user_name', user);
+  const r=await fetch('/transaction_ajax', {method:'POST', credentials:'include', headers:HDR_POST, body:body.toString()});
+  cekRes(r);
+  const d=new DOMParser().parseFromString(await r.text(),'text/html');
+  const t=[...d.querySelectorAll('table')].sort((a,b)=>b.querySelectorAll('tr').length-a.querySelectorAll('tr').length)[0];
+  if(!t) return {list:[], cocok:null};
+  const ths=[...t.querySelectorAll('thead th')].map(th=>th.textContent.trim().toLowerCase());
+  const ix=(re,def)=>{ const i=ths.findIndex(x=>re.test(x)); return i>=0?i:def; };
+  const K={trx:ix(/transaction id/,2), user:ix(/^username/,4), fund:ix(/fund method/,7), status:ix(/^status/,9), debit:ix(/^debit/,11), oleh:ix(/rejected by|confirmed.*by/,13), jam:ix(/rejected time|confirmed.*time/,14), notes:ix(/^notes?/,15)};
+  const c=(tr,i)=>tr.children[i]?tr.children[i].textContent.trim().replace(/\s+/g,' '):'';
+  const list=[...t.querySelectorAll('tbody tr')].map(tr=>({
+    trx:c(tr,K.trx), user:c(tr,K.user), fund:c(tr,K.fund), status:c(tr,K.status), debit:angka(c(tr,K.debit)), oleh:c(tr,K.oleh), jam:c(tr,K.jam), notes:c(tr,K.notes)
+  })).filter(x=>x.user.toLowerCase()===user.toLowerCase() && /adjust/i.test(x.fund) && /^confirm/i.test(x.status) && /pending/i.test(x.notes) && x.debit>0);
+  const cocok=list.find(x=>Math.round(x.debit)===Math.round(amt||0) && !TARIK_DIPAKAI.has(x.trx)) || null;
+  return {list, cocok};
+}
 async function autoSuspend(id, b){
   let stQH='';
-  try{ stQH=await qhStatusSegar(id); }catch(e){ log('err',`Auto suspend ditunda: ${b.user||id}`, 'qrishoki nggak bisa dicek ulang: '+e.message); return; }
+  try{ stQH=await qhStatusSegar(id); }catch(e){
+    const k='tunda:'+id;
+    if(!SUDAH.has(k) || Date.now()-SUDAH.get(k)>5*60e3){ SUDAH.set(k, Date.now()); log('err',`Auto suspend ditunda: ${b.user||id}`, 'qrishoki nggak bisa dicek ulang: '+e.message+' (dicoba lagi tiap 10 dtk)'); }
+    return;
+  }
   if(!qhBelumSelesai(stQH)) return;                                  // qrishoki udah Refund / Success / Failed -> bukan kasus ini
   let b2; try{ b2=await boStatus(id, true); }catch(e){ return; }
   if(!/^rejected/i.test(b2.st)) return;
   const user=b2.user || b.user;
   const dn=susBaca(), lama=dn[id]||{n:0};
   if(lama.ok || lama.n>=3) return;
+  // v2.30.0: udah "ditarik" pakai Adjustment (notes PENDING, nominal pas)? -> nggak usah suspend
+  const amt=b2.amt || b.amt || 0;
+  let catatanTarik='';
+  if(user){
+    let tk=null;
+    try{ tk=await cekTarik(user, amt); }catch(e){ catatanTarik='cek tarik gagal: '+e.message; }
+    if(tk && tk.cocok){
+      TARIK_DIPAKAI.add(tk.cocok.trx);
+      const d2=susBaca(); d2[id]={t:Date.now(), user, n:lama.n, ok:true, tarik:tk.cocok.trx}; susTulis(d2);
+      log('info',`✓ ${user}: WD ${id} Rp ${formatRibuan(amt)} udah DITARIK — nggak di-suspend`, `Adjustment Rp ${formatRibuan(tk.cocok.debit)} · ${tk.cocok.notes} · ${tk.cocok.oleh} ${tk.cocok.jam}`);
+      return;
+    }
+    if(tk && tk.list.length) catatanTarik=`ada tarik tapi nominal NGGAK PAS: WD Rp ${formatRibuan(amt)}, ditarik `+tk.list.map(x=>'Rp '+formatRibuan(x.debit)).join(' + ');
+    else if(tk) catatanTarik='belum ada tarik (Adjustment notes PENDING) kemarin–hari ini';
+    else if(tk===null && !catatanTarik) catatanTarik='cek tarik belum support BO ini';
+  }
   dn[id]={t:Date.now(), user, n:lama.n+1}; susTulis(dn);                // tandai dulu biar nggak dobel
   if(!user){ log('err','Auto suspend gagal: username nggak kebaca', 'TRX '+id+' — kunci manual!'); return; }
-  log('err',`⚠ ${user}: WD ${id} REJECTED di BO tapi qrishoki masih ${stQH}`, 'auto suspend jalan…');
+  log('err',`⚠ ${user}: WD ${id} Rp ${formatRibuan(amt)} REJECTED di BO tapi qrishoki masih ${stQH}`, (catatanTarik?catatanTarik+' · ':'')+'auto suspend jalan…');
   toast('⚠ '+user+': rejected di BO, qrishoki masih '+stQH+' — auto suspend…');
   await amWait(()=>(!am.csBusy && !am.running) || null, 60000);
   am.csBusy=true;
@@ -3156,7 +3240,7 @@ async function autoSuspend(id, b){
     if(!x || !amSus(x.sus)) throw new Error(`BO masih Status ${x?x.sts:'-'} / Suspend ${x?x.sus:'-'}`);
     const d2=susBaca(); d2[id]=Object.assign(d2[id]||{}, {ok:true}); susTulis(d2);
     if(am.id===m.id) amSetAkun(m.id, x);
-    log('rej',`🔒 AUTO SUSPEND: ${user}`, `WD ${id} rejected di BO, qrishoki masih ${stQH} · ${info}`);
+    log('rej',`🔒 AUTO SUSPEND: ${user}`, `WD ${id} rejected di BO, qrishoki masih ${stQH}${catatanTarik?' · '+catatanTarik:''} · ${info}`);
     toast('🔒 Auto suspend: '+user);
   }catch(e){
     log('err',`Auto suspend GAGAL: ${user}`, e.message+' — kunci manual!');
