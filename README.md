@@ -24,8 +24,11 @@ Reset Password, Buka Kunci / Kunci, Reset PIN, Ganti Nama, Bank Helper.
 
 # WD Auto Manager (Dashboard)
 
-Auto Confirm / Reject WD di Instant Transaction + Refund Bridge + Account Management + Adjust Deposit / Withdrawal. Alasan reject diambil langsung dari form reject BO situs yang lagi dipakai.
+Auto Confirm / Reject WD di Instant Transaction (UG & GIGA) + cek refund & status qrishoki + auto suspend + Account Management + Adjust Deposit / Withdrawal.
 
-**Install:** buka https://raw.githubusercontent.com/stevenkwok07/cs-helper/main/wd-auto-manager.user.js lalu klik Install di Tampermonkey.
+**Install (pakai loader, ~100 baris):** buka https://raw.githubusercontent.com/stevenkwok07/cs-helper/main/wd-auto-manager.loader.user.js lalu klik Install di Tampermonkey. Script lengkap yang lama (`wd-auto-manager.user.js`) **matikan / uninstall** dari Tampermonkey.
 
-**Revisi:** edit `wd-auto-manager.user.js`, naikin `@version` (mis. `2.22.0` → `2.22.1`), commit. Semua komputer tinggal klik `⬆ Update` di dashboard (kedip kuning kalau ada versi baru) — langsung kepasang **tanpa refresh**, kalau lagi Running otomatis Start lagi.
+Loader cuma isi header + pengambil kode. Kode lengkapnya tetap di `wd-auto-manager.user.js` di repo ini: diambil sekali, disimpan di browser, lalu dijalankan tiap halaman dibuka (nggak nunggu GitHub).
+
+**Revisi:** edit `wd-auto-manager.user.js`, naikin `@version` (mis. `2.32.0` → `2.32.1`), commit. Semua komputer: klik `⬆ Update` di dashboard (langsung kepasang **tanpa refresh**), atau otomatis kepakai waktu halaman dibuka lagi.
+Loader (`wd-auto-manager.loader.user.js`) cuma perlu diubah & di-install ulang kalau ada domain / izin baru (`@include`, `@match`, `@grant`, `@connect`).

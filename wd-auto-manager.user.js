@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.31.0
+// @version      2.32.0
 // @description  Dashboard auto confirm / reject WD per gateway & nominal + Refund Bridge + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction. Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO
 // @author       You
 // @include      *instant_transaction*
@@ -27,6 +27,12 @@
 // Variabel / fungsi halaman BO (jQuery, confirm, enablePGAwithdraw) diambil lewat PW (window asli halaman).
 const PW = (typeof unsafeWindow !== 'undefined' && unsafeWindow) ? unsafeWindow : window;
 if (window.top !== window.self) return;
+// v2.32.0: jangan jalan dobel (mis. loader + script lengkap versi lama dua-duanya ON di Tampermonkey)
+if (typeof __HOT__ === 'undefined' || !__HOT__) {
+  const kunciJalan = 'wdmJalan';
+  if (document.documentElement.dataset[kunciJalan]) { console.warn('[WD Manager] udah jalan dari script lain (loader / versi lama) — yang ini berhenti. Matikan salah satu di Tampermonkey.'); return; }
+  document.documentElement.dataset[kunciJalan] = '1';
+}
 
 // ===== MESIN QRISHOKI (v2.27.0) =====
 // Dipakai 2 mode sumber refund:
@@ -208,6 +214,7 @@ if (/(^|\.)linkpembayaran\.online$/i.test(location.hostname)) {
     if (c && c.code && verLebih(c.ver, VERSION_TERPASANG) && !window.__wdmWorkerHot) {
       try{
         window.__wdmWorkerHot = true;
+        delete document.documentElement.dataset.wdmJalan;   // versi simpanan di bawah ini yang jalan, bukan dobel
         const lst = typeof GM_addValueChangeListener === 'function' ? GM_addValueChangeListener : undefined;
         const unl = typeof GM_removeValueChangeListener === 'function' ? GM_removeValueChangeListener : undefined;
         new Function('GM_getValue','GM_setValue','unsafeWindow','GM_xmlhttpRequest','GM_info','GM_addValueChangeListener','GM_removeValueChangeListener','__HOT__', c.code + '\n//# sourceURL=wd-auto-manager-qh-v' + c.ver + '.user.js')(
@@ -4512,7 +4519,7 @@ function boot(){
   if (cache && cache.code && cmpVer(cache.ver, VERSION_TERPASANG) > 0){
     try { curFn = unpack(cache.code).APP; env.version = cache.ver; }
     catch(e){ lg('Versi simpanan rusak, pakai versi terpasang', e); curFn = APP; env.version = VERSION_TERPASANG; }
-  } else if (cache) { try { GM_setValue(K_UPD, null); } catch (e) {} }
+  } else if (cache && cmpVer(cache.ver, VERSION_TERPASANG) < 0) { try { GM_setValue(K_UPD, null); } catch (e) {} }   // v2.32.0: simpanan versi SAMA dipertahankan (dipakai loader)
   if (!run(curFn) && curFn !== APP){
     lg('Versi simpanan error, balik ke versi terpasang');
     try { GM_setValue(K_UPD, null); } catch (e) {}
