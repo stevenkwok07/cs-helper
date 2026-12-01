@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.24.0
+// @version      2.25.0
 // @description  Dashboard auto confirm / reject WD per gateway & nominal + Refund Bridge + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction. Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO
 // @author       You
 // @match        https://giga6-ns2.portal-backoffice.com/transactions/instant_transaction*
@@ -94,7 +94,7 @@ const DEF = {
   autoConfirm: true, autoReject: true,
   remark: 'BANK OFFLINE / BANK GANGGUAN',
   min: 25000, max: 1999999,
-  interval: 10, autoDouble: false,
+  interval: 5, autoDouble: false,
   warna: WARNA_DEFAULT, perPage: 10,
   rejectDouble: false, doubleRemark: 'BANK OFFLINE / BANK GANGGUAN',
   dblKuning: true, dblAbu: true,
@@ -126,7 +126,9 @@ function loadCfg(){
     }
   }catch(e){ console.warn('[WDM] gagal muat settings', e); }
   ['remark','doubleRemark','refundRemark','manualRemark'].forEach(k=>{ if(!cfg[k] || typeof cfg[k]!=='string') cfg[k]=DEF[k]; });
-  cfg.interval = Math.max(5, Math.min(300, parseInt(cfg.interval)||10));
+  cfg.interval = Math.max(5, Math.min(300, parseInt(cfg.interval)||5));
+  // v2.25.0: default interval jadi 5 detik (sekali aja, setting lama 10 detik ikut diganti)
+  try{ if(!localStorage.getItem('wdm_iv5')){ if(cfg.interval===10) cfg.interval=5; localStorage.setItem('wdm_iv5','1'); } }catch(e){}
   if(![10,25,50].includes(cfg.perPage)) cfg.perPage = 10;
   if(!['chrome','bridge'].includes(cfg.refundSrc)) cfg.refundSrc = 'chrome';
   cfg.autoDouble = false;    // v2.12.1: double confirm TIDAK PERNAH di-confirm
@@ -644,6 +646,25 @@ async function muatOpsiBO(force){
 function klikSearch(){
   const b=document.querySelector('#searchtransaction button[type="submit"]') || document.querySelector('button[type="submit"].btn-primary');
   if(b) b.click();
+}
+// v2.25.0: perubahan DOM ini dari tabel BO (bukan dashboard WD Manager)?
+function mutasiTabelBO(ms){
+  return ms.some(m=>{
+    const el = m.target && (m.target.nodeType===1 ? m.target : m.target.parentElement);
+    if(!el || el.closest('#wdm-root, #wdm-toast, #wdm-fab')) return false;
+    return !!(el.closest('table') || el.id==='load_tweets' || (el.querySelector && el.querySelector('table')));
+  });
+}
+// Klik Search lalu tunggu tabel BO BENERAN selesai ke-refresh (bukan jeda tetap 2 detik)
+function refreshTabelBO(maks=4000){
+  return new Promise(res=>{
+    let ada=false, sepi=null;
+    const selesai=()=>{ obs.disconnect(); clearTimeout(sepi); clearTimeout(batas); res(ada); };
+    const obs=new MutationObserver(ms=>{ if(mutasiTabelBO(ms)){ ada=true; clearTimeout(sepi); sepi=setTimeout(selesai, 250); } });
+    const batas=setTimeout(selesai, maks);
+    obs.observe(document.body, {childList:true, subtree:true});
+    klikSearch();
+  });
 }
 
 // ===== WIN/LOSE + CEK SPORT MEMBER =====
@@ -1396,7 +1417,7 @@ root.innerHTML=`
   <section class="view" data-view="help">
     <div class="pnl"><div class="ph"><h3>Bantuan</h3></div>
       <div style="line-height:1.8;color:#cfcbef">
-      • Klik <b>Stopped / Running</b> di kanan atas untuk Start / Stop.<br>
+      • Klik <b>Stopped / Running</b> di kanan atas untuk Start / Stop. Scan tiap <b>5 detik</b> (bisa diganti di Pengaturan) + <b>real-time</b>: begitu ada WD baru muncul di tabel BO, langsung diproses tanpa nunggu scan berikutnya.<br>
       • Tombol <b>⬆ Update</b>: cek versi terbaru di GitHub (otomatis dicek tiap halaman dibuka, tombolnya kedip kuning kalau ada versi baru). Klik → versi baru langsung kepasang <b>tanpa refresh</b> (nunggu proses yang lagi jalan selesai dulu; kalau tadi Running, otomatis Start lagi).<br>
       • Gateway cuma ada di salah satu kotak: <b>Auto Confirm</b> atau <b>Blokir (Auto Reject)</b>. Hilangkan centang untuk memindahkan.<br>
       • Auto Confirm cuma memproses WD yang nominalnya di antara Min &amp; Max. Sisanya dibiarkan pending.<br>
@@ -3501,11 +3522,12 @@ const tickNext = setInterval(()=>{
 }, 1000);
 function setBusy(b){ ['#w-proc','#w-sel-c','#w-sel-r','#w-big-c'].forEach(id=>$(id).classList.toggle('busy', b)); }
 
+let lagiRefresh=false, KEY_DIKENAL=new Set();
 async function refreshData(){
   if(appStop) return;
-  klikSearch();
-  await sleep(2000);
-  ROWS=scan(); lastScan=new Date();
+  lagiRefresh=true;
+  try{ await refreshTabelBO(); } finally { setTimeout(()=>{ lagiRefresh=false; }, 300); }
+  ROWS=scan(); lastScan=new Date(); KEY_DIKENAL=new Set(ROWS.map(r=>r.key));
   await bridgeSync(); tandaiRefund();
   await muatOpsiBO();
   rapikanPilih();
@@ -3726,6 +3748,22 @@ function jadwal(){
   nextAt=Date.now()+cfg.interval*1000;
   timer=setTimeout(async()=>{ await jalankan(); jadwal(); }, cfg.interval*1000);
 }
+// v2.25.0 REAL-TIME: tabel BO dipantau. Ada WD baru muncul (BO refresh sendiri / ada aksi lain) -> langsung diproses,
+// nggak nunggu jadwal scan berikutnya.
+let rtT=null;
+const rtObs=new MutationObserver(ms=>{
+  if(appStop || !scriptActive || isRunning || lagiRefresh || !mutasiTabelBO(ms)) return;
+  clearTimeout(rtT); rtT=setTimeout(cekBaru, 400);
+});
+rtObs.observe(document.body, {childList:true, subtree:true});
+function cekBaru(){
+  if(appStop || !scriptActive || isRunning || lagiRefresh) return;
+  const baru=scan().filter(r=>!KEY_DIKENAL.has(r.key));
+  if(!baru.length) return;
+  KEY_DIKENAL=new Set([...KEY_DIKENAL, ...baru.map(r=>r.key)]);
+  clearTimeout(timer);
+  jalankan().then(jadwal);
+}
 function mulai(){
   scriptActive=true; runId++; renderRun();
   log('info','Sistem: siklus pemrosesan dimulai');
@@ -3788,7 +3826,7 @@ env.stop = ()=>{
   if(appStop) return;
   appStop = true;
   runId++; scriptActive=false; isRunning=false;
-  clearTimeout(timer); clearInterval(tickNext); clearTimeout(toastT);
+  clearTimeout(timer); clearInterval(tickNext); clearTimeout(toastT); clearTimeout(rtT); rtObs.disconnect();
   try{ if(am.frame) am.frame.remove(); }catch(e){}
   try{ csBuang(); }catch(e){}
   try{ adjBuang('dep'); adjBuang('wd'); }catch(e){}
