@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.28.0
+// @version      2.28.1
 // @description  Dashboard auto confirm / reject WD per gateway & nominal + Refund Bridge + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction. Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO
 // @author       You
 // @match        https://giga6-ns2.portal-backoffice.com/transactions/instant_transaction*
@@ -529,7 +529,9 @@ let QH_STAT = new Map(), qhStatErr = '';
 const bacaFeed = () => { try{ const f=GM_getValue(K_FEED, null); return f && f.t ? f : null; }catch(e){ return null; } };
 function cekFeed(){
   const f=bacaFeed();
-  if(!f || Date.now()-f.t>QH_FEED_BASI) throw new Error('tab qrishoki nggak kebuka (buka Withdraw Report qrishoki & biarin kebuka)');
+  if(!f || Date.now()-f.t>QH_FEED_BASI) throw new Error(typeof GM_addValueChangeListener !== 'function'
+    ? 'script di Tampermonkey masih versi lama, belum jalan di tab qrishoki — install ulang dari Tampermonkey'
+    : 'tab qrishoki nggak kebuka (buka Withdraw Report qrishoki & biarin kebuka)');
   if(f.err && Date.now()-(f.full||0)>60000) throw new Error('tab qrishoki: '+f.err);
   return f;
 }
@@ -1317,6 +1319,7 @@ root.innerHTML=`
     <div class="grow"><h1>Dashboard WD Management</h1><p>Auto Confirm / Reject Withdraw (Bank &amp; E-Wallet)</p></div>
     <button class="pill stop" id="w-run" title="Klik untuk Start / Stop"><span class="dot"></span><span id="w-run-t">Stopped</span></button>
     <span class="pill">Berikutnya: <span id="w-next">-</span></span>
+    <button class="pill" id="w-reinst" style="display:none;border-color:#ef4444;color:#fecaca;background:#3b0d12" title="Script di Tampermonkey masih versi lama: tab qrishoki & izin baru belum aktif. Klik → Install / Reinstall di Tampermonkey → refresh.">⚠ Install ulang di Tampermonkey</button>
     <button class="pill" id="w-upd" title="Cek versi terbaru di GitHub">⬆ <span id="w-upd-t">Update</span></button>
     <button class="ib" id="w-min" title="Kecilkan (script tetap jalan)">—</button>
     <button class="ib" id="w-close" title="Tutup dashboard (script tetap jalan)">✕</button>
@@ -4167,6 +4170,15 @@ $('#w-proc').addEventListener('click', ()=>{
 const manualRefresh=async()=>{ if(isRunning){ toast('Lagi memproses…'); return; } await refreshData(); toast('Tabel di-refresh'); };
 $('#w-ref').addEventListener('click', manualRefresh);
 $('#w-ref2').addEventListener('click', manualRefresh);
+
+// v2.28.1: tombol ⬆ Update cuma ganti KODE. @match (tab qrishoki) & izin baru cuma kepasang kalau di-install ulang
+// dari Tampermonkey. Script yang kepasang < 2.27 belum punya izin GM_addValueChangeListener -> ketahuan dari sini.
+const PERLU_REINSTALL = typeof GM_addValueChangeListener !== 'function';
+if(PERLU_REINSTALL){
+  $('#w-reinst').style.display='';
+  $('#w-reinst').addEventListener('click', ()=>{ window.open(UPDATE_URL+'?t='+Date.now(), '_blank'); toast('Klik Install / Reinstall di Tampermonkey, lalu refresh halaman ini'); });
+  log('err','Script di Tampermonkey masih versi lama', 'tab qrishoki & izin baru belum aktif — klik "⚠ Install ulang di Tampermonkey" di atas');
+}
 
 // ===== TOMBOL UPDATE (logika update-nya di luar APP, lihat bagian UPDATER di bawah) =====
 env.refreshUpd = ()=>{
