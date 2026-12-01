@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.33.1
+// @version      2.34.0
 // @description  Dashboard auto confirm / reject WD per gateway & nominal + Refund Bridge + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction. Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO
 // @author       You
 // @include      *instant_transaction*
@@ -3150,7 +3150,15 @@ async function boStatus(idRaw, segar){
   const st=((txt.match(/Transaction Date \S+ \S+ Status (.+?) (?:Member Bank Details|Bank Group|Others|Reason)/)
     || txt.match(/Status\s*:?\s*(Need Double Confirm|In Progress|In Progess|Rejected|Confirmed|Confirm|Approved|Pending|Completed|Success|Cancel\w*)/)
     || [])[1]||'').trim();
-  if(!st) throw new Error('status BO nggak kebaca');
+  if(!st){
+    // v2.34.0: WD yang udah selesai -> halaman detail (GIGA) nggak kebuka. Ambil dari halaman Transaction (cari Transaction ID).
+    const asli=idAsli(id);
+    const row=(await cariTransaksi('transaction_id', asli)).find(x=>normTid(x.trx)===id);
+    if(!row) throw new Error('status BO nggak kebaca');
+    const x2={st:row.status, user:row.user, amt:row.debit||row.credit||0, t:Date.now()};
+    BOST.set(id, x2);
+    return x2;
+  }
   const amt=angka(((txt.match(/Amount\s*:?\s*([\d,]+(?:\.\d+)?)/)||[])[1])||'');
   const x={st, user, amt, t:Date.now()};
   BOST.set(id, x);
@@ -3212,10 +3220,14 @@ const qhBelumSelesai = st => QH_STAT_LIST.some(x=>x.toLowerCase()===String(st).t
 // Dicek di halaman Transaction (POST /transaction_ajax), username member, kemarin 00:00 s/d hari ini 23:59 (jam BO).
 // GIGA belum (halaman Transaction-nya beda) -> return null = nggak bisa dicek.
 const TARIK_DIPAKAI = new Set();   // ID transaksi adjustment yang udah dipakai buat 1 WD (biar nggak dipakai dobel)
+// v2.34.0: pencarian halaman Transaction, UG & GIGA
+//   UG   : form /transaction                         -> POST /transaction_ajax                         (form_option + user_name / transaction_id)
+//   GIGA : form /transactions/transaction_new_record -> POST /transactions/transaction_new_record_ajax  (search_criteria + search_field)
+const TRX_PAGE = BO_GIGA ? {form:'/transactions/transaction_new_record', ajax:'/transactions/transaction_new_record_ajax'} : {form:'/transaction', ajax:'/transaction_ajax'};
 let trxFormCache=null;
 async function formTransaksi(){
   if(trxFormCache) return trxFormCache;
-  const r=await fetch('/transaction', {credentials:'include'});
+  const r=await fetch(TRX_PAGE.form, {credentials:'include'});
   if(r.redirected && /login|signin/i.test(r.url)) throw new Error('sesi BO habis');
   if(!r.ok) throw new Error('halaman Transaction HTTP '+r.status);
   const d=new DOMParser().parseFromString(await r.text(),'text/html');
@@ -3233,34 +3245,41 @@ async function formTransaksi(){
   trxFormCache=pairs;
   return pairs;
 }
-async function cekTarik(user, amt){
-  if(/^\/transactions\//.test(location.pathname)) return null;      // GIGA: nanti
+// cari transaksi: jenis 'user_name' / 'transaction_id'. Rentang: 2 hari lalu 00:00 s/d besok 23:59 (aman buat beda jam BO).
+async function cariTransaksi(jenis, nilai){
   const pairs=await formTransaksi();
   const dr=(pairs.find(([k])=>k==='daterange')||[])[1]||'';
   const hari=(dr.match(/\d{4}-\d{2}-\d{2}/)||[tglWIB(0)])[0];
-  const kemarin=new Date(new Date(hari+'T00:00:00Z').getTime()-864e5).toISOString().slice(0,10);
+  const geser=n=>new Date(new Date(hari+'T00:00:00Z').getTime()+n*864e5).toISOString().slice(0,10);
   const body=new URLSearchParams();
   body.append('promo_data',''); body.append('show_subsidi','true');
+  const ada=k=>pairs.some(([x])=>x===k);
   pairs.forEach(([k,v])=>{
     if(k==='_token') v=csrf()||v;
-    else if(k==='daterange') v=kemarin+' 00:00:00 - '+hari+' 23:59:59';
-    else if(k==='form_option') v='user_name';
-    else if(k==='user_name') v=user;
+    else if(k==='daterange') v=geser(-2)+' 00:00:00 - '+geser(1)+' 23:59:59';
+    else if(k==='form_option' || k==='search_criteria') v=jenis;
+    else if(k==='search_field') v=nilai;
+    else if(k===jenis) v=nilai;
     body.append(k,v);
   });
-  if(!pairs.some(([k])=>k==='user_name')) body.append('user_name', user);
-  const r=await fetch('/transaction_ajax', {method:'POST', credentials:'include', headers:HDR_POST, body:body.toString()});
+  if(!ada('search_field') && !ada(jenis)) body.append(jenis, nilai);
+  const r=await fetch(TRX_PAGE.ajax, {method:'POST', credentials:'include', headers:HDR_POST, body:body.toString()});
   cekRes(r);
   const d=new DOMParser().parseFromString(await r.text(),'text/html');
   const t=[...d.querySelectorAll('table')].sort((a,b)=>b.querySelectorAll('tr').length-a.querySelectorAll('tr').length)[0];
-  if(!t) return {list:[], cocok:null};
+  if(!t) return [];
   const ths=[...t.querySelectorAll('thead th')].map(th=>th.textContent.trim().toLowerCase());
   const ix=(re,def)=>{ const i=ths.findIndex(x=>re.test(x)); return i>=0?i:def; };
-  const K={trx:ix(/transaction id/,2), user:ix(/^username/,4), fund:ix(/fund method/,7), status:ix(/^status/,9), debit:ix(/^debit/,11), oleh:ix(/rejected by|confirmed.*by/,13), jam:ix(/rejected time|confirmed.*time/,14), notes:ix(/^notes?/,15)};
+  const K={trx:ix(/transaction id/,2), user:ix(/^username/,4), fund:ix(/fund method/,7), status:ix(/^status/,9), debit:ix(/^debit/,11), credit:ix(/^credit/,12), oleh:ix(/rejected by|confirmed.*by/,13), jam:ix(/rejected time|confirmed.*time/,14), notes:ix(/^notes?/,15)};
   const c=(tr,i)=>tr.children[i]?tr.children[i].textContent.trim().replace(/\s+/g,' '):'';
-  const list=[...t.querySelectorAll('tbody tr')].map(tr=>({
-    trx:c(tr,K.trx), user:c(tr,K.user), fund:c(tr,K.fund), status:c(tr,K.status), debit:angka(c(tr,K.debit)), oleh:c(tr,K.oleh), jam:c(tr,K.jam), notes:c(tr,K.notes)
-  })).filter(x=>x.user.toLowerCase()===user.toLowerCase() && /adjust/i.test(x.fund) && /^confirm/i.test(x.status) && /pending/i.test(x.notes) && x.debit>0);
+  return [...t.querySelectorAll('tbody tr')].filter(tr=>tr.children.length>5).map(tr=>({
+    trx:c(tr,K.trx).split(' ')[0], user:c(tr,K.user), fund:c(tr,K.fund), status:c(tr,K.status), debit:angka(c(tr,K.debit)), credit:angka(c(tr,K.credit)),
+    oleh:c(tr,K.oleh), jam:c(tr,K.jam), notes:c(tr,K.notes)
+  }));
+}
+async function cekTarik(user, amt){
+  const list=(await cariTransaksi('user_name', user))
+    .filter(x=>x.user.toLowerCase()===user.toLowerCase() && /adjust/i.test(x.fund) && /^confirm/i.test(x.status) && /pending/i.test(x.notes) && x.debit>0);
   const cocok=list.find(x=>Math.round(x.debit)===Math.round(amt||0) && !TARIK_DIPAKAI.has(x.trx)) || null;
   return {list, cocok};
 }
