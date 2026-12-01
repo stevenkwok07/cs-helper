@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.19.0
+// @version      2.20.0
 // @description  Dashboard auto confirm / reject WD per gateway & nominal + Refund Bridge + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction. Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO
 // @author       You
 // @match        https://giga6-ns2.portal-backoffice.com/transactions/instant_transaction*
@@ -16,7 +16,7 @@
 'use strict';
 if (window.top !== window.self) return;
 
-const VERSI = '2.19.0';
+const VERSI = '2.20.0';
 // ===== UPDATE (GitHub) =====
 const UPDATE_URL = 'https://raw.githubusercontent.com/stevenkwok07/cs-helper/main/wd-auto-manager.user.js';
 const KEY_UPD = 'wdm_upd_cek';
@@ -168,7 +168,7 @@ function cariTabel(){
 function kolom(table){
   const ths=[...table.querySelectorAll('thead th')].map(th=>th.innerText.trim().toLowerCase());
   const f=(re,def)=>{ const i=ths.findIndex(t=>re.test(t)); return i>=0?i:def; };
-  return { date:f(/transaction date/,1), trx:f(/transaction id/,2), acc:f(/^account name/,3), user:f(/username/,4), method:f(/fund method/,6), bank:f(/bank details/,7), status:f(/^status/,8), debit:f(/^debit/,10) };
+  return { date:f(/transaction date/,1), trx:f(/transaction id/,2), acc:f(/^account name/,3), user:f(/username/,4), method:f(/fund method/,6), bank:f(/bank details/,7), status:f(/^status/,8), debit:f(/^debit/,10), credit:f(/^credit/,11) };
 }
 function norm(t){ return ' '+String(t).toLowerCase().replace(/[^a-z0-9]+/g,' ').trim()+' '; }
 function matchGw(teks){
@@ -238,6 +238,10 @@ function scan(){
     const cb=tr.querySelector('input.multi_check[name="multi[]"]');
     const confirmBtn=tr.querySelector('a.confirm-link, button.confirm-link');
     const rejectUrl=tombolReject(tr);
+    // v2.20.0: tabel Instant Transaction campur Deposit & WD. Deposit (type 1 / cuma ada Credit) bukan urusan WD Manager.
+    if(cb && String(cb.dataset.type||'')==='1') return;
+    { const deb=angka((tds[k.debit]||{}).innerText), cre=angka((tds[k.credit]||{}).innerText);
+      if(!(deb>0) && cre>0) return; }
     // baris dianggap pending kalau ada tombol aksi (checkbox / Confirm / Reject) atau warnanya cocok
     if(!(cb || confirmBtn || rejectUrl || warnaTarget(tr) || dbl)) return;
     const cell=n=>tds[n]?tds[n].innerText.trim().replace(/\s+/g,' '):'';
@@ -288,6 +292,8 @@ function rencana(r){
     return {a:'manual', why:'double confirm — bukan refund'};
   }
   if(r.refund) return cfg.refundAuto ? {a:'reject', alasan:cfg.refundRemark, src:'refund'} : {a:'manual', why:'REFUND (auto reject refund OFF)'};
+  // v2.20.0: baris OREN di BO = udah dikirim ke Payment Gateway & lagi diproses -> jangan disentuh (cuma refund yang boleh reject)
+  if(r.bo==='kuning') return {a:'manual', why:'lagi diproses PG (oren di BO)'};
   if(!r.gw) return {a:'manual', why:'gateway tidak dikenal'};
   if(cfg.mode[r.gw]==='reject'){
     if(!cfg.autoReject) return {a:'manual', why:'auto reject OFF'};
@@ -843,6 +849,8 @@ css.textContent = `
 #wdm-root tr.rw-blue td:first-child{box-shadow:inset 4px 0 #3b82f6}
 #wdm-root tr.rw-red td{background:rgba(239,68,68,.24)}
 #wdm-root tr.rw-red td:first-child{box-shadow:inset 4px 0 #ef4444}
+#wdm-root tr.rw-gray td{background:rgba(148,163,184,.14)}
+#wdm-root tr.rw-gray td:first-child{box-shadow:inset 4px 0 #94a3b8}
 #wdm-root tr.rw-yellow td{background:rgba(245,158,11,.13)}
 #wdm-root tr.rw-yellow td:first-child{box-shadow:inset 4px 0 #f59e0b}
 #wdm-root tr.sel td{background-image:linear-gradient(rgba(167,139,250,.22),rgba(167,139,250,.22))}
@@ -1275,7 +1283,7 @@ root.innerHTML=`
       • WD <b style="color:#f87171">DOUBLE CONFIRM</b> nggak pernah di-confirm (auto maupun Confirm Terpilih).<br>
       • WD <b style="color:#f87171">DOUBLE CONFIRM</b> <b>wajib dicek ke Refund Bridge</b>, walaupun gateway-nya lagi diblokir (bank gangguan): kalau <b>refund</b> → di-reject pakai Alasan Reject Refund (Auto reject refund harus ON); kalau <b>bukan refund</b> / bridge OFF / bridge error → dibiarkan pending (manual).<br>
       • Gateway yang diblokir di-reject semua (berapapun nominalnya) dengan alasan default, <b>kecuali</b> yang DOUBLE CONFIRM.<br>
-      • Menu <b>WD Pending</b>: centang WD lalu klik <b style="color:#4ade80">Confirm Terpilih</b> / <b style="color:#f87171">Reject Terpilih</b>. Kolom <b>No. Rekening</b> = rekening tujuan WD (klik ⧉ buat copy). Warna baris: <b style="color:#60a5fa">biru</b> = Rp 2.000.000 ke atas, <b style="color:#f87171">merah</b> = refund, <b style="color:#fbbf24">kuning</b> = pending biasa.<br>
+      • Menu <b>WD Pending</b>: centang WD lalu klik <b style="color:#4ade80">Confirm Terpilih</b> / <b style="color:#f87171">Reject Terpilih</b>. Kolom <b>No. Rekening</b> = rekening tujuan WD (klik ⧉ buat copy). Warna baris: <b style="color:#60a5fa">biru</b> = Rp 2.000.000 ke atas, <b style="color:#f87171">merah</b> = refund, <b style="color:#cbd5e1">abu</b> = bisa diproses (abu di BO), <b style="color:#fbbf24">kuning</b> = lagi diproses Payment Gateway (oren di BO, nggak disentuh kecuali refund). Transaksi Deposit di tabel nggak ikut ditampilkan.<br>
       • Baris <b style="color:#60a5fa">biru</b> otomatis nampilin win/lose per betting type + <b>TOTAL</b> + <b>TO</b> member dari Game Statement (tanggal WIB: kemarin – hari ini, ganti jam 00:00 WIB), di-cache 1 menit per member. Arahkan kursor ke "↳ x tiket" untuk detail tiket sport.<br>
       • <b>Cek Risky Level (Sport)</b> di bawah WD Pending: semua member WD pending dicek, yang ada taruhan sport otomatis dibikinin format "Hi team di bantu cek risky level" (ID agent + jenis sport). Klik <b>Copy</b> buat salin.<br>
       • <b>Account Management</b>: cari lewat baris <b>Username</b> atau baris <b>Bank</b> (nomor / nama rekening), atau klik member WD pending di tabel bawah. <b style="color:#fbbf24">💰 Saldo</b>, <b>Status</b> (On / Off) dan <b>Suspend</b> (No / Suspended) member muncul di samping username (diambil dari Account Listing, klik badge-nya untuk refresh). Bisa <b>Tambah</b>, <b>Ganti</b> (tambah yang baru lalu yang lama di-Inactive), <b>Perbaiki</b> nomor, Aktif / Nonaktif, dan <b>🗑 Delete</b> rekening. Bank / E-Wallet dipilih lewat tombol (yang QRIS nggak ditampilkan). Sebelum Tambah / Ganti, nomor dicek dulu: kalau <b style="color:#f87171">sudah terdaftar pada ID lain</b>, proses dibatalkan dan member itu ditampilkan. Setelah Tambah, data dibaca ulang — kalau rekening baru nggak masuk, statusnya Gagal dan rekening lama nggak dinonaktifkan. Nomor yang sama di provider beda (mis. DANA &amp; LINKAJA) tetap boleh di member yang sama. Tambah / Ganti / Perbaiki / Delete sekarang nunggu respon BO (bukan jeda tetap) dan tabel rekening di-refresh lewat ajax tanpa reload halaman. Tombol ⧉ di sebelah username / ID buat copy. <b>Member ID</b> (Agent ID dari Account Listing) bisa diklik untuk buka <b>Member details</b> di tab baru.<br>
@@ -1396,11 +1404,12 @@ function planBadge(p){
   return `<span class="bd pm" title="${esc(p.why)}">Manual · ${esc(p.why)}</span>`;
 }
 function jamSaja(w){ const m=String(w).match(/\d{1,2}:\d{2}(:\d{2})?/); return m?m[0]:w; }
-// Warna baris: refund = merah, >= 2 juta = biru, sisanya pending = kuning
+// Warna baris (v2.20.0): refund = merah, >= 2 juta = biru, oren di BO (lagi diproses PG) = kuning, abu di BO (bisa diproses) = abu
 function warnaBaris(r){
   if(r.refund) return 'rw-red';
   if(r.nominal!=null && r.nominal>=BATAS_BIRU) return 'rw-blue';
-  return 'rw-yellow';
+  if(r.bo==='kuning') return 'rw-yellow';
+  return 'rw-gray';
 }
 function badgeSport(r){
   const d=WL.get(playerIdDari(r.key));
@@ -1418,15 +1427,16 @@ function renderPending(){
   $('#w-card-dbl').innerHTML = nDbl ? `<span style="color:#fca5a5">${nDbl} double confirm · ${nDblRf} refund</span>` : 'Transaksi menunggu diproses';
 
   const grup=w=>{ const l=ROWS.filter(r=>warnaBaris(r)===w); return {n:l.length, t:l.reduce((s,r)=>s+(r.nominal||0),0)}; };
-  const B=grup('rw-blue'), M=grup('rw-red'), K=grup('rw-yellow');
+  const B=grup('rw-blue'), M=grup('rw-red'), K=grup('rw-yellow'), A=grup('rw-gray');
   const rp=v=>'Rp '+(formatRibuan(v)||'0');
-  const totAll=B.t+M.t+K.t;
+  const totAll=B.t+M.t+K.t+A.t;
   $('#w-pend-tot').textContent=formatRibuan(totAll)||'0';
   $('#w-card-pend').innerHTML=`${ROWS.length} <span style="font-size:13px;font-weight:600;color:#fde68a">${rp(totAll)}</span>`;
   $('#w-legend').innerHTML=
     `<span><i style="background:#3b82f6"></i>≥ ${rp(BATAS_BIRU)}: <b>${B.n}</b> · ${rp(B.t)}</span>`+
     `<span><i style="background:#ef4444"></i>Refund: <b>${M.n}</b> · ${rp(M.t)}</span>`+
-    `<span><i style="background:#f59e0b"></i>Pending: <b>${K.n}</b> · ${rp(K.t)}</span>`;
+    `<span><i style="background:#94a3b8"></i>Bisa diproses (abu di BO): <b>${A.n}</b> · ${rp(A.t)}</span>`+
+    `<span><i style="background:#f59e0b"></i>Lagi diproses PG (oren di BO): <b>${K.n}</b> · ${rp(K.t)}</span>`;
 
   $('#w-pend-body').innerHTML = slice.length ? slice.map(r=>{
     const dipilih=PILIH.has(r.key);
@@ -3396,6 +3406,10 @@ async function doReject(rej, stopped){
     const tagSrc=(({refund:' [REFUND]', manual:' [MANUAL]'})[r.plan.src]||'')+(r.dbl?' [DOUBLE CONFIRM]':'');
     const lbl=`${r.user} (${r.gw||'-'}) – Rp ${formatRibuan(r.nominal||0)}${tagSrc}`;
     // pengaman: auto reject selain refund nggak boleh kena double confirm
+    if(r.plan.src==='gateway' && r.bo==='kuning'){
+      log('info',`Dilewati: ${lbl}`,'lagi diproses PG (oren di BO)');
+      continue;
+    }
     if(r.plan.src!=='refund' && r.plan.src!=='manual' && (r.dbl || masihDouble(r.key))){
       log('info',`Dilewati: ${lbl}`,'DOUBLE CONFIRM — cuma boleh di-reject kalau REFUND');
       continue;
