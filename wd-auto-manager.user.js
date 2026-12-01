@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.33.0
+// @version      2.33.1
 // @description  Dashboard auto confirm / reject WD per gateway & nominal + Refund Bridge + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction. Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO
 // @author       You
 // @include      *instant_transaction*
@@ -49,12 +49,12 @@ const K_FEED = 'wdm_qh_feed', K_BOSTAT = 'wdm_bo_stat', K_BOREQ = 'wdm_bo_req', 
 // v2.31.0: beberapa BO kebuka barengan (UG + GIGA) -> status BO disimpan per BO (K_BOSTAT@host), daftar BO di K_BOHOSTS
 function bacaSemuaBO(){
   let reg = {}; try{ reg = GM_getValue(K_BOHOSTS, {}) || {}; }catch(e){}
-  const out = {t:0, mode:'', modes:[], map:{}}, now = Date.now();
+  const out = {t:0, mode:'', modes:[], jenis:{}, map:{}}, now = Date.now();
   Object.keys(reg).forEach(h => {
     if(now - (reg[h].t||0) > 15000) return;
     let b = null; try{ b = GM_getValue(K_BOSTAT + '@' + h, null); }catch(e){}
     if(!b || now - b.t > 15000) return;
-    out.t = Math.max(out.t, b.t); out.modes.push(b.mode);
+    out.t = Math.max(out.t, b.t); out.modes.push(b.mode); out.jenis[reg[h].jenis || (/portal-(ns)?backoffice|giga/i.test(h) ? 'GIGA' : 'UG')] = true;
     Object.entries(b.map || {}).forEach(([id, x]) => { const l = out.map[id]; if(!l || (x.t||0) > (l.t||0)) out.map[id] = x; });
   });
   out.mode = out.modes.includes('tab') ? 'tab' : (out.modes[0] || '');
@@ -169,7 +169,9 @@ tr.wdm-bahaya > td{background:#fee2e2 !important}`;
         const isi = [...cS.childNodes].filter(n => !(n.nodeType === 1 && n.classList.contains('wdm-bo'))).map(n => n.textContent).join(' ');
         const stQH = (isi.match(/\b(Draft|Scheduled|Pending|Waiting|Pre-Processing|Processing|Success|Failed|Expired|Refund)\b/i) || ['',''])[1];
         const x = map[id];
-        let kls = 'unk', teks = segar ? '… cek BO' : '⚠ tab BO nggak kebuka';
+        const jenisId = /[A-Za-z]/.test(asli) ? 'GIGA' : 'UG';
+        const adaBO = segar && (!bo.jenis || !Object.keys(bo.jenis).length || bo.jenis[jenisId]);
+        let kls = 'unk', teks = adaBO ? '… cek BO' : '⚠ tab BO ' + jenisId + ' nggak kebuka';
         if(x){
           const st = String(x.st||'');
           if(/^rejected/i.test(st)){ kls = 'rej'; teks = '✓ REJECTED DI BO'; }
@@ -3161,7 +3163,7 @@ function terbitBoStat(){
   const now=Date.now(), mode=cfg.refundOn?cfg.refundSrc:'off';
   try{ GM_setValue(K_BOSTAT+'@'+location.host, {t:now, origin:location.origin, mode, map}); }catch(e){}
   try{ GM_setValue(K_BOSTAT, {t:now, origin:location.origin, mode:'tab', map}); }catch(e){}   // format lama (tab qrishoki versi lama): selalu 'tab' biar feed nggak putus-nyambung
-  try{ const reg=GM_getValue(K_BOHOSTS, {})||{}; reg[location.host]={t:now, mode}; Object.keys(reg).forEach(h=>{ if(now-(reg[h].t||0)>864e5) delete reg[h]; }); GM_setValue(K_BOHOSTS, reg); }catch(e){}
+  try{ const reg=GM_getValue(K_BOHOSTS, {})||{}; reg[location.host]={t:now, mode, jenis:/^\/transactions\//.test(location.pathname)?'GIGA':'UG'}; Object.keys(reg).forEach(h=>{ if(now-(reg[h].t||0)>864e5) delete reg[h]; }); GM_setValue(K_BOHOSTS, reg); }catch(e){}
 }
 // ID ini punya BO ini? UG = angka doang, GIGA = huruf+angka (06b0f…)
 const BO_GIGA = /^\/transactions\//.test(location.pathname);
