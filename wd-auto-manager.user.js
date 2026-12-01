@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.25.0
+// @version      2.26.0
 // @description  Dashboard auto confirm / reject WD per gateway & nominal + Refund Bridge + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction. Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO
 // @author       You
 // @match        https://giga6-ns2.portal-backoffice.com/transactions/instant_transaction*
@@ -94,7 +94,7 @@ const DEF = {
   autoConfirm: true, autoReject: true,
   remark: 'BANK OFFLINE / BANK GANGGUAN',
   min: 25000, max: 1999999,
-  interval: 5, autoDouble: false,
+  interval: 5, autoDouble: false, confirmMode: 'centang',
   warna: WARNA_DEFAULT, perPage: 10,
   rejectDouble: false, doubleRemark: 'BANK OFFLINE / BANK GANGGUAN',
   dblKuning: true, dblAbu: true,
@@ -131,6 +131,7 @@ function loadCfg(){
   try{ if(!localStorage.getItem('wdm_iv5')){ if(cfg.interval===10) cfg.interval=5; localStorage.setItem('wdm_iv5','1'); } }catch(e){}
   if(![10,25,50].includes(cfg.perPage)) cfg.perPage = 10;
   if(!['chrome','bridge'].includes(cfg.refundSrc)) cfg.refundSrc = 'chrome';
+  if(!['centang','satu'].includes(cfg.confirmMode)) cfg.confirmMode = 'centang';
   cfg.autoDouble = false;    // v2.12.1: double confirm TIDAK PERNAH di-confirm
   cfg.rejectDouble = false;  // v2.13.0: double confirm cuma di-reject lewat cek REFUND
 }
@@ -292,8 +293,16 @@ function scan(){
 
 // Cara confirm baris ini (dipakai auto & manual)
 // v2.12.1: baris DOUBLE CONFIRM nggak pernah dapat jalur confirm.
+// v2.26.0: 2 mode confirm
+//   'centang' = lewat checkbox, banyak WD 1 request (multi_confirm, payment = PG baris itu)
+//   'satu'    = satu per satu lewat tombol Confirm BO -> pilih Payment Gateway (qrishoki) di modal Payment Type
 function viaConfirm(r){
   if(r.dbl) return null;   // double confirm = TIDAK BOLEH confirm
+  if(cfg.confirmMode==='satu'){
+    if(r.adaConfirm) return 'tombol';
+    if(r.id) return 'multi';
+    return null;
+  }
   if(r.id) return 'multi';
   if(r.adaConfirm) return 'tombol';
   return null;
@@ -461,7 +470,7 @@ function tandaiRefund(){
 async function confirmLewatTombol(key){
   const el=ROWEL.get(key);
   const btn=el && el.confirmBtn;
-  if(!btn || !btn.isConnected) return {ok:false, pesan:'tombol Confirm udah nggak ada (tabel ke-refresh)'};
+  if(!btn || !btn.isConnected) return {ok:false, hilang:true, pesan:'baris udah nggak ada di tabel (udah diproses / tabel ke-refresh)'};
   if(el.tr && isDouble(el.tr)) return {ok:false, pesan:'baris DOUBLE CONFIRM — nggak di-confirm'};
   // v2.22.1: BO ug-admin6 -> tombol Confirm WD udah bawa PG sendiri (data-payment negatif, mis. -61 = PG id 61).
   //   Kalau gitu BO LANGSUNG kirim ke PG tanpa modal Payment Type (cuma popup "Are you sure"), lalu baris jadi oren.
@@ -497,12 +506,26 @@ async function confirmLewatTombol(key){
       try{ PW.jQuery && PW.jQuery(modal).modal('hide'); }catch(e){}
       return {ok:false, pesan:'nggak ada pilihan Payment Gateway di modal — dibiarkan pending (anti manual)'};
     }
+    const namaPG=pg.textContent.replace(/\s+/g,' ').trim();
+    const toastLama2=new Set([...document.querySelectorAll('.jq-toast-single')]);
     if(PW.jQuery) PW.jQuery(pg).trigger('click'); else pg.click();
-    await sleep(2000);
-    // kalau BO pakai popup SweetAlert buat "Are you sure", klik OK-nya
-    const ok=[...document.querySelectorAll('.swal2-confirm, .swal-button--confirm, .sweet-alert button.confirm')].find(b=>vis(b) && !b.closest('#wdm-root'));
-    if(ok){ ok.click(); await sleep(2000); }
-    return {ok:true, pesan:'via '+pg.textContent.trim()};
+    // tunggu respon BO habis pilih PG (popup OK SweetAlert diklik kalau muncul)
+    const h2=await amWait(()=>{
+      const ok=[...document.querySelectorAll('.swal2-confirm, .swal-button--confirm, .sweet-alert button.confirm')].find(b=>vis(b) && !b.closest('#wdm-root'));
+      if(ok){ ok.click(); return null; }
+      const t=[...document.querySelectorAll('.jq-toast-single')].find(x=>!toastLama2.has(x) && vis(x));
+      if(t) return {toast:(t.textContent||'').replace(/[×\s]+/g,' ').trim()};
+      if(tr && !tr.isConnected) return {berubah:'baris ke-refresh'};
+      if(tr && (/table-orange/.test(tr.className) || /in progress pending/i.test(tr.innerText))) return {berubah:'baris jadi oren'};
+      return null;
+    }, 10000);
+    try{ if(vis(modal)) PW.jQuery && PW.jQuery(modal).modal('hide'); }catch(e){}
+    if(!h2) return {ok:null, pesan:'via '+namaPG+' · BO nggak ngasih respon — cek manual di BO (nggak dicoba ulang)'};
+    if(h2.toast){
+      const gagal=/fail|error|gagal|not allowed|invalid|insufficient|tidak/i.test(h2.toast) && !/success|berhasil|sukses|confirmed/i.test(h2.toast);
+      return {ok:!gagal, pesan:'via '+namaPG+' · BO: '+h2.toast.slice(0,120)};
+    }
+    return {ok:true, pesan:'via '+namaPG+' · '+h2.berubah};
   } finally {
     setTimeout(()=>{ PW.confirm=asliConfirm; }, 300);
   }
@@ -1142,7 +1165,7 @@ root.innerHTML=`
   <div class="top">
     <div class="grow"><h1>Dashboard WD Management</h1><p>Auto Confirm / Reject Withdraw (Bank &amp; E-Wallet)</p></div>
     <button class="pill stop" id="w-run" title="Klik untuk Start / Stop"><span class="dot"></span><span id="w-run-t">Stopped</span></button>
-    <span class="pill">Scan Berikutnya: <span id="w-next">-</span></span>
+    <span class="pill">Berikutnya: <span id="w-next">-</span></span>
     <button class="pill" id="w-upd" title="Cek versi terbaru di GitHub">⬆ <span id="w-upd-t">Update</span></button>
     <button class="ib" id="w-min" title="Kecilkan (script tetap jalan)">—</button>
     <button class="ib" id="w-close" title="Tutup dashboard (script tetap jalan)">✕</button>
@@ -1177,6 +1200,8 @@ root.innerHTML=`
             <div class="inp"><span>Rp</span><input id="w-min-in" inputmode="numeric"></div>
             <div class="hint" style="margin:0 0 4px">Maximum Threshold</div>
             <div class="inp"><span>Rp</span><input id="w-max-in" inputmode="numeric"></div>
+            <div class="hint" style="margin:8px 0 4px">Mode Confirm</div>
+            <select id="w-cmode"><option value="centang">☑ Centang (sekaligus, 1 request)</option><option value="satu">☝ Satu per satu (tombol Confirm → Payment Gateway)</option></select>
             <div class="hint">Di luar batas = dibiarkan pending (manual). WD <b style="color:#fca5a5">DOUBLE CONFIRM</b> nggak pernah di-confirm.</div>
           </div>
         </div>
@@ -1417,7 +1442,8 @@ root.innerHTML=`
   <section class="view" data-view="help">
     <div class="pnl"><div class="ph"><h3>Bantuan</h3></div>
       <div style="line-height:1.8;color:#cfcbef">
-      • Klik <b>Stopped / Running</b> di kanan atas untuk Start / Stop. Scan tiap <b>5 detik</b> (bisa diganti di Pengaturan) + <b>real-time</b>: begitu ada WD baru muncul di tabel BO, langsung diproses tanpa nunggu scan berikutnya.<br>
+      • Klik <b>Stopped / Running</b> di kanan atas untuk Start / Stop. Tabel BO di-<b>Search tiap 5 detik</b> (bisa diganti di Pengaturan), dan <b>proses jalan real-time</b>: tiap tabel BO berubah (habis Search / habis confirm / BO refresh sendiri) langsung dibaca & diproses.<br>
+      • <b>Mode Confirm</b> (panel Auto Confirm): <b>Centang</b> = banyak WD dikirim sekaligus lewat checkbox · <b>Satu per satu</b> = klik tombol Confirm BO lalu pilih Payment Gateway (qrishoki), nggak pernah Manual.<br>
       • Tombol <b>⬆ Update</b>: cek versi terbaru di GitHub (otomatis dicek tiap halaman dibuka, tombolnya kedip kuning kalau ada versi baru). Klik → versi baru langsung kepasang <b>tanpa refresh</b> (nunggu proses yang lagi jalan selesai dulu; kalau tadi Running, otomatis Start lagi).<br>
       • Gateway cuma ada di salah satu kotak: <b>Auto Confirm</b> atau <b>Blokir (Auto Reject)</b>. Hilangkan centang untuk memindahkan.<br>
       • Auto Confirm cuma memproses WD yang nominalnya di antara Min &amp; Max. Sisanya dibiarkan pending.<br>
@@ -1537,10 +1563,11 @@ $('#w-opsi-reload').addEventListener('click', async e=>{
 });
 
 function renderToggle(){
-  $('#w-tg-c').checked=cfg.autoConfirm; $('#w-tg-r').checked=cfg.autoReject;
+  $('#w-tg-c').checked=cfg.autoConfirm; $('#w-tg-r').checked=cfg.autoReject; $('#w-cmode').value=cfg.confirmMode;
   $('#w-c-on').textContent=cfg.autoConfirm?'ON':'OFF';
   $('#w-r-on').textContent=cfg.autoReject?'ON':'OFF';
 }
+$('#w-cmode').addEventListener('change', e=>{ cfg.confirmMode=e.target.value; saveCfg(); renderPending(); log('info','Mode confirm: '+(cfg.confirmMode==='satu'?'Satu per satu (tombol Confirm → Payment Gateway)':'Centang (sekaligus)')); });
 $('#w-tg-c').addEventListener('change', e=>{ cfg.autoConfirm=e.target.checked; saveCfg(); renderToggle(); renderPending(); log('info','Auto Confirm '+(cfg.autoConfirm?'ON':'OFF')); });
 $('#w-tg-r').addEventListener('change', e=>{ cfg.autoReject=e.target.checked; saveCfg(); renderToggle(); renderPending(); log('info','Auto Reject '+(cfg.autoReject?'ON':'OFF')); });
 
@@ -3518,15 +3545,18 @@ const tickNext = setInterval(()=>{
   const el=$('#w-next'); if(!el) return;
   if(!scriptActive) el.textContent='-';
   else if(isRunning) el.textContent='memproses…';
-  else if(nextAt){ const s=Math.max(0,Math.ceil((nextAt-Date.now())/1000)); el.textContent=jam(new Date(nextAt))+' ('+s+'s)'; }
+  else if(nextAt){ const s=Math.max(0,Math.ceil((nextAt-Date.now())/1000)); el.textContent='Search '+s+'s · real-time'; }
 }, 1000);
 function setBusy(b){ ['#w-proc','#w-sel-c','#w-sel-r','#w-big-c'].forEach(id=>$(id).classList.toggle('busy', b)); }
 
 let lagiRefresh=false, KEY_DIKENAL=new Set();
-async function refreshData(){
+// cari=true -> klik Search BO dulu; cari=false -> cuma baca tabel yang ada sekarang (dipakai proses real-time)
+async function refreshData(cari=true){
   if(appStop) return;
-  lagiRefresh=true;
-  try{ await refreshTabelBO(); } finally { setTimeout(()=>{ lagiRefresh=false; }, 300); }
+  if(cari){
+    lagiRefresh=true;
+    try{ await refreshTabelBO(); } finally { setTimeout(()=>{ lagiRefresh=false; }, 300); }
+  }
   ROWS=scan(); lastScan=new Date(); KEY_DIKENAL=new Set(ROWS.map(r=>r.key));
   await bridgeSync(); tandaiRefund();
   await muatOpsiBO();
@@ -3616,9 +3646,10 @@ async function doConfirm(con, stopped){
     try{ h=await confirmLewatTombol(c.key); }catch(e){ h={ok:false, pesan:e.message}; }
     if(h.ok){ tambahStat('c',1); log('ok',`Confirm: ${lbl}`, h.pesan); }
     else if(h.ok===null) log('info',`Confirm (cek BO): ${lbl}`, h.pesan);   // status nggak jelas -> jangan dicoba ulang
+    else if(h.hilang) log('info',`Dilewati: ${lbl}`, h.pesan);
     else { log('err',`Confirm gagal: ${lbl}`, h.pesan||'gagal'); tandaGagal(c); }
-    // tabel BO bisa ke-refresh setelah confirm, jadi baca ulang biar tombol berikutnya masih valid
-    if(i<conTombol.length-1){ await sleep(JEDA_REJECT_MS); ROWS=scan(); tandaiRefund(); }
+    // tabel BO bisa ke-refresh setelah confirm -> baca ulang (cepat) biar tombol berikutnya masih valid
+    if(i<conTombol.length-1){ await sleep(300); ROWS=scan(); tandaiRefund(); }
   }
   if(stopped()) return false;
 
@@ -3648,15 +3679,16 @@ async function doConfirm(con, stopped){
   return true;
 }
 
-async function jalankan(force, cuma){
+async function jalankan(force, cuma, cari=true){
   if(appStop) return;
-  if(isRunning) return;
+  if(isRunning){ if(!cari) adaPerubahan=true; return; }
   if(!scriptActive && !force) return;
   isRunning=true;
   const myId=runId, stopped=()=>myId!==runId;
   setBusy(true);
   try{
-    await refreshData();
+    adaPerubahan=false;
+    await refreshData(cari);
     if(stopped()) return;
     // plan dulu, baru cek "udah diproses" per aksi -> WD yang barusan di-confirm tetap bisa di-reject kalau jadi refund
     const tgt=ROWS.map(r=>Object.assign({}, r, {plan:rencana(r)})).filter(r=>!sudahDiproses(r.plan.a+':'+r.key));
@@ -3666,11 +3698,12 @@ async function jalankan(force, cuma){
     log('scan',`Scan: ${ROWS.length} pending · ${con.length} confirm · ${rej.length} reject`);
     if(!await doReject(rej, stopped)) return;
     if(!await doConfirm(con, stopped)) return;
-    if(!stopped()) await refreshData();
+    if(!stopped()) await refreshData(false);
   } finally {
     if(myId===runId) isRunning=false;
     setBusy(false);
-    if(scriptActive && myId===runId) nextAt=Date.now()+cfg.interval*1000;
+    // tabel BO berubah waktu lagi proses (mis. BO reload habis confirm) -> langsung proses lagi
+    if(scriptActive && myId===runId && adaPerubahan && !appStop){ adaPerubahan=false; clearTimeout(rtT); rtT=setTimeout(prosesRT, 300); }
   }
 }
 
@@ -3746,23 +3779,24 @@ function jadwal(){
   clearTimeout(timer);
   if(!scriptActive) return;
   nextAt=Date.now()+cfg.interval*1000;
-  timer=setTimeout(async()=>{ await jalankan(); jadwal(); }, cfg.interval*1000);
+  // tiap X detik: klik Search BO (sekalian proses). Kalau lagi proses, Search-nya nunggu giliran berikutnya.
+  timer=setTimeout(async()=>{ if(!isRunning) await jalankan(); jadwal(); }, cfg.interval*1000);
 }
 // v2.25.0 REAL-TIME: tabel BO dipantau. Ada WD baru muncul (BO refresh sendiri / ada aksi lain) -> langsung diproses,
 // nggak nunggu jadwal scan berikutnya.
-let rtT=null;
+// v2.26.0 PROSES REAL-TIME: tiap tabel BO berubah (habis Search, habis confirm, BO refresh sendiri)
+// tabelnya langsung dibaca & diproses, TANPA klik Search lagi. Search-nya sendiri jalan tiap X detik (jadwal()).
+let rtT=null, adaPerubahan=false;
 const rtObs=new MutationObserver(ms=>{
-  if(appStop || !scriptActive || isRunning || lagiRefresh || !mutasiTabelBO(ms)) return;
-  clearTimeout(rtT); rtT=setTimeout(cekBaru, 400);
+  if(appStop || !scriptActive || lagiRefresh || !mutasiTabelBO(ms)) return;
+  if(isRunning){ adaPerubahan=true; return; }
+  clearTimeout(rtT); rtT=setTimeout(prosesRT, 300);
 });
 rtObs.observe(document.body, {childList:true, subtree:true});
-function cekBaru(){
-  if(appStop || !scriptActive || isRunning || lagiRefresh) return;
-  const baru=scan().filter(r=>!KEY_DIKENAL.has(r.key));
-  if(!baru.length) return;
-  KEY_DIKENAL=new Set([...KEY_DIKENAL, ...baru.map(r=>r.key)]);
-  clearTimeout(timer);
-  jalankan().then(jadwal);
+function prosesRT(){
+  if(appStop || !scriptActive) return;
+  if(isRunning || lagiRefresh){ adaPerubahan=true; return; }
+  jalankan(false, null, false);
 }
 function mulai(){
   scriptActive=true; runId++; renderRun();
