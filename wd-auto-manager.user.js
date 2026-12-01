@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.34.0
+// @version      2.35.0
 // @description  Dashboard auto confirm / reject WD per gateway & nominal + Refund Bridge + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction. Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO
 // @author       You
 // @include      *instant_transaction*
@@ -177,8 +177,8 @@ tr.wdm-bahaya > td{background:#fee2e2 !important}`;
           if(/^rejected/i.test(st)){ kls = 'rej'; teks = '✓ REJECTED DI BO'; }
           else if(/^(confirm|approved|success|completed)/i.test(st)){ kls = 'ok'; teks = '✓ CONFIRMED DI BO'; }
           else { kls = 'wait'; teks = '⏳ ' + st.toUpperCase() + ' DI BO'; }
-          if(!/^(rejected|confirm|approved|success|completed|cancel)/i.test(st) && Date.now() - (x.t||0) > 15000) minta.add(asli);
-        } else minta.add(asli);
+        }
+        minta.add(asli);   // v2.35.0: semua ID yang tampil dikirim (tab BO yang nentuin perlu dicek ulang atau udah ada di simpanan)
         const bahaya = kls === 'rej' && QH_STAT_LIST.some(s => new RegExp('^' + s + '$', 'i').test(stQH));
         if(bahaya){ kls = 'bahaya'; teks = '⚠ REJECTED DI BO · QRISHOKI ' + stQH.toUpperCase(); }
         tr.classList.toggle('wdm-bahaya', bahaya);
@@ -3139,7 +3139,7 @@ async function boStatus(idRaw, segar){
   catatAsli(idRaw);
   const id=normTid(idRaw);
   const c=BOST.get(id);
-  if(!segar && c && (BO_FINAL.test(c.st) || Date.now()-c.t<15000)) return c;
+  if(!segar && c && (BO_FINAL.test(c.st) || Date.now()-c.t<(c.bulk?20000:15000))) return c;
   const r=await fetch(pathDetailWD()+encodeURIComponent(idAsli(id)), {credentials:'include', headers:{'X-Requested-With':'XMLHttpRequest'}});
   if(r.redirected && /login|signin/i.test(r.url)) throw new Error('sesi BO habis');
   if(!r.ok) throw new Error('HTTP '+r.status);
@@ -3168,6 +3168,8 @@ async function boStatus(idRaw, segar){
 function terbitBoStat(){
   const map={};
   [...BOST.entries()].sort((a,b)=>b[1].t-a[1].t).slice(0,600).forEach(([id,x])=>{ map[id]=x; });
+  // + semua ID yang lagi tampil di report qrishoki (biar langsung keluar walau nggak masuk 600 terbaru)
+  try{ const req=GM_getValue(K_BOREQ, null); if(req && req.map) Object.keys(req.map).forEach(id=>{ const k=normTid(id), x=BOST.get(k); if(x) map[k]=x; }); }catch(e){}
   const now=Date.now(), mode=cfg.refundOn?cfg.refundSrc:'off';
   try{ GM_setValue(K_BOSTAT+'@'+location.host, {t:now, origin:location.origin, mode, map}); }catch(e){}
   try{ GM_setValue(K_BOSTAT, {t:now, origin:location.origin, mode:'tab', map}); }catch(e){}   // format lama (tab qrishoki versi lama): selalu 'tab' biar feed nggak putus-nyambung
@@ -3194,6 +3196,84 @@ const boLoop=setInterval(async ()=>{
     terbitBoStat();
   } finally { boReqJalan=false; }
 }, 2000);
+
+// v2.35.0 GIGA: status BO SEMUA transaksi Debit (WD + adjustment) ditarik borongan dari Transaction New Record V2
+//   lengkap (semua halaman @500) waktu tab dibuka & tiap 10 menit · 500 terbaru tiap 15 detik -> disimpan di BOST
+const BULK_PER = 500, BULK_MAKS_HAL = 20, BULK_CEPAT_MS = 15000, BULK_LENGKAP_MS = 10*60e3;
+let bulkForm=null, bulkJalan=false, bulkCepatT=0, bulkLengkapT=0, bulkInfo='';
+async function formBulk(){
+  if(bulkForm) return bulkForm;
+  const r=await fetch('/transactions/transaction_new_recordV2', {credentials:'include'});
+  if(!r.ok) throw new Error('Transaction New Record V2 HTTP '+r.status);
+  const f=new DOMParser().parseFromString(await r.text(),'text/html').getElementById('searchForm');
+  if(!f) throw new Error('form V2 nggak ketemu');
+  const pairs=[];
+  [...f.elements].forEach(el=>{
+    if(!el.name || el.disabled) return;
+    const t=(el.type||'').toLowerCase();
+    if(t==='submit' || t==='button' || t==='file') return;
+    if((t==='checkbox' || t==='radio') && !el.checked) return;
+    if(el.tagName==='SELECT'){ const sel=[...el.options].filter(o=>o.selected); if(el.multiple) sel.forEach(o=>pairs.push([el.name,o.value])); else pairs.push([el.name,(sel[0]||el.options[0]||{}).value||'']); return; }
+    pairs.push([el.name, el.value||'']);
+  });
+  bulkForm={action:(f.getAttribute('action')||'/transactions/transaction_new_record_ajaxV2').replace(/^https?:\/\/[^\/]+/,''), pairs};
+  return bulkForm;
+}
+async function bulkHalaman(page){
+  const F=await formBulk();
+  const geser=n=>new Date(new Date(tglWIB(0)+'T00:00:00Z').getTime()+n*864e5).toISOString().slice(0,10);
+  const body=new URLSearchParams();
+  F.pairs.forEach(([k,v])=>{
+    if(k==='_token') v=csrf()||v;
+    else if(k==='daterange') v=geser(-1)+' 00:00:00 - '+geser(1)+' 23:59:59';
+    else if(k==='recordType') v='2';           // Debit
+    else if(k==='page') v=String(page);
+    else if(k==='per_page') v=String(BULK_PER);
+    body.append(k,v);
+  });
+  const r=await fetch(F.action, {method:'POST', credentials:'include', headers:HDR_POST, body:body.toString()});
+  cekRes(r);
+  const d=new DOMParser().parseFromString(await r.text(),'text/html');
+  const t=[...d.querySelectorAll('table')].sort((a,b)=>b.querySelectorAll('tr').length-a.querySelectorAll('tr').length)[0];
+  if(!t) return 0;
+  const ths=[...t.querySelectorAll('thead th')].map(th=>th.textContent.trim().toLowerCase());
+  const ix=(re,def)=>{ const i=ths.findIndex(x=>re.test(x)); return i>=0?i:def; };
+  const K={trx:ix(/transaction id/,2), user:ix(/^username/,4), status:ix(/^status/,9), debit:ix(/^debit/,11)};
+  const c=(tr,i)=>tr.children[i]?tr.children[i].textContent.trim().replace(/\s+/g,' '):'';
+  const rows=[...t.querySelectorAll('tbody tr')].filter(tr=>tr.children.length>5);
+  const now=Date.now();
+  rows.forEach(tr=>{
+    const asli=c(tr,K.trx).split(' ')[0]; if(!asli || asli.length<8) return;
+    catatAsli(asli);
+    const id=normTid(asli), st=c(tr,K.status);
+    if(!st) return;
+    BOST.set(id, {st, user:c(tr,K.user), amt:angka(c(tr,K.debit))||0, t:now, bulk:true});
+  });
+  return rows.length;
+}
+async function bulkBO(lengkap){
+  if(!BO_GIGA || bulkJalan || appStop) return;
+  bulkJalan=true;
+  try{
+    let total=0;
+    for(let p=1; p<=(lengkap?BULK_MAKS_HAL:1); p++){
+      const n=await bulkHalaman(p);
+      total+=n;
+      if(n<BULK_PER) break;
+      await sleep(300);
+    }
+    if(lengkap) bulkLengkapT=Date.now(); bulkCepatT=Date.now();
+    bulkInfo=`${total} transaksi ${lengkap?'(lengkap)':'(terbaru)'} · ${jam(new Date())}`;
+    if(BOST.size>12000){ [...BOST.entries()].sort((a,b)=>a[1].t-b[1].t).slice(0,BOST.size-10000).forEach(([k])=>BOST.delete(k)); }
+    terbitBoStat();
+  }catch(e){ bulkInfo='gagal: '+e.message; console.warn('[WDM] bulk status BO gagal', e); }
+  finally{ bulkJalan=false; }
+}
+const bulkLoop=setInterval(()=>{
+  if(appStop || !BO_GIGA) return;
+  if(Date.now()-bulkLengkapT>BULK_LENGKAP_MS) bulkBO(true);
+  else if(Date.now()-bulkCepatT>BULK_CEPAT_MS) bulkBO(false);
+}, 3000);
 
 const K_SUSDONE='wdm_sus_done';
 const susBaca=()=>{ try{ return JSON.parse(localStorage.getItem(K_SUSDONE)||'{}')||{}; }catch(e){ return {}; } };
@@ -4426,7 +4506,7 @@ env.stop = ()=>{
   if(appStop) return;
   appStop = true;
   runId++; scriptActive=false; isRunning=false;
-  clearTimeout(timer); clearInterval(tickNext); clearTimeout(toastT); clearTimeout(rtT); rtObs.disconnect(); clearInterval(qhLoop); clearInterval(boLoop); clearInterval(susLoop);
+  clearTimeout(timer); clearInterval(tickNext); clearTimeout(toastT); clearTimeout(rtT); rtObs.disconnect(); clearInterval(qhLoop); clearInterval(boLoop); clearInterval(susLoop); clearInterval(bulkLoop);
   try{ if(feedLst!=null && typeof GM_removeValueChangeListener==='function') GM_removeValueChangeListener(feedLst); }catch(e){}
   try{ if(am.frame) am.frame.remove(); }catch(e){}
   try{ csBuang(); }catch(e){}
