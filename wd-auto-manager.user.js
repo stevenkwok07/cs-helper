@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.22.0
+// @version      2.22.1
 // @description  Dashboard auto confirm / reject WD per gateway & nominal + Refund Bridge + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction. Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO
 // @author       You
 // @match        https://giga6-ns2.portal-backoffice.com/transactions/instant_transaction*
@@ -437,13 +437,35 @@ async function confirmLewatTombol(key){
   const btn=el && el.confirmBtn;
   if(!btn || !btn.isConnected) return {ok:false, pesan:'tombol Confirm udah nggak ada (tabel ke-refresh)'};
   if(el.tr && isDouble(el.tr)) return {ok:false, pesan:'baris DOUBLE CONFIRM — nggak di-confirm'};
+  // v2.22.1: BO ug-admin6 -> tombol Confirm WD udah bawa PG sendiri (data-payment negatif, mis. -61 = PG id 61).
+  //   Kalau gitu BO LANGSUNG kirim ke PG tanpa modal Payment Type (cuma popup "Are you sure"), lalu baris jadi oren.
+  //   data-payment 0 / kosong = jalur Manual -> nggak diklik (anti manual).
+  const pay=Number(btn.dataset.payment);
+  // (BO lain yang tombolnya nggak punya data-payment tetap pakai jalur modal Payment Type yang lama)
+  if(btn.hasAttribute('data-payment') && !(pay<0)) return {ok:false, pesan:'tombol Confirm nggak bawa Payment Gateway — dibiarkan pending (anti manual)'};
+  const tr=el.tr;
+  const toastLama=new Set([...document.querySelectorAll('.jq-toast-single')]);
   const asliConfirm=PW.confirm;
   PW.confirm=()=>true;
   try{
     if(PW.jQuery) PW.jQuery(btn).trigger('click'); else btn.click();
-    await sleep(1500);
-    const modal=[...document.querySelectorAll('.modal')].find(m=>!m.closest('#wdm-root') && vis(m) && m.querySelector('.choice'));
-    if(!modal) return {ok:false, pesan:'modal Payment Type nggak muncul — dibiarkan pending'};
+    // tunggu respon BO: modal Payment Type, toast hasil, atau baris berubah (oren / hilang dari tabel)
+    const h=await amWait(()=>{
+      const m=[...document.querySelectorAll('.modal')].find(m=>!m.closest('#wdm-root') && vis(m) && m.querySelector('.choice'));
+      if(m) return {modal:m};
+      const t=[...document.querySelectorAll('.jq-toast-single')].find(x=>!toastLama.has(x) && vis(x));
+      if(t) return {toast:(t.textContent||'').replace(/[×\s]+/g,' ').trim()};
+      if(tr && !tr.isConnected) return {berubah:'baris ke-refresh'};
+      if(tr && (/table-orange/.test(tr.className) || /in progress pending/i.test(tr.innerText))) return {berubah:'baris jadi oren (lagi diproses PG)'};
+      return null;
+    }, 10000);
+    if(!h) return {ok:null, pesan:'BO nggak ngasih respon — cek manual di BO (nggak dicoba ulang biar nggak dobel)'};
+    if(h.toast){
+      const gagal=/fail|error|gagal|not allowed|invalid|insufficient|tidak/i.test(h.toast) && !/success|berhasil|sukses/i.test(h.toast);
+      return {ok:!gagal, pesan:(pay<0?'via PG '+Math.abs(pay)+' · ':'')+'BO: '+h.toast.slice(0,120)};
+    }
+    if(h.berubah) return {ok:true, pesan:(pay<0?'via PG '+Math.abs(pay)+' · ':'')+h.berubah};
+    const modal=h.modal;
     const pg=[...modal.querySelectorAll('.choice')].find(a=>a.dataset.value && a.dataset.value!=='0' && !/manual/i.test(a.textContent));
     if(!pg){
       try{ PW.jQuery && PW.jQuery(modal).modal('hide'); }catch(e){}
@@ -3536,6 +3558,7 @@ async function doConfirm(con, stopped){
     let h;
     try{ h=await confirmLewatTombol(c.key); }catch(e){ h={ok:false, pesan:e.message}; }
     if(h.ok){ tambahStat('c',1); log('ok',`Confirm: ${lbl}`, h.pesan); }
+    else if(h.ok===null) log('info',`Confirm (cek BO): ${lbl}`, h.pesan);   // status nggak jelas -> jangan dicoba ulang
     else { log('err',`Confirm gagal: ${lbl}`, h.pesan||'gagal'); tandaGagal(c); }
     // tabel BO bisa ke-refresh setelah confirm, jadi baca ulang biar tombol berikutnya masih valid
     if(i<conTombol.length-1){ await sleep(JEDA_REJECT_MS); ROWS=scan(); tandaiRefund(); }
