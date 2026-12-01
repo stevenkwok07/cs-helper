@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.27.0
+// @version      2.28.0
 // @description  Dashboard auto confirm / reject WD per gateway & nominal + Refund Bridge + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction. Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO
 // @author       You
 // @match        https://giga6-ns2.portal-backoffice.com/transactions/instant_transaction*
@@ -39,21 +39,21 @@ const QH_HOST = 'https://linkpembayaran.online';
 const QH_API = QH_HOST + '/api/employee/reports/withdraws';
 const QH_LIMIT = 100, QH_MAX_PAGE = 20, QH_FULL_MS = 30000, QH_FEED_BASI = 8000;
 const QH_STAT_LIST = ['Pending','Waiting','Scheduled','Draft','Pre-Processing','Processing'];
-const K_FEED = 'wdm_qh_feed';
+const K_FEED = 'wdm_qh_feed', K_BOSTAT = 'wdm_bo_stat', K_BOREQ = 'wdm_bo_req';
 const qhTid = s => String(s||'').trim().split('-',1)[0].trim().split(/\s+/)[0].toUpperCase();
 function qhIsoWIB(mundur, awal){
   const d = new Date(Date.now() + 7*3600e3 - mundur*864e5);
   return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) - 7*3600e3 + (awal ? 0 : 864e5-1)).toISOString();
 }
 function bikinMesinQH(ambil){
-  const M = { refundFull:new Set(), statFull:new Map(), fastMap:new Map(), tFull:0, tFast:0, errFull:'', errFast:'', jFull:false, jFast:false };
+  const M = { wl:new Map(), refundFull:new Set(), statFull:new Map(), fastMap:new Map(), tFull:0, tFast:0, errFull:'', errFast:'', jFull:false, jFast:false };
   const idDari = x => { const id = qhTid(x.whitelabel_transaction_id); return id && id.length >= 8 ? id : ''; };
   const dataDari = j => { const d = Array.isArray(j && j.data) ? j.data : null; if(!d) throw new Error('format data qrishoki berubah'); return d; };
   M.fast = async () => {
     if(M.jFast) return; M.jFast = true;
     try{
       const data = dataDari(await ambil(QH_API + '?' + new URLSearchParams({page:'1', limit:String(QH_LIMIT)})));
-      const m = new Map(); data.forEach(x => { const id = idDari(x); if(id) m.set(id, String(x.status||'')); });
+      const m = new Map(); data.forEach(x => { const id = idDari(x); if(id){ m.set(id, String(x.status||'')); M.wl.set(id, String(x.whitelabel_transaction_id)); } });
       M.fastMap = m; M.tFast = Date.now(); M.errFast = '';
     }catch(e){ M.errFast = e.message || 'error'; throw e; }
     finally{ M.jFast = false; }
@@ -75,6 +75,8 @@ function bikinMesinQH(ambil){
       const [rf, ...sts] = await Promise.all([tarik('Refund', QH_MAX_PAGE), ...QH_STAT_LIST.map(st => tarik(st, 5))]);
       const r = new Set(); rf.forEach(x => { if(/^refund$/i.test(String(x.status||''))){ const id = idDari(x); if(id) r.add(id); } });
       const m = new Map(); sts.flat().forEach(x => { const id = idDari(x); if(id) m.set(id, String(x.status||'')); });
+      [...rf, ...sts.flat()].forEach(x => { const id = idDari(x); if(id) M.wl.set(id, String(x.whitelabel_transaction_id)); });
+      if(M.wl.size > 3000) M.wl = new Map([...M.wl].slice(-1500));
       M.refundFull = r; M.statFull = m; M.tFull = Date.now(); M.errFull = '';
     }catch(e){ M.errFull = e.message || 'error'; M.tFull = Date.now() - QH_FULL_MS + 5000; throw e; }   // gagal -> coba lagi 5 dtk
     finally{ M.jFull = false; }
@@ -100,15 +102,65 @@ function workerQH(){
   });
   let badge = null;
   const tick = async () => {
-    try{ if(Date.now() - M.tFull > QH_FULL_MS) await M.full(); else await M.fast(); }catch(e){}
-    try{ GM_setValue(K_FEED, {t:Date.now(), refunds:[...M.refunds()], stat:[...M.stat()], err:M.err(), full:M.tFull}); }catch(e){}
+    // tab BO lagi pakai sumber lain (bukan 'tab') -> nggak usah narik data qrishoki tiap detik, cukup badge status BO
+    let bo = null; try{ bo = GM_getValue(K_BOSTAT, null); }catch(e){}
+    const pakaiFeed = !(bo && bo.mode && bo.mode !== 'tab' && Date.now() - bo.t < 15000);
+    if(pakaiFeed){
+      try{ if(Date.now() - M.tFull > QH_FULL_MS) await M.full(); else await M.fast(); }catch(e){}
+      const st = M.stat();
+      try{ GM_setValue(K_FEED, {t:Date.now(), refunds:[...M.refunds()], stat:[...st], wl:[...st.keys()].map(id => [id, M.wl.get(id)||'']), err:M.err(), full:M.tFull}); }catch(e){}
+    }
     if(!badge && document.body){
       badge = document.createElement('div');
       badge.style.cssText = 'position:fixed;right:12px;bottom:12px;z-index:2147483000;background:#1a1640;color:#fff;border:1px solid #6d28d9;border-radius:999px;padding:6px 12px;font:600 12px system-ui,sans-serif;box-shadow:0 4px 14px rgba(0,0,0,.35);pointer-events:none';
       document.body.appendChild(badge);
     }
-    if(badge){ const e = M.err(); badge.textContent = e ? '⚠ WD Manager feed: ' + e : '● WD Manager · feed refund aktif (jangan tutup tab ini)'; badge.style.borderColor = e ? '#ef4444' : '#22c55e'; }
+    if(badge){
+      const e = pakaiFeed ? M.err() : '';
+      badge.textContent = e ? '⚠ WD Manager feed: ' + e : pakaiFeed ? '● WD Manager · feed refund aktif (jangan tutup tab ini)' : '● WD Manager · status BO aktif';
+      badge.style.borderColor = e ? '#ef4444' : '#22c55e';
+    }
+    badgeBO(bo);
   };
+  // v2.28.0: badge status BO di tiap baris report qrishoki (✓ REJECTED DI BO, dst). Datanya dari tab BO (K_BOSTAT).
+  const css = document.createElement('style');
+  css.textContent = `.wdm-bo{display:inline-block;margin:0 0 3px;padding:2px 8px;border-radius:999px;font:800 10px/1.4 system-ui,sans-serif;letter-spacing:.3px;color:#fff;white-space:nowrap}
+.wdm-bo.rej{background:#0369a1}.wdm-bo.ok{background:#16a34a}.wdm-bo.wait{background:#a16207}.wdm-bo.unk{background:#64748b}
+.wdm-bo.bahaya{background:#dc2626;animation:wdmb 1s infinite}@keyframes wdmb{50%{opacity:.45}}
+tr.wdm-bahaya > td{background:#fee2e2 !important}`;
+  (document.head || document.documentElement).appendChild(css);
+  function badgeBO(bo){
+    const segar = bo && Date.now() - bo.t < 10000, map = (bo && bo.map) || {}, minta = new Set();
+    document.querySelectorAll('table').forEach(t => {
+      const ths = [...t.querySelectorAll('thead th')].map(th => th.textContent.replace(/\s+/g,' ').trim().toLowerCase());
+      const iW = ths.findIndex(x => /whitelabel transaction id/.test(x)), iS = ths.findIndex(x => /^status$/.test(x));
+      if(iW < 0 || iS < 0) return;
+      t.querySelectorAll('tbody tr').forEach(tr => {
+        const cW = tr.children[iW], cS = tr.children[iS]; if(!cW || !cS) return;
+        const id = qhTid((cW.textContent.match(/\d{6,}-[\w-]+/) || [cW.textContent])[0]);
+        if(!id || id.length < 8) return;
+        let el = cS.querySelector('.wdm-bo');
+        const isi = [...cS.childNodes].filter(n => !(n.nodeType === 1 && n.classList.contains('wdm-bo'))).map(n => n.textContent).join(' ');
+        const stQH = (isi.match(/\b(Draft|Scheduled|Pending|Waiting|Pre-Processing|Processing|Success|Failed|Expired|Refund)\b/i) || ['',''])[1];
+        const x = map[id];
+        let kls = 'unk', teks = segar ? '… cek BO' : '⚠ tab BO nggak kebuka';
+        if(x){
+          const st = String(x.st||'');
+          if(/^rejected/i.test(st)){ kls = 'rej'; teks = '✓ REJECTED DI BO'; }
+          else if(/^(confirm|approved|success|completed)/i.test(st)){ kls = 'ok'; teks = '✓ CONFIRMED DI BO'; }
+          else { kls = 'wait'; teks = '⏳ ' + st.toUpperCase() + ' DI BO'; }
+          if(!/^(rejected|confirm|approved|success|completed|cancel)/i.test(st) && Date.now() - (x.t||0) > 15000) minta.add(id);
+        } else minta.add(id);
+        const bahaya = kls === 'rej' && QH_STAT_LIST.some(s => new RegExp('^' + s + '$', 'i').test(stQH));
+        if(bahaya){ kls = 'bahaya'; teks = '⚠ REJECTED DI BO · QRISHOKI ' + stQH.toUpperCase(); }
+        tr.classList.toggle('wdm-bahaya', bahaya);
+        if(!el){ el = document.createElement('span'); cS.insertBefore(el, cS.firstChild); cS.insertBefore(document.createElement('br'), el.nextSibling); }
+        if(el.className !== 'wdm-bo ' + kls) el.className = 'wdm-bo ' + kls;
+        if(el.textContent !== teks) el.textContent = teks;
+      });
+    });
+    try{ GM_setValue(K_BOREQ, {t:Date.now(), ids:[...minta].slice(0,60)}); }catch(e){}
+  }
   tick(); setInterval(tick, 1000);
 }
 if (/(^|\.)linkpembayaran\.online$/i.test(location.hostname)) {
@@ -189,7 +241,7 @@ const DEF = {
   warna: WARNA_DEFAULT, perPage: 10,
   rejectDouble: false, doubleRemark: 'BANK OFFLINE / BANK GANGGUAN',
   dblKuning: true, dblAbu: true,
-  refundOn: true, refundSrc: 'chrome', refundAuto: false, refundRemark: 'BANK OFFLINE / BANK GANGGUAN',
+  refundOn: true, refundSrc: 'chrome', refundAuto: false, autoSuspend: true, refundRemark: 'BANK OFFLINE / BANK GANGGUAN',
   manualRemark: 'BANK OFFLINE / BANK GANGGUAN'
 };
 const cfg = JSON.parse(JSON.stringify(DEF));
@@ -1338,7 +1390,9 @@ root.innerHTML=`
           <div style="display:flex;align-items:center;gap:10px"><label class="sw" style="align-self:center"><input type="checkbox" id="w-rf-auto"><span></span></label><div class="lbl" style="margin:0">Auto reject refund</div></div>
           <div class="hint">WD yang ID-nya ada di daftar refund langsung di-reject (termasuk DOUBLE CONFIRM &amp; yang barusan di-confirm lalu balik jadi Need Double Confirm, walau gateway diblokir). Tiap reject dicek ulang ke bridge dulu. Kalau bridge error, auto confirm ditahan &amp; double confirm dibiarkan pending.</div>
         </div>
-        <div><div class="lbl">Alasan Reject Refund</div><select id="w-rfremark"></select></div>
+        <div><div class="lbl">Alasan Reject Refund</div><select id="w-rfremark"></select>
+          <div style="display:flex;align-items:center;gap:10px;margin-top:12px"><label class="sw" style="align-self:center"><input type="checkbox" id="w-sus-auto"><span></span></label><div class="lbl" style="margin:0">🔒 Auto suspend</div></div>
+          <div class="hint">Qrishoki masih <b>Pending / Processing</b> tapi di BO udah <b style="color:#fca5a5">Rejected</b> → akun member langsung dikunci (Status Off + Suspended). Qrishoki &amp; BO dicek ulang dulu sebelum ngunci.</div></div>
       </div>
     </div>
 
@@ -1561,6 +1615,8 @@ root.innerHTML=`
       • Klik <b>username</b> di WD Pending untuk buka member details di tab baru.<br>
       • Tombol <b>—</b> / <b>✕</b> cuma menyembunyikan dashboard; script tetap jalan. Buka lagi lewat tombol kiri bawah.<br>
       • <b>Refund &amp; status qrishoki</b>: sumber bisa dipilih — <b>Qrishoki langsung</b> (tab BO ngambil data qrishoki sendiri pakai login qrishoki di Chrome ini, tab qrishoki nggak perlu dibuka), <b>Tab qrishoki kebuka</b> (buka linkpembayaran.online di Chrome ini &amp; biarin kebuka, datanya dioper ke tab BO instan), atau <b>Bridge lokal</b>. Dua mode qrishoki: 100 WD terbaru dicek <b>tiap 1 detik</b> (Pending / Refund baru langsung kebaca) + cek lengkap kemarin–hari ini tiap 30 detik.<br>
+      • <b>Tab qrishoki</b> (linkpembayaran.online): tiap baris Withdraw Report dapet badge status BO (<b>✓ REJECTED DI BO</b> / <b>✓ CONFIRMED DI BO</b> / <b>⏳ … DI BO</b>). Baris merah kedip = qrishoki masih Pending tapi BO udah Rejected. Tab BO harus kebuka.<br>
+      • <b>🔒 Auto suspend</b> (panel Refund): qrishoki masih Pending / Processing tapi di BO udah Rejected → dicek ulang dua-duanya, lalu akun dikunci (Status Off + Suspended) &amp; dicek ulang. Kalau gagal, Log nulis "kunci manual!".<br>
       • <b>Confirm &amp; reject jalan di belakang layar</b> lewat request langsung ke BO (sama dengan pilih Payment Gateway di modal), beberapa barengan, jadi tabel tetap di-Search walau lagi proses. Baris refund ditandai merah, nggak pernah di-confirm, dan langsung di-reject kalau Auto reject refund ON — termasuk WD DOUBLE CONFIRM dan yang barusan di-confirm lalu balik jadi Need Double Confirm.<br>
       • Daftar alasan reject diambil langsung dari form reject BO <b>situs yang lagi dipakai</b> (disimpan per domain, dicek ulang tiap 10 menit, atau klik <b>Muat ulang dari BO</b> di menu Alasan Reject). Alasan bertanda ⚠ nggak ada di BO dan nggak bakal dipakai.<br>
       • Urutan aturan: Double confirm (cek refund) → Refund → Gateway diblokir → Auto confirm.<br>
@@ -1637,11 +1693,12 @@ $('#w-rfremark').addEventListener('change', e=>{ cfg.refundRemark=e.target.value
 $('#w-mremark').addEventListener('change', e=>{ cfg.manualRemark=e.target.value; saveCfg(); });
 $('#w-rf-on').addEventListener('change', async e=>{ cfg.refundOn=e.target.checked; saveCfg(); log('info','Cek refund '+(cfg.refundOn?'ON':'OFF — double confirm nggak bisa dicek, dibiarkan pending')); await bridgeSync(); tandaiRefund(); renderPending(); renderRefund(); });
 $('#w-rf-src').addEventListener('change', async e=>{ cfg.refundSrc=e.target.value; MQ.tFast=0; MQ.tFull=0; feedSig=''; bridgeErr=''; saveCfg(); log('info','Sumber refund: '+({bridge:'Bridge lokal', tab:'Tab qrishoki kebuka', chrome:'Qrishoki langsung'})[cfg.refundSrc]); await bridgeSync(); tandaiRefund(); renderPending(); renderRefund(); });
+$('#w-sus-auto').addEventListener('change', e=>{ cfg.autoSuspend=e.target.checked; saveCfg(); log('info','Auto suspend (qrishoki pending + BO rejected) '+(cfg.autoSuspend?'ON':'OFF')); });
 $('#w-rf-auto').addEventListener('change', e=>{ cfg.refundAuto=e.target.checked; saveCfg(); renderPending(); renderRefund(); log('info','Auto reject refund '+(cfg.refundAuto?'ON':'OFF')); });
 function renderRefund(){
   if(appStop) return;
   if(!$('#w-rf-on')) return;
-  $('#w-rf-on').checked=cfg.refundOn; $('#w-rf-auto').checked=cfg.refundAuto; $('#w-rf-src').value=cfg.refundSrc;
+  $('#w-rf-on').checked=cfg.refundOn; $('#w-rf-auto').checked=cfg.refundAuto; $('#w-sus-auto').checked=cfg.autoSuspend; $('#w-rf-src').value=cfg.refundSrc;
   const n=ROWS.filter(r=>r.refund).length, nDblRf=ROWS.filter(r=>r.refund && r.dbl).length;
   $('#w-rf-n').textContent=n;
   $('#w-rf-now').style.display = n ? '' : 'none';
@@ -2847,7 +2904,7 @@ const CS_AKSI = {
 };
 // kunci=true  -> Status Off (0) + Suspend Suspended (1)
 // kunci=false -> Status On (1)  + Suspend No (0)
-async function csSuspend(F, kunci){
+async function csSuspend(F, kunci, noteX){
   const c=csCfg();
   const awal=`Status ${csDisp(F,'status')||'-'} / Suspend ${csDisp(F,'suspend')||'-'}`;
   const edit=await csTunggu(()=>F.q('a[onclick*="edit_button"]'));
@@ -2863,7 +2920,7 @@ async function csSuspend(F, kunci){
   const save=await csTunggu(()=>F.q('a[onclick*="submit_button"]'), 5000);
   save.click();
   const reason=await csTunggu(()=>F.d.querySelector('#reason'), 9000);
-  const note=(kunci?c.suspendNote:c.unsuspendNote).trim() || 'done';
+  const note=String(noteX || (kunci?c.suspendNote:c.unsuspendNote)).trim() || 'done';
   csSet(F, reason, note);
   const ok=await csTunggu(()=>F.d.querySelector('.swal2-confirm'), 5000);
   ok.click();
@@ -2970,6 +3027,121 @@ $('#cs-set-go').addEventListener('click', ()=>{
   try{ localStorage.setItem(CS_KEY, JSON.stringify({password, suspendNote, unsuspendNote})); }catch(e){}
   toast('Pengaturan CS tersimpan'); $('#cs-set-box').style.display='none';
 });
+
+// ==========================================================
+// 🔎 STATUS BO PER TRANSAKSI + 🔒 AUTO SUSPEND (v2.28.0)
+// - Status BO dibaca dari /withdrawalform/<ID> ("Status Rejected / Confirm / Need Double Confirm", + username member).
+// - Dioper ke tab qrishoki (badge "✓ REJECTED DI BO" di Withdraw Report) lewat GM_setValue.
+// - AUTO SUSPEND: qrishoki masih Pending / Processing dkk TAPI di BO udah Rejected -> member bisa dapet uang + saldo balik.
+//   Sebelum ngunci: qrishoki & BO dicek ulang detik itu juga. Kunci = Status Off + Suspended (sama dengan tombol 🔒 Kunci),
+//   lalu dicek ulang ke Account Listing. Tiap transaksi cuma diproses sekali (maks 3x coba kalau gagal).
+// ==========================================================
+const BO_FINAL=/^(rejected|confirm|approved|success|completed|cancel)/i;
+const BOST=new Map();   // id transaksi -> {st, user, t}
+async function boStatus(id, segar){
+  const c=BOST.get(id);
+  if(!segar && c && (BO_FINAL.test(c.st) || Date.now()-c.t<15000)) return c;
+  const r=await fetch('/withdrawalform/'+encodeURIComponent(id), {credentials:'include'});
+  if(r.redirected && /login|signin/i.test(r.url)) throw new Error('sesi BO habis');
+  if(!r.ok) throw new Error('HTTP '+r.status);
+  const d=new DOMParser().parseFromString(await r.text(),'text/html');
+  if(d.querySelector('input[type=password]')) throw new Error('sesi BO habis');
+  const txt=((d.body&&d.body.textContent)||'').replace(/\s+/g,' ');
+  const user=((txt.match(/Transaction Detail\s*-\s*(\S+)/)||[])[1]||'').trim();
+  const st=((txt.match(/Transaction Date \S+ \S+ Status (.+?) (?:Member Bank Details|Bank Group|Others|Reason)/)||[])[1]||'').trim();
+  if(!st) throw new Error('status BO nggak kebaca');
+  const x={st, user, t:Date.now()};
+  BOST.set(id, x);
+  if(BOST.size>1500){ [...BOST.keys()].slice(0,500).forEach(k=>BOST.delete(k)); }
+  return x;
+}
+function terbitBoStat(){
+  const map={};
+  [...BOST.entries()].sort((a,b)=>b[1].t-a[1].t).slice(0,600).forEach(([id,x])=>{ map[id]=x; });
+  try{ GM_setValue(K_BOSTAT, {t:Date.now(), origin:location.origin, mode:cfg.refundOn?cfg.refundSrc:'off', map}); }catch(e){}
+}
+// layani permintaan tab qrishoki: ID yang lagi tampil di report & belum ketahuan status BO-nya
+let boReqJalan=false;
+const boLoop=setInterval(async ()=>{
+  if(appStop || boReqJalan) return;
+  boReqJalan=true;
+  try{
+    let req=null; try{ req=GM_getValue(K_BOREQ, null); }catch(e){}
+    const ids=(req && Date.now()-req.t<15000 && Array.isArray(req.ids) ? req.ids : [])
+      .filter(id=>{ const c=BOST.get(id); return !c || (!BO_FINAL.test(c.st) && Date.now()-c.t>15000); }).slice(0,8);
+    if(ids.length) await paralel(ids, 2, async id=>{ try{ await boStatus(id); }catch(e){} });
+    terbitBoStat();
+  } finally { boReqJalan=false; }
+}, 2000);
+
+const K_SUSDONE='wdm_sus_done';
+const susBaca=()=>{ try{ return JSON.parse(localStorage.getItem(K_SUSDONE)||'{}')||{}; }catch(e){ return {}; } };
+const susTulis=o=>{ const batas=Date.now()-14*864e5; for(const k in o) if(!o[k] || o[k].t<batas) delete o[k]; try{ localStorage.setItem(K_SUSDONE, JSON.stringify(o)); }catch(e){} };
+// status qrishoki transaksi ini DETIK INI (bukan dari cache)
+async function qhStatusSegar(id){
+  const wl=MQ.wl.get(id);
+  if(!wl) throw new Error('whitelabel ID qrishoki belum kebaca');
+  const q=new URLSearchParams({page:'1', limit:'5', 'filter[whitelabel_transaction_id]':wl, 'filter[transaction_date]':qhIsoWIB(2,true)+','+qhIsoWIB(0,false)});
+  const j=await gmJson(QH_API+'?'+q.toString());
+  const x=(Array.isArray(j&&j.data)?j.data:[]).find(y=>qhTid(y.whitelabel_transaction_id)===id);
+  if(!x) throw new Error('transaksi nggak ketemu di qrishoki');
+  return String(x.status||'');
+}
+const qhBelumSelesai = st => QH_STAT_LIST.some(x=>x.toLowerCase()===String(st).toLowerCase());
+async function autoSuspend(id, b){
+  let stQH='';
+  try{ stQH=await qhStatusSegar(id); }catch(e){ log('err',`Auto suspend ditunda: ${b.user||id}`, 'qrishoki nggak bisa dicek ulang: '+e.message); return; }
+  if(!qhBelumSelesai(stQH)) return;                                  // qrishoki udah Refund / Success / Failed -> bukan kasus ini
+  let b2; try{ b2=await boStatus(id, true); }catch(e){ return; }
+  if(!/^rejected/i.test(b2.st)) return;
+  const user=b2.user || b.user;
+  const dn=susBaca(), lama=dn[id]||{n:0};
+  if(lama.ok || lama.n>=3) return;
+  dn[id]={t:Date.now(), user, n:lama.n+1}; susTulis(dn);                // tandai dulu biar nggak dobel
+  if(!user){ log('err','Auto suspend gagal: username nggak kebaca', 'TRX '+id+' — kunci manual!'); return; }
+  log('err',`⚠ ${user}: WD ${id} REJECTED di BO tapi qrishoki masih ${stQH}`, 'auto suspend jalan…');
+  toast('⚠ '+user+': rejected di BO, qrishoki masih '+stQH+' — auto suspend…');
+  await amWait(()=>(!am.csBusy && !am.running) || null, 60000);
+  am.csBusy=true;
+  const slot={frame:null};
+  try{
+    const m=(await amListing('user', user)).find(x=>x.username.toLowerCase()===user.toLowerCase());
+    if(!m) throw new Error('member nggak ketemu di Account Listing');
+    if(amSus(m.sus) && !amOn(m.sts)){
+      log('info',`Auto suspend: ${user} udah terkunci`, `WD ${id} · Status ${m.sts||'-'} / Suspend ${m.sus||'-'}`);
+      const d2=susBaca(); d2[id]=Object.assign(d2[id]||{}, {ok:true}); susTulis(d2); return;
+    }
+    const F=await csBukaFrame(m.id, user, slot);
+    const info=await csSuspend(F, true, `AUTO: WD ${id} rejected di BO, qrishoki masih ${stQH}`);
+    let x=null;
+    for(let i=0;i<5;i++){ x=(await amListing('user', user)).find(h=>h.id===m.id); if(x && amSus(x.sus)) break; await sleep(800); }
+    if(!x || !amSus(x.sus)) throw new Error(`BO masih Status ${x?x.sts:'-'} / Suspend ${x?x.sus:'-'}`);
+    const d2=susBaca(); d2[id]=Object.assign(d2[id]||{}, {ok:true}); susTulis(d2);
+    if(am.id===m.id) amSetAkun(m.id, x);
+    log('rej',`🔒 AUTO SUSPEND: ${user}`, `WD ${id} rejected di BO, qrishoki masih ${stQH} · ${info}`);
+    toast('🔒 Auto suspend: '+user);
+  }catch(e){
+    log('err',`Auto suspend GAGAL: ${user}`, e.message+' — kunci manual!');
+    toast('⚠ Auto suspend gagal: '+user+' — kunci manual!');
+  }finally{
+    if(slot.frame) slot.frame.remove();
+    am.csBusy=false;
+  }
+}
+let susJalan=false;
+const susLoop=setInterval(async ()=>{
+  if(appStop || susJalan || !cfg.refundOn || !cfg.autoSuspend || cfg.refundSrc==='bridge') return;
+  susJalan=true;
+  try{
+    const dn=susBaca();
+    const kandidat=[...QH_STAT.entries()].filter(([id,st])=>qhBelumSelesai(st) && !(dn[id] && (dn[id].ok || dn[id].n>=3))).map(([id])=>id).slice(0,10);
+    for(const id of kandidat){
+      if(appStop) break;
+      let b; try{ b=await boStatus(id); }catch(e){ if(/sesi BO habis/.test(e.message)) break; continue; }
+      if(/^rejected/i.test(b.st)) await autoSuspend(id, b);
+    }
+  } finally { susJalan=false; }
+}, 10000);
 
 // ==========================================================
 // 💸 ADJUST DEPOSIT / WITHDRAWAL (v2.17.0)
@@ -3945,6 +4117,7 @@ const qhLoop=setInterval(async ()=>{
     if(bridgeErr){ log('info',namaSrc()+' tersambung lagi'); bridgeErr=''; }
     if(String(f.t)===feedSig) return;
     feedSig=String(f.t);
+    (f.wl||[]).forEach(([id,wl])=>{ if(wl) MQ.wl.set(id, wl); });
     qhMasuk(new Set(f.refunds), new Map(f.stat), f.err);
     return;
   }
@@ -4029,7 +4202,7 @@ env.stop = ()=>{
   if(appStop) return;
   appStop = true;
   runId++; scriptActive=false; isRunning=false;
-  clearTimeout(timer); clearInterval(tickNext); clearTimeout(toastT); clearTimeout(rtT); rtObs.disconnect(); clearInterval(qhLoop);
+  clearTimeout(timer); clearInterval(tickNext); clearTimeout(toastT); clearTimeout(rtT); rtObs.disconnect(); clearInterval(qhLoop); clearInterval(boLoop); clearInterval(susLoop);
   try{ if(feedLst!=null && typeof GM_removeValueChangeListener==='function') GM_removeValueChangeListener(feedLst); }catch(e){}
   try{ if(am.frame) am.frame.remove(); }catch(e){}
   try{ csBuang(); }catch(e){}
