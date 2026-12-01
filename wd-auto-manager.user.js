@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.32.0
+// @version      2.33.0
 // @description  Dashboard auto confirm / reject WD per gateway & nominal + Refund Bridge + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction. Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO
 // @author       You
 // @include      *instant_transaction*
@@ -43,7 +43,7 @@ if (typeof __HOT__ === 'undefined' || !__HOT__) {
 // Lengkap(tiap 30 dtk): semua Refund + status belum selesai, kemarin 00:00 WIB s/d hari ini.
 const QH_HOST = 'https://linkpembayaran.online';
 const QH_API = QH_HOST + '/api/employee/reports/withdraws';
-const QH_LIMIT = 100, QH_MAX_PAGE = 20, QH_FULL_MS = 30000, QH_FEED_BASI = 8000;
+const QH_LIMIT = 100, QH_MAX_PAGE = 20, QH_FULL_MS = 30000, QH_FEED_BASI = 12000;
 const QH_STAT_LIST = ['Pending','Waiting','Scheduled','Draft','Pre-Processing','Processing'];
 const K_FEED = 'wdm_qh_feed', K_BOSTAT = 'wdm_bo_stat', K_BOREQ = 'wdm_bo_req', K_BOHOSTS = 'wdm_bo_hosts';
 // v2.31.0: beberapa BO kebuka barengan (UG + GIGA) -> status BO disimpan per BO (K_BOSTAT@host), daftar BO di K_BOHOSTS
@@ -195,7 +195,10 @@ tr.wdm-bahaya > td{background:#fee2e2 !important}`;
       GM_setValue(K_BOREQ, {t:now, map:req});
     }catch(e){}
   }
-  tick(); setInterval(tick, 1000);
+  tick();
+  const iv = setInterval(tick, 1000);
+  // v2.33.0: bisa dicopot (ganti versi tanpa reload)
+  return { stop(){ clearInterval(iv); try{ badge && badge.remove(); }catch(e){} try{ css.remove(); }catch(e){} } };
 }
 
 // ===== UPDATE TANPA REFRESH (v2.22.0) =====
@@ -206,26 +209,36 @@ const CEK_UPDATE_MENIT = 10;
 const VERSION_TERPASANG = (typeof GM_info !== 'undefined' && GM_info && GM_info.script && GM_info.script.version) || '0';
 
 // ===== TAB QRISHOKI =====
-// v2.31.0: tab qrishoki juga ikut versi hasil tombol ⬆ Update (simpanan GM), dan refresh sendiri kalau ada versi lebih baru.
+// v2.33.0: tab qrishoki ganti versi DI TEMPAT (tanpa reload) begitu tab BO nyimpen versi baru (tombol ⬆ Update / loader).
 if (/(^|\.)linkpembayaran\.online$/i.test(location.hostname)) {
-  if (typeof __HOT__ === 'undefined' || !__HOT__) {
-    const verLebih = (a, b) => { const x = String(a).split('.').map(n => parseInt(n,10)||0), y = String(b).split('.').map(n => parseInt(n,10)||0); for(let i=0;i<Math.max(x.length,y.length);i++){ if((x[i]||0)!==(y[i]||0)) return (x[i]||0)>(y[i]||0); } return false; };
-    let c = null; try{ c = GM_getValue('wdm_upd_cache', null); }catch(e){}
-    if (c && c.code && verLebih(c.ver, VERSION_TERPASANG) && !window.__wdmWorkerHot) {
-      try{
-        window.__wdmWorkerHot = true;
-        delete document.documentElement.dataset.wdmJalan;   // versi simpanan di bawah ini yang jalan, bukan dobel
-        const lst = typeof GM_addValueChangeListener === 'function' ? GM_addValueChangeListener : undefined;
-        const unl = typeof GM_removeValueChangeListener === 'function' ? GM_removeValueChangeListener : undefined;
-        new Function('GM_getValue','GM_setValue','unsafeWindow','GM_xmlhttpRequest','GM_info','GM_addValueChangeListener','GM_removeValueChangeListener','__HOT__', c.code + '\n//# sourceURL=wd-auto-manager-qh-v' + c.ver + '.user.js')(
-          GM_getValue, GM_setValue, PW, GM_xmlhttpRequest, { script: { version: c.ver } }, lst, unl, null);
-        return;
-      }catch(e){ console.error('[WD Manager] versi simpanan error di tab qrishoki, pakai versi terpasang', e); }
-    }
-    workerQH();
-    // ada versi baru dari tombol Update di tab BO -> refresh tab ini sekali biar ikut versi baru
-    setInterval(() => { let c2 = null; try{ c2 = GM_getValue('wdm_upd_cache', null); }catch(e){} if (c2 && c2.ver && verLebih(c2.ver, VERSION_TERPASANG)) location.reload(); }, 60000);
-  }
+  // dipanggil versi lain cuma buat ngambil fungsi worker-nya
+  if (typeof __HOT__ === 'object' && __HOT__) { __HOT__.WORKER = workerQH; __HOT__.VERSION = VERSION_TERPASANG; return; }
+  if (window.__wdmQhManager) return;   // udah ada yang ngatur tab ini (loader / script lain)
+  window.__wdmQhManager = true;
+  const verLebih = (x1, y1) => { const x = String(x1).split('.').map(n => parseInt(n,10)||0), y = String(y1).split('.').map(n => parseInt(n,10)||0); for(let i=0;i<Math.max(x.length,y.length);i++){ if((x[i]||0)!==(y[i]||0)) return (x[i]||0)>(y[i]||0); } return false; };
+  const lst = typeof GM_addValueChangeListener === 'function' ? GM_addValueChangeListener : undefined;
+  const unl = typeof GM_removeValueChangeListener === 'function' ? GM_removeValueChangeListener : undefined;
+  const ambilWorker = c => {
+    const h = {};
+    new Function('GM_getValue','GM_setValue','unsafeWindow','GM_xmlhttpRequest','GM_info','GM_addValueChangeListener','GM_removeValueChangeListener','__HOT__', c.code + '\n//# sourceURL=wd-auto-manager-qh-v' + c.ver + '.user.js')(
+      GM_getValue, GM_setValue, PW, GM_xmlhttpRequest, { script: { version: c.ver } }, lst, unl, h);
+    if (typeof h.WORKER !== 'function') throw new Error('versi ' + c.ver + ' nggak punya worker qrishoki');
+    return h.WORKER;
+  };
+  let cur = { ver: VERSION_TERPASANG, h: null };
+  const pasang = c => {
+    let fn;
+    try{ fn = ambilWorker(c); }catch(e){ console.error('[WD Manager] versi ' + c.ver + ' gagal dipasang di tab qrishoki', e); return false; }
+    try{ cur.h && cur.h.stop && cur.h.stop(); }catch(e){}
+    cur = { ver: c.ver, h: fn() };
+    console.log('[WD Manager] tab qrishoki pakai v' + c.ver + ' (tanpa reload)');
+    return true;
+  };
+  const cekVersi = () => { let c = null; try{ c = GM_getValue('wdm_upd_cache', null); }catch(e){} if (c && c.code && verLebih(c.ver, cur.ver)) pasang(c); };
+  let c0 = null; try{ c0 = GM_getValue('wdm_upd_cache', null); }catch(e){}
+  if (!(c0 && c0.code && verLebih(c0.ver, cur.ver) && pasang(c0))) cur.h = workerQH();
+  try{ if (lst) lst('wdm_upd_cache', () => setTimeout(cekVersi, 300)); }catch(e){}
+  setInterval(cekVersi, 30000);
   return;
 }
 
@@ -3147,7 +3160,7 @@ function terbitBoStat(){
   [...BOST.entries()].sort((a,b)=>b[1].t-a[1].t).slice(0,600).forEach(([id,x])=>{ map[id]=x; });
   const now=Date.now(), mode=cfg.refundOn?cfg.refundSrc:'off';
   try{ GM_setValue(K_BOSTAT+'@'+location.host, {t:now, origin:location.origin, mode, map}); }catch(e){}
-  try{ GM_setValue(K_BOSTAT, {t:now, origin:location.origin, mode, map}); }catch(e){}   // format lama (tab qrishoki yang belum ke-refresh)
+  try{ GM_setValue(K_BOSTAT, {t:now, origin:location.origin, mode:'tab', map}); }catch(e){}   // format lama (tab qrishoki versi lama): selalu 'tab' biar feed nggak putus-nyambung
   try{ const reg=GM_getValue(K_BOHOSTS, {})||{}; reg[location.host]={t:now, mode}; Object.keys(reg).forEach(h=>{ if(now-(reg[h].t||0)>864e5) delete reg[h]; }); GM_setValue(K_BOHOSTS, reg); }catch(e){}
 }
 // ID ini punya BO ini? UG = angka doang, GIGA = huruf+angka (06b0f…)
