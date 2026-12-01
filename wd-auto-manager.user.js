@@ -1,22 +1,26 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.20.0
+// @version      2.21.0
 // @description  Dashboard auto confirm / reject WD per gateway & nominal + Refund Bridge + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction. Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO
 // @author       You
 // @match        https://giga6-ns2.portal-backoffice.com/transactions/instant_transaction*
 // @match        https://ug-admin6.com/instanttransaction*
 // @icon         https://www.google.com/s2/favicons?sz=64&domain=ug3b-admin.com
-// @grant        none
+// @grant        GM_xmlhttpRequest
+// @connect      linkpembayaran.online
 // @updateURL    https://raw.githubusercontent.com/stevenkwok07/cs-helper/main/wd-auto-manager.user.js
 // @downloadURL  https://raw.githubusercontent.com/stevenkwok07/cs-helper/main/wd-auto-manager.user.js
 // ==/UserScript==
 
 (() => {
 'use strict';
+// v2.21.0: script pakai GM_xmlhttpRequest (baca refund qrishoki), jadi jalan di sandbox Tampermonkey.
+// Variabel / fungsi halaman BO (jQuery, confirm, enablePGAwithdraw) diambil lewat PW (window asli halaman).
+const PW = (typeof unsafeWindow !== 'undefined' && unsafeWindow) ? unsafeWindow : window;
 if (window.top !== window.self) return;
 
-const VERSI = '2.20.0';
+const VERSI = '2.21.0';
 // ===== UPDATE (GitHub) =====
 const UPDATE_URL = 'https://raw.githubusercontent.com/stevenkwok07/cs-helper/main/wd-auto-manager.user.js';
 const KEY_UPD = 'wdm_upd_cek';
@@ -80,7 +84,7 @@ const DEF = {
   warna: WARNA_DEFAULT, perPage: 10,
   rejectDouble: false, doubleRemark: 'BANK OFFLINE / BANK GANGGUAN',
   dblKuning: true, dblAbu: true,
-  refundOn: true, refundAuto: false, refundRemark: 'BANK OFFLINE / BANK GANGGUAN',
+  refundOn: true, refundSrc: 'chrome', refundAuto: false, refundRemark: 'BANK OFFLINE / BANK GANGGUAN',
   manualRemark: 'BANK OFFLINE / BANK GANGGUAN'
 };
 const cfg = JSON.parse(JSON.stringify(DEF));
@@ -110,6 +114,7 @@ function loadCfg(){
   ['remark','doubleRemark','refundRemark','manualRemark'].forEach(k=>{ if(!cfg[k] || typeof cfg[k]!=='string') cfg[k]=DEF[k]; });
   cfg.interval = Math.max(5, Math.min(300, parseInt(cfg.interval)||10));
   if(![10,25,50].includes(cfg.perPage)) cfg.perPage = 10;
+  if(!['chrome','bridge'].includes(cfg.refundSrc)) cfg.refundSrc = 'chrome';
   cfg.autoDouble = false;    // v2.12.1: double confirm TIDAK PERNAH di-confirm
   cfg.rejectDouble = false;  // v2.13.0: double confirm cuma di-reject lewat cek REFUND
 }
@@ -287,8 +292,8 @@ function viaConfirm(r){
 function rencana(r){
   if(r.dbl){
     if(r.refund) return cfg.refundAuto ? {a:'reject', alasan:cfg.refundRemark, src:'refund'} : {a:'manual', why:'DOUBLE CONFIRM + REFUND (auto reject refund OFF)'};
-    if(!cfg.refundOn) return {a:'manual', why:'double confirm — bridge OFF, refund nggak bisa dicek'};
-    if(bridgeErr) return {a:'manual', why:'double confirm — bridge error, refund nggak bisa dicek'};
+    if(!cfg.refundOn) return {a:'manual', why:'double confirm — cek refund OFF'};
+    if(bridgeErr) return {a:'manual', why:'double confirm — refund nggak bisa dicek (error)'};
     return {a:'manual', why:'double confirm — bukan refund'};
   }
   if(r.refund) return cfg.refundAuto ? {a:'reject', alasan:cfg.refundRemark, src:'refund'} : {a:'manual', why:'REFUND (auto reject refund OFF)'};
@@ -302,7 +307,7 @@ function rencana(r){
   }
   if(!cfg.autoConfirm) return {a:'manual', why:'auto confirm OFF'};
   // bridge nyala tapi error -> jangan confirm dulu, takutnya ada refund yang nggak kedeteksi
-  if(cfg.refundOn && bridgeErr) return {a:'manual', why:'bridge refund error'};
+  if(cfg.refundOn && bridgeErr) return {a:'manual', why:'refund nggak bisa dicek (error)'};
   if(r.nominal==null || r.nominal<cfg.min || r.nominal>cfg.max) return {a:'manual', why:'di luar batas nominal'};
   const via=viaConfirm(r);
   // anti manual: lewat checkbox wajib ada PG di data-pgw
@@ -321,12 +326,63 @@ function bacaDone(){
 }
 let DONE = bacaDone();
 function simpanDone(){ try{ localStorage.setItem(KEY_DONE, JSON.stringify(DONE)); }catch(e){} }
-async function fetchRefunds(){
+// ===== SUMBER REFUND =====
+// 'chrome' (v2.21.0): baca langsung Withdraw Report qrishoki (linkpembayaran.online) pakai login qrishoki di Chrome yang sama.
+//                     Nggak perlu buka tab report / server bridge. Rentang: kemarin 00:00 WIB s/d hari ini 23:59 WIB.
+// 'bridge'          : cara lama lewat server lokal 127.0.0.1:8765.
+const QH_HOST = 'https://linkpembayaran.online';
+const QH_LIMIT = 100, QH_MAX_PAGE = 20, QH_CACHE_MS = 5000;
+function gmJson(url){
+  return new Promise((res, rej)=>{
+    if(typeof GM_xmlhttpRequest !== 'function') return rej(new Error('GM_xmlhttpRequest nggak ada — install ulang script'));
+    GM_xmlhttpRequest({
+      method:'GET', url, timeout:20000, anonymous:false,
+      headers:{'Accept':'application/json', 'X-Requested-With':'XMLHttpRequest'},
+      onload: r=>{
+        if(r.status===401 || r.status===419 || /\/login/i.test(r.finalUrl||'')) return rej(new Error('belum login qrishoki di Chrome ini'));
+        if(r.status<200 || r.status>=300) return rej(new Error('qrishoki HTTP '+r.status));
+        try{ res(JSON.parse(r.responseText)); }catch(e){ rej(new Error('respon qrishoki bukan JSON (login qrishoki dulu?)')); }
+      },
+      onerror: ()=>rej(new Error('qrishoki nggak bisa dihubungi')),
+      ontimeout: ()=>rej(new Error('qrishoki timeout'))
+    });
+  });
+}
+// Batas hari WIB -> ISO UTC. mundur=1 & awal -> kemarin 00:00 WIB; mundur=0 & !awal -> hari ini 23:59:59 WIB
+function isoWIB(mundur, awal){
+  const [y,m,d]=tglWIB(mundur).split('-').map(Number);
+  const t=Date.UTC(y,m-1,d) - 7*3600e3 + (awal ? 0 : 864e5-1);
+  return new Date(t).toISOString();
+}
+let qhCache={t:0, ids:null};
+async function refundQH(){
+  if(qhCache.ids && Date.now()-qhCache.t<QH_CACHE_MS) return qhCache.ids;
+  const range=isoWIB(1,true)+','+isoWIB(0,false);
+  const ids=new Set();
+  for(let page=1; page<=QH_MAX_PAGE; page++){
+    const q=new URLSearchParams({page:String(page), limit:String(QH_LIMIT), 'filter[status]':'Refund', 'filter[transaction_date]':range});
+    const j=await gmJson(QH_HOST+'/api/employee/reports/withdraws?'+q.toString());
+    const data=Array.isArray(j && j.data) ? j.data : null;
+    if(!data) throw new Error('format data qrishoki berubah');
+    data.forEach(x=>{
+      if(!/^refund$/i.test(String(x.status||''))) return;
+      const id=normTid(x.whitelabel_transaction_id);
+      if(id && id.length>=8) ids.add(id);
+    });
+    if(data.length<QH_LIMIT) break;
+  }
+  qhCache={t:Date.now(), ids};
+  return ids;
+}
+async function refundBridge(){
   const r=await fetch(BRIDGE+'/refunds',{headers:{'X-WD-Token':BRIDGE_TOKEN}, cache:'no-store'});
   if(!r.ok) throw new Error('Bridge HTTP '+r.status);
   const d=await r.json();
   return new Set((d.refundIds||[]).map(normTid));
 }
+const fetchRefunds = () => cfg.refundSrc==='bridge' ? refundBridge() : refundQH();
+const namaSrc = () => cfg.refundSrc==='bridge' ? 'Refund bridge' : 'Refund qrishoki';
+const saranSrc = () => cfg.refundSrc==='bridge' ? 'jalankan server lokal' : 'login qrishoki di Chrome ini';
 function semuaBoIds(){
   const t=cariTabel(); if(!t) return [];
   const k=kolom(t), out=new Set();
@@ -340,16 +396,16 @@ async function bridgeSync(){
   if(!cfg.refundOn){ REFUND_IDS=new Set(); bridgeErr=''; return; }
   try{
     const boIds=semuaBoIds(), sig=boIds.slice().sort().join('|');
-    if(sig!==lastBoSig){
+    if(cfg.refundSrc==='bridge' && sig!==lastBoSig){
       const r=await fetch(BRIDGE+'/bo-ids',{method:'POST', headers:{'Content-Type':'application/json','X-WD-Token':BRIDGE_TOKEN}, body:JSON.stringify({boIds})});
       if(!r.ok) throw new Error('BO publish HTTP '+r.status);
       lastBoSig=sig;
     }
     REFUND_IDS=await fetchRefunds();
-    if(bridgeErr) log('info','Refund bridge tersambung lagi');
+    if(bridgeErr) log('info',namaSrc()+' tersambung lagi');
     bridgeErr='';
   }catch(e){
-    if(!bridgeErr) log('err','Refund bridge error', e.message+' (jalankan server lokal)');
+    if(!bridgeErr) log('err',namaSrc()+' error', e.message+' ('+saranSrc()+')');
     REFUND_IDS=new Set(); bridgeErr=e.message||'error';
   }
   DONE=bacaDone();
@@ -367,26 +423,26 @@ async function confirmLewatTombol(key){
   const btn=el && el.confirmBtn;
   if(!btn || !btn.isConnected) return {ok:false, pesan:'tombol Confirm udah nggak ada (tabel ke-refresh)'};
   if(el.tr && isDouble(el.tr)) return {ok:false, pesan:'baris DOUBLE CONFIRM — nggak di-confirm'};
-  const asliConfirm=window.confirm;
-  window.confirm=()=>true;
+  const asliConfirm=PW.confirm;
+  PW.confirm=()=>true;
   try{
-    if(window.jQuery) window.jQuery(btn).trigger('click'); else btn.click();
+    if(PW.jQuery) PW.jQuery(btn).trigger('click'); else btn.click();
     await sleep(1500);
     const modal=[...document.querySelectorAll('.modal')].find(m=>!m.closest('#wdm-root') && vis(m) && m.querySelector('.choice'));
     if(!modal) return {ok:false, pesan:'modal Payment Type nggak muncul — dibiarkan pending'};
     const pg=[...modal.querySelectorAll('.choice')].find(a=>a.dataset.value && a.dataset.value!=='0' && !/manual/i.test(a.textContent));
     if(!pg){
-      try{ window.jQuery && window.jQuery(modal).modal('hide'); }catch(e){}
+      try{ PW.jQuery && PW.jQuery(modal).modal('hide'); }catch(e){}
       return {ok:false, pesan:'nggak ada pilihan Payment Gateway di modal — dibiarkan pending (anti manual)'};
     }
-    if(window.jQuery) window.jQuery(pg).trigger('click'); else pg.click();
+    if(PW.jQuery) PW.jQuery(pg).trigger('click'); else pg.click();
     await sleep(2000);
     // kalau BO pakai popup SweetAlert buat "Are you sure", klik OK-nya
     const ok=[...document.querySelectorAll('.swal2-confirm, .swal-button--confirm, .sweet-alert button.confirm')].find(b=>vis(b) && !b.closest('#wdm-root'));
     if(ok){ ok.click(); await sleep(2000); }
     return {ok:true, pesan:'via '+pg.textContent.trim()};
   } finally {
-    setTimeout(()=>{ window.confirm=asliConfirm; }, 300);
+    setTimeout(()=>{ PW.confirm=asliConfirm; }, 300);
   }
 }
 
@@ -407,7 +463,7 @@ function urlMultiConfirm(){
   return m ? m[0] : location.origin + location.pathname.replace(/\/+$/,'') + '/multi_confirm';
 }
 function pgWithdrawAktif(){
-  try{ /* global enablePGAwithdraw */ return !!enablePGAwithdraw; }catch(e){ return true; }
+  return ('enablePGAwithdraw' in PW) ? !!PW.enablePGAwithdraw : true;
 }
 // Confirm banyak lewat checkbox. SELALU kirim payment = PG dari data-pgw (semua baris di 1 request harus PG yang sama).
 // Kalau PG nggak jelas, request nggak dikirim sama sekali (anti manual).
@@ -1065,11 +1121,12 @@ root.innerHTML=`
     </div>
 
     <div class="pnl r" id="w-refund-pnl" style="margin-bottom:12px">
-      <div class="ph"><div><h3>↩ Refund Bridge</h3><small id="w-rf-info">-</small></div><span class="grow"></span>
+      <div class="ph"><div><h3>↩ Refund</h3><small id="w-rf-info">-</small></div><span class="grow"></span>
         <button class="btn sm red" id="w-rf-now">Reject <span id="w-rf-n">0</span> refund sekarang</button></div>
       <div class="cols">
         <div>
-          <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px"><label class="sw" style="align-self:center"><input type="checkbox" id="w-rf-on"><span></span></label><div class="lbl" style="margin:0">Sambung ke bridge lokal</div></div>
+          <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px"><label class="sw" style="align-self:center"><input type="checkbox" id="w-rf-on"><span></span></label><div class="lbl" style="margin:0">Cek refund</div></div>
+          <div style="margin-bottom:8px"><div class="hint" style="margin:0 0 4px">Sumber refund</div><select id="w-rf-src"><option value="chrome">Qrishoki langsung (login di Chrome ini)</option><option value="bridge">Bridge lokal (127.0.0.1:8765)</option></select></div>
           <div style="display:flex;align-items:center;gap:10px"><label class="sw" style="align-self:center"><input type="checkbox" id="w-rf-auto"><span></span></label><div class="lbl" style="margin:0">Auto reject refund</div></div>
           <div class="hint">WD yang ID-nya ada di daftar refund langsung di-reject (termasuk DOUBLE CONFIRM &amp; yang barusan di-confirm lalu balik jadi Need Double Confirm, walau gateway diblokir). Tiap reject dicek ulang ke bridge dulu. Kalau bridge error, auto confirm ditahan &amp; double confirm dibiarkan pending.</div>
         </div>
@@ -1292,7 +1349,7 @@ root.innerHTML=`
       • <b>🔒 Kunci</b> = Status <b>Off</b> + Suspend <b>Suspended</b>. <b>🔓 Buka Kunci</b> = Status <b>On</b> + Suspend <b>No</b>. Sebelum jalan, Status &amp; Suspend member dicek dulu ke Account Listing (kalau udah sesuai, nggak diproses lagi). Sesudah simpan, dicek ulang — kalau Suspend di BO belum berubah, ditandai Gagal di Log.<br>
       • Klik <b>username</b> di WD Pending untuk buka member details di tab baru.<br>
       • Tombol <b>—</b> / <b>✕</b> cuma menyembunyikan dashboard; script tetap jalan. Buka lagi lewat tombol kiri bawah.<br>
-      • <b>Refund Bridge</b>: ID refund diambil dari server lokal (127.0.0.1:8765). Baris refund ditandai merah, nggak pernah di-confirm, dan langsung di-reject kalau Auto reject refund ON — termasuk WD DOUBLE CONFIRM dan yang barusan di-confirm lalu balik jadi Need Double Confirm.<br>
+      • <b>Refund</b>: sumber bisa dipilih — <b>Qrishoki langsung</b> (Withdraw Report qrishoki dibaca di belakang layar pakai login qrishoki di Chrome ini, tab report nggak perlu dibuka; rentang kemarin 00:00 WIB – hari ini) atau <b>Bridge lokal</b> (server 127.0.0.1:8765). Baris refund ditandai merah, nggak pernah di-confirm, dan langsung di-reject kalau Auto reject refund ON — termasuk WD DOUBLE CONFIRM dan yang barusan di-confirm lalu balik jadi Need Double Confirm.<br>
       • Daftar alasan reject diambil langsung dari form reject BO <b>situs yang lagi dipakai</b> (disimpan per domain, dicek ulang tiap 10 menit, atau klik <b>Muat ulang dari BO</b> di menu Alasan Reject). Alasan bertanda ⚠ nggak ada di BO dan nggak bakal dipakai.<br>
       • Urutan aturan: Double confirm (cek refund) → Refund → Gateway diblokir → Auto confirm.<br>
       • Kalau sesi BO habis, script otomatis berhenti. Login ulang lalu Start lagi.
@@ -1366,17 +1423,19 @@ function renderOpsiInfo(){
 $('#w-remark').addEventListener('change', e=>{ cfg.remark=e.target.value; saveCfg(); isiRemark(); renderPending(); });
 $('#w-rfremark').addEventListener('change', e=>{ cfg.refundRemark=e.target.value; saveCfg(); renderPending(); });
 $('#w-mremark').addEventListener('change', e=>{ cfg.manualRemark=e.target.value; saveCfg(); });
-$('#w-rf-on').addEventListener('change', async e=>{ cfg.refundOn=e.target.checked; saveCfg(); log('info','Refund bridge '+(cfg.refundOn?'ON':'OFF — double confirm nggak bisa dicek, dibiarkan pending')); await bridgeSync(); tandaiRefund(); renderPending(); renderRefund(); });
+$('#w-rf-on').addEventListener('change', async e=>{ cfg.refundOn=e.target.checked; saveCfg(); log('info','Cek refund '+(cfg.refundOn?'ON':'OFF — double confirm nggak bisa dicek, dibiarkan pending')); await bridgeSync(); tandaiRefund(); renderPending(); renderRefund(); });
+$('#w-rf-src').addEventListener('change', async e=>{ cfg.refundSrc=e.target.value; qhCache={t:0,ids:null}; bridgeErr=''; saveCfg(); log('info','Sumber refund: '+(cfg.refundSrc==='bridge'?'Bridge lokal':'Qrishoki langsung')); await bridgeSync(); tandaiRefund(); renderPending(); renderRefund(); });
 $('#w-rf-auto').addEventListener('change', e=>{ cfg.refundAuto=e.target.checked; saveCfg(); renderPending(); renderRefund(); log('info','Auto reject refund '+(cfg.refundAuto?'ON':'OFF')); });
 function renderRefund(){
   if(!$('#w-rf-on')) return;
-  $('#w-rf-on').checked=cfg.refundOn; $('#w-rf-auto').checked=cfg.refundAuto;
+  $('#w-rf-on').checked=cfg.refundOn; $('#w-rf-auto').checked=cfg.refundAuto; $('#w-rf-src').value=cfg.refundSrc;
   const n=ROWS.filter(r=>r.refund).length, nDblRf=ROWS.filter(r=>r.refund && r.dbl).length;
   $('#w-rf-n').textContent=n;
   $('#w-rf-now').style.display = n ? '' : 'none';
-  $('#w-rf-info').innerHTML = !cfg.refundOn ? 'Bridge dimatikan — double confirm nggak bisa dicek refund'
-    : bridgeErr ? `<span style="color:#f87171">Bridge error: ${esc(bridgeErr)} — jalankan server lokal</span>`
-    : `${REFUND_IDS.size} ID refund di bridge · <b style="color:#fca5a5">${n}</b> cocok di tabel BO`+(nDblRf?` (${nDblRf} double confirm)`:'');
+  const src = cfg.refundSrc==='bridge' ? 'bridge' : 'qrishoki (kemarin–hari ini WIB)';
+  $('#w-rf-info').innerHTML = !cfg.refundOn ? 'Cek refund dimatikan — double confirm nggak bisa dicek refund'
+    : bridgeErr ? `<span style="color:#f87171">${esc(namaSrc())} error: ${esc(bridgeErr)} — ${esc(saranSrc())}</span>`
+    : `${REFUND_IDS.size} ID refund di ${src} · <b style="color:#fca5a5">${n}</b> cocok di tabel BO`+(nDblRf?` (${nDblRf} double confirm)`:'');
 }
 $('#w-rlist').addEventListener('click', e=>{
   const d=e.target.closest('[data-r]'); if(!d) return;
@@ -2341,12 +2400,12 @@ $('#am-acc-body').addEventListener('click', async e=>{
   }
   if(!amReady()) return;
   if(act==='del'){
-    if(!window.confirm(`HAPUS rekening ${r.provider} ${r.no} (${r.name}) milik ${am.user}?\n\nRekening dihapus permanen dari member, nggak bisa di-undo.`)) return;
+    if(!PW.confirm(`HAPUS rekening ${r.provider} ${r.no} (${r.name}) milik ${am.user}?\n\nRekening dihapus permanen dari member, nggak bisa di-undo.`)) return;
     amRun([{type:'delete', label:'Menghapus rekening', id:r.id}], `Delete ${r.provider} ${r.no} (${r.name})`);
     return;
   }
   const on=act==='on';
-  if(!window.confirm(`${on?'Aktifkan':'Nonaktifkan'} rekening ${r.provider} ${r.no} (${r.name}) milik ${am.user}?`)) return;
+  if(!PW.confirm(`${on?'Aktifkan':'Nonaktifkan'} rekening ${r.provider} ${r.no} (${r.name}) milik ${am.user}?`)) return;
   amRun([{type:'edit', label:(on?'Mengaktifkan':'Menonaktifkan')+' rekening', id:r.id, status:on?1:0}],
     `${on?'Aktifkan':'Nonaktifkan'} ${r.provider} ${r.no}`);
 });
@@ -2660,7 +2719,7 @@ $('#cs-bar').addEventListener('click', e=>{
     unsus:`Buka kunci akun ${am.user}?${skrg}\nJadi: Status On · Suspend No\nAlasan: ${c.unsuspendNote}`
   }[a];
   if(a==='pass') salin(am.user);   // copy username langsung (masih dalam klik, biar clipboard diizinkan)
-  if(!window.confirm(tanya)) return;
+  if(!PW.confirm(tanya)) return;
   csJalan(a);
 });
 // Ganti Nama lewat Member Details (Account Name → Save Changes), sama kayak waktu Tambah / Ganti rekening
@@ -2669,7 +2728,7 @@ function csNamaGo(){
   if(!n){ amStatus('Nama tidak boleh kosong', true); return; }
   if(!amReady()) return;
   if(n===amAccName()){ amStatus('Account Name sudah "'+n+'"', true); return; }
-  if(!window.confirm(`Ganti Account Name ${am.user}\ndari "${amAccName()||'-'}" jadi "${n}"?`)) return;
+  if(!PW.confirm(`Ganti Account Name ${am.user}\ndari "${amAccName()||'-'}" jadi "${n}"?`)) return;
   $('#cs-nama-box').style.display='none';
   amRun([{type:'rename', label:'Mengganti Account Name', name:n}], `Ganti Nama ${amAccName()||'-'} → ${n}`);
 }
@@ -3129,7 +3188,7 @@ function adjTrxRows(){
   const ix=(re,def)=>{ const i=ths.findIndex(x=>re.test(x)); return i>=0?i:def; };
   const K={date:ix(/transaction date/,1), trx:ix(/transaction id/,2), user:ix(/username/,4), ref:ix(/^ref/,5), method:ix(/fund method/,6), status:ix(/^status/,8), debit:ix(/^debit/,10), credit:ix(/^credit/,11)};
   let trs=null;
-  try{ if(window.jQuery && jQuery.fn.dataTable && jQuery.fn.dataTable.isDataTable(t)) trs=[...jQuery(t).DataTable().rows().nodes()]; }catch(e){ trs=null; }
+  try{ const jq=PW.jQuery; if(jq && jq.fn.dataTable && jq.fn.dataTable.isDataTable(t)) trs=[...jq(t).DataTable().rows().nodes()]; }catch(e){ trs=null; }
   if(!trs || !trs.length) trs=[...t.querySelectorAll('tbody tr')];
   return trs.map(tr=>{
     const a=tr.querySelector('a.confirm-link'); if(!a) return null;
@@ -3316,7 +3375,7 @@ $('#adj-go').addEventListener('click', ()=>{
   const tot=list.reduce((s,r)=>s+r.amt,0);
   const tanpaRef=list.filter(r=>!r.ref).length;
   const rinci=list.slice(0,10).map(r=>`• ${r.id} – Rp ${formatRibuan(r.amt)}`).join('\n')+(list.length>10?`\n… +${list.length-10} lagi`:'');
-  if(!window.confirm(`Submit & CONFIRM ${list.length} Admin Deposit (total Rp ${formatRibuan(tot)})?\nBank: ${c.bank} · Promotion: tidak ada${c.reason?'\nReason: '+c.reason:''}${tanpaRef?`\n\n⚠ ${tanpaRef} transaksi TANPA Reference No (nggak bisa dicek dobel).`:''}\n\n${rinci}`)) return;
+  if(!PW.confirm(`Submit & CONFIRM ${list.length} Admin Deposit (total Rp ${formatRibuan(tot)})?\nBank: ${c.bank} · Promotion: tidak ada${c.reason?'\nReason: '+c.reason:''}${tanpaRef?`\n\n⚠ ${tanpaRef} transaksi TANPA Reference No (nggak bisa dicek dobel).`:''}\n\n${rinci}`)) return;
   adjJalan(list);
 });
 // Manual adjustment deposit & adjust withdrawal
@@ -3331,7 +3390,7 @@ function adjSatuanGo(jenis){
   const teks = jenis==='wd'
     ? `ADJUST WITHDRAWAL ${id}\nWallet: ${wallet==1?'Commission':'Game'} · Rp ${formatRibuan(amt)}${reason?'\nReason: '+reason:''}\n\nSubmit lalu langsung CONFIRM?`
     : `Manual Adjustment (Deposit) ${id} sebesar Rp ${formatRibuan(amt)}?${reason?'\nReason: '+reason:''}\n\nSubmit lalu langsung CONFIRM?`;
-  if(!window.confirm(teks)) return;
+  if(!PW.confirm(teks)) return;
   const r={t:Date.now(), jenis, id, amt, reason, wallet, state:'siap'};
   ADJ_MANUAL.unshift(r); if(ADJ_MANUAL.length>30) ADJ_MANUAL.length=30;
   $(`#adj-${p}-amt`).value='';
@@ -3419,7 +3478,7 @@ async function doReject(rej, stopped){
     // refund auto: cek ulang ke bridge detik ini, masih refund nggak
     if(r.plan.src==='refund'){
       let fresh;
-      try{ fresh=await fetchRefunds(); }catch(e){ log('err',`Reject refund dibatalkan: ${lbl}`,'bridge nggak bisa dicek'); tandaGagal(r); continue; }
+      try{ fresh=await fetchRefunds(); }catch(e){ log('err',`Reject refund dibatalkan: ${lbl}`,'refund nggak bisa dicek ulang'); tandaGagal(r); continue; }
       if(!fresh.has(normTid(r.trx))){ log('info',`Dilewati: ${lbl}`,'udah nggak refund di bridge'); continue; }
     }
     let h;
@@ -3521,19 +3580,19 @@ async function prosesManual(aksi){
   const alasan=cfg.manualRemark;
 
   if(aksi==='confirm'){
-    if(cfg.refundOn && bridgeErr){ toast('Bridge refund error — confirm ditahan dulu'); return; }
+    if(cfg.refundOn && bridgeErr){ toast(namaSrc()+' error — confirm ditahan dulu'); return; }
     const bisa=awal.filter(r=>!r.refund && !r.dbl);
     const nRf=awal.filter(r=>r.refund).length, nDbl=awal.filter(r=>r.dbl && !r.refund).length;
     if(!bisa.length){ toast('Yang dicentang semuanya REFUND / DOUBLE CONFIRM — nggak bisa di-confirm'); return; }
     const tot=bisa.reduce((s,r)=>s+(r.nominal||0),0);
     const catatan=(nRf?`\n\n${nRf} WD REFUND dilewati (nggak akan di-confirm).`:'')+(nDbl?`\n${nDbl} WD DOUBLE CONFIRM dilewati (nggak akan di-confirm).`:'');
-    if(!window.confirm(`Confirm ${bisa.length} WD (total Rp ${formatRibuan(tot)||0}) lewat Payment Gateway?`+catatan)) return;
+    if(!PW.confirm(`Confirm ${bisa.length} WD (total Rp ${formatRibuan(tot)||0}) lewat Payment Gateway?`+catatan)) return;
   } else {
     if(!alasanValid(alasan)){ toast('Alasan itu nggak ada di form BO — pilih alasan lain'); return; }
     const tot=awal.reduce((s,r)=>s+(r.nominal||0),0);
     const nDblBukanRf=awal.filter(r=>r.dbl && !r.refund).length;
     const warn=nDblBukanRf?`\n\n⚠ ${nDblBukanRf} WD DOUBLE CONFIRM yang dicentang BUKAN refund (nggak ada di bridge). Yakin tetap di-reject?`:'';
-    if(!window.confirm(`Reject ${awal.length} WD (total Rp ${formatRibuan(tot)||0}) pakai alasan:\n${alasan}?`+warn)) return;
+    if(!PW.confirm(`Reject ${awal.length} WD (total Rp ${formatRibuan(tot)||0}) pakai alasan:\n${alasan}?`+warn)) return;
   }
 
   isRunning=true;
@@ -3547,7 +3606,7 @@ async function prosesManual(aksi){
     if(hilang>0) log('info',`${hilang} WD terpilih udah nggak ada di tabel`,'mungkin udah diproses');
 
     if(aksi==='confirm'){
-      if(cfg.refundOn && bridgeErr){ log('err','Confirm manual dibatalkan','bridge refund error'); return; }
+      if(cfg.refundOn && bridgeErr){ log('err','Confirm manual dibatalkan','refund nggak bisa dicek'); return; }
       const list=[];
       fresh.forEach(r=>{
         if(r.refund){ log('info',`Dilewati: ${r.user} – Rp ${formatRibuan(r.nominal||0)} [REFUND]`,'refund nggak pernah di-confirm'); return; }
@@ -3595,7 +3654,7 @@ $('#w-rf-now').addEventListener('click', async ()=>{
   if(isRunning){ toast('Lagi memproses, tunggu sebentar'); return; }
   const n=ROWS.filter(r=>r.refund).length;
   if(!n) return;
-  if(!window.confirm(`Reject ${n} WD refund pakai alasan:\n${cfg.refundRemark}?`)) return;
+  if(!PW.confirm(`Reject ${n} WD refund pakai alasan:\n${cfg.refundRemark}?`)) return;
   const asli=cfg.refundAuto; cfg.refundAuto=true;
   try{ await jalankan(true, 'refund'); } finally { cfg.refundAuto=asli; renderPending(); }
 });
@@ -3642,7 +3701,7 @@ $('#w-upd').addEventListener('click', async ()=>{
   const baru = verGithub && verLebihBaru(verGithub, VERSI) ? true : await cekUpdate(false);
   if(baru===null) return;
   if(!baru){ toast(`Udah versi terbaru (v${VERSI})`); return; }
-  if(scriptActive && !window.confirm(`Update ke v${verGithub}?\nScript lagi Running — habis install, refresh halaman lalu Start lagi.`)) return;
+  if(scriptActive && !PW.confirm(`Update ke v${verGithub}?\nScript lagi Running — habis install, refresh halaman lalu Start lagi.`)) return;
   log('info', `Update: v${VERSI} → v${verGithub}`, 'buka halaman install Tampermonkey');
   window.open(UPDATE_URL+'?t='+Date.now(), '_blank');
 });
