@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.30.0
+// @version      2.31.0
 // @description  Dashboard auto confirm / reject WD per gateway & nominal + Refund Bridge + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction. Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO
 // @author       You
 // @include      *instant_transaction*
@@ -39,7 +39,21 @@ const QH_HOST = 'https://linkpembayaran.online';
 const QH_API = QH_HOST + '/api/employee/reports/withdraws';
 const QH_LIMIT = 100, QH_MAX_PAGE = 20, QH_FULL_MS = 30000, QH_FEED_BASI = 8000;
 const QH_STAT_LIST = ['Pending','Waiting','Scheduled','Draft','Pre-Processing','Processing'];
-const K_FEED = 'wdm_qh_feed', K_BOSTAT = 'wdm_bo_stat', K_BOREQ = 'wdm_bo_req';
+const K_FEED = 'wdm_qh_feed', K_BOSTAT = 'wdm_bo_stat', K_BOREQ = 'wdm_bo_req', K_BOHOSTS = 'wdm_bo_hosts';
+// v2.31.0: beberapa BO kebuka barengan (UG + GIGA) -> status BO disimpan per BO (K_BOSTAT@host), daftar BO di K_BOHOSTS
+function bacaSemuaBO(){
+  let reg = {}; try{ reg = GM_getValue(K_BOHOSTS, {}) || {}; }catch(e){}
+  const out = {t:0, mode:'', modes:[], map:{}}, now = Date.now();
+  Object.keys(reg).forEach(h => {
+    if(now - (reg[h].t||0) > 15000) return;
+    let b = null; try{ b = GM_getValue(K_BOSTAT + '@' + h, null); }catch(e){}
+    if(!b || now - b.t > 15000) return;
+    out.t = Math.max(out.t, b.t); out.modes.push(b.mode);
+    Object.entries(b.map || {}).forEach(([id, x]) => { const l = out.map[id]; if(!l || (x.t||0) > (l.t||0)) out.map[id] = x; });
+  });
+  out.mode = out.modes.includes('tab') ? 'tab' : (out.modes[0] || '');
+  return out.t ? out : null;
+}
 const qhTid = s => String(s||'').trim().split('-',1)[0].trim().split(/\s+/)[0].toUpperCase();
 function qhIsoWIB(mundur, awal){
   const d = new Date(Date.now() + 7*3600e3 - mundur*864e5);
@@ -103,7 +117,7 @@ function workerQH(){
   let badge = null;
   const tick = async () => {
     // tab BO lagi pakai sumber lain (bukan 'tab') -> nggak usah narik data qrishoki tiap detik, cukup badge status BO
-    let bo = null; try{ bo = GM_getValue(K_BOSTAT, null); }catch(e){}
+    const bo = bacaSemuaBO();
     const pakaiFeed = !(bo && bo.mode && bo.mode !== 'tab' && Date.now() - bo.t < 15000);
     if(pakaiFeed){
       try{ if(Date.now() - M.tFull > QH_FULL_MS) await M.full(); else await M.fast(); }catch(e){}
@@ -165,13 +179,17 @@ tr.wdm-bahaya > td{background:#fee2e2 !important}`;
         if(el.textContent !== teks) el.textContent = teks;
       });
     });
-    try{ GM_setValue(K_BOREQ, {t:Date.now(), ids:[...minta].slice(0,60)}); }catch(e){}
+    // gabung sama permintaan tab qrishoki lain (UG / GIGA) -> nggak saling nimpa
+    try{
+      const now = Date.now(); let lama = {}; try{ lama = GM_getValue(K_BOREQ, {}) || {}; }catch(e){}
+      const req = (lama && lama.map && typeof lama.map === 'object') ? lama.map : {};
+      Object.keys(req).forEach(k => { if(now - req[k] > 20000) delete req[k]; });
+      [...minta].slice(0,80).forEach(id => { req[id] = now; });
+      const ks = Object.keys(req); if(ks.length > 300) ks.sort((a,b) => req[a]-req[b]).slice(0, ks.length-300).forEach(k => delete req[k]);
+      GM_setValue(K_BOREQ, {t:now, map:req});
+    }catch(e){}
   }
   tick(); setInterval(tick, 1000);
-}
-if (/(^|\.)linkpembayaran\.online$/i.test(location.hostname)) {
-  if (typeof __HOT__ === 'undefined' || !__HOT__) workerQH();
-  return;
 }
 
 // ===== UPDATE TANPA REFRESH (v2.22.0) =====
@@ -180,6 +198,29 @@ if (/(^|\.)linkpembayaran\.online$/i.test(location.hostname)) {
 const UPDATE_URL = 'https://raw.githubusercontent.com/stevenkwok07/cs-helper/main/wd-auto-manager.user.js';
 const CEK_UPDATE_MENIT = 10;
 const VERSION_TERPASANG = (typeof GM_info !== 'undefined' && GM_info && GM_info.script && GM_info.script.version) || '0';
+
+// ===== TAB QRISHOKI =====
+// v2.31.0: tab qrishoki juga ikut versi hasil tombol ⬆ Update (simpanan GM), dan refresh sendiri kalau ada versi lebih baru.
+if (/(^|\.)linkpembayaran\.online$/i.test(location.hostname)) {
+  if (typeof __HOT__ === 'undefined' || !__HOT__) {
+    const verLebih = (a, b) => { const x = String(a).split('.').map(n => parseInt(n,10)||0), y = String(b).split('.').map(n => parseInt(n,10)||0); for(let i=0;i<Math.max(x.length,y.length);i++){ if((x[i]||0)!==(y[i]||0)) return (x[i]||0)>(y[i]||0); } return false; };
+    let c = null; try{ c = GM_getValue('wdm_upd_cache', null); }catch(e){}
+    if (c && c.code && verLebih(c.ver, VERSION_TERPASANG) && !window.__wdmWorkerHot) {
+      try{
+        window.__wdmWorkerHot = true;
+        const lst = typeof GM_addValueChangeListener === 'function' ? GM_addValueChangeListener : undefined;
+        const unl = typeof GM_removeValueChangeListener === 'function' ? GM_removeValueChangeListener : undefined;
+        new Function('GM_getValue','GM_setValue','unsafeWindow','GM_xmlhttpRequest','GM_info','GM_addValueChangeListener','GM_removeValueChangeListener','__HOT__', c.code + '\n//# sourceURL=wd-auto-manager-qh-v' + c.ver + '.user.js')(
+          GM_getValue, GM_setValue, PW, GM_xmlhttpRequest, { script: { version: c.ver } }, lst, unl, null);
+        return;
+      }catch(e){ console.error('[WD Manager] versi simpanan error di tab qrishoki, pakai versi terpasang', e); }
+    }
+    workerQH();
+    // ada versi baru dari tombol Update di tab BO -> refresh tab ini sekali biar ikut versi baru
+    setInterval(() => { let c2 = null; try{ c2 = GM_getValue('wdm_upd_cache', null); }catch(e){} if (c2 && c2.ver && verLebih(c2.ver, VERSION_TERPASANG)) location.reload(); }, 60000);
+  }
+  return;
+}
 
 // #####################################################################
 // APP = seluruh isi script. Bisa dicopot (env.stop) & dipasang ulang versi baru tanpa refresh.
@@ -3097,18 +3138,29 @@ async function boStatus(idRaw, segar){
 function terbitBoStat(){
   const map={};
   [...BOST.entries()].sort((a,b)=>b[1].t-a[1].t).slice(0,600).forEach(([id,x])=>{ map[id]=x; });
-  try{ GM_setValue(K_BOSTAT, {t:Date.now(), origin:location.origin, mode:cfg.refundOn?cfg.refundSrc:'off', map}); }catch(e){}
+  const now=Date.now(), mode=cfg.refundOn?cfg.refundSrc:'off';
+  try{ GM_setValue(K_BOSTAT+'@'+location.host, {t:now, origin:location.origin, mode, map}); }catch(e){}
+  try{ GM_setValue(K_BOSTAT, {t:now, origin:location.origin, mode, map}); }catch(e){}   // format lama (tab qrishoki yang belum ke-refresh)
+  try{ const reg=GM_getValue(K_BOHOSTS, {})||{}; reg[location.host]={t:now, mode}; Object.keys(reg).forEach(h=>{ if(now-(reg[h].t||0)>864e5) delete reg[h]; }); GM_setValue(K_BOHOSTS, reg); }catch(e){}
 }
+// ID ini punya BO ini? UG = angka doang, GIGA = huruf+angka (06b0f…)
+const BO_GIGA = /^\/transactions\//.test(location.pathname);
+const idMilikSini = id => BO_GIGA ? /[A-Za-z]/.test(String(id)) : /^\d+$/.test(String(id).trim());
 // layani permintaan tab qrishoki: ID yang lagi tampil di report & belum ketahuan status BO-nya
+// ID yang gagal dibaca di BO ini (kemungkinan punya BO lain) -> nggak dicoba lagi 10 menit
+const BUKAN=new Map();
+const bukanSini = id => { const t=BUKAN.get(normTid(id)); if(t && Date.now()-t<10*60e3) return true; if(t) BUKAN.delete(normTid(id)); return false; };
 let boReqJalan=false;
 const boLoop=setInterval(async ()=>{
   if(appStop || boReqJalan) return;
   boReqJalan=true;
   try{
     let req=null; try{ req=GM_getValue(K_BOREQ, null); }catch(e){}
-    const ids=(req && Date.now()-req.t<15000 && Array.isArray(req.ids) ? req.ids : [])
-      .filter(id=>{ const c=BOST.get(normTid(id)); return !c || (!BO_FINAL.test(c.st) && Date.now()-c.t>15000); }).slice(0,8);
-    if(ids.length) await paralel(ids, 2, async id=>{ try{ await boStatus(id); }catch(e){} });
+    const now=Date.now();
+    const daftar = req && req.map ? Object.keys(req.map).filter(id=>now-req.map[id]<20000) : (req && Array.isArray(req.ids) && now-req.t<15000 ? req.ids : []);
+    const ids=daftar.filter(id=>idMilikSini(id) && !bukanSini(id))
+      .filter(id=>{ const c=BOST.get(normTid(id)); return !c || (!BO_FINAL.test(c.st) && now-c.t>15000); }).slice(0,8);
+    if(ids.length) await paralel(ids, 2, async id=>{ try{ await boStatus(id); }catch(e){ if(!/sesi BO habis/.test(e.message)) BUKAN.set(normTid(id), Date.now()); } });
     terbitBoStat();
   } finally { boReqJalan=false; }
 }, 2000);
