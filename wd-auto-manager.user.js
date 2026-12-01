@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.23.0
+// @version      2.23.1
 // @description  Dashboard auto confirm / reject WD per gateway & nominal + Refund Bridge + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction. Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO
 // @author       You
 // @match        https://giga6-ns2.portal-backoffice.com/transactions/instant_transaction*
@@ -12,6 +12,7 @@
 // @grant        GM_setValue
 // @grant        GM_info
 // @connect      raw.githubusercontent.com
+// @connect      api.github.com
 // @connect      linkpembayaran.online
 // @updateURL    https://raw.githubusercontent.com/stevenkwok07/cs-helper/main/wd-auto-manager.user.js
 // @downloadURL  https://raw.githubusercontent.com/stevenkwok07/cs-helper/main/wd-auto-manager.user.js
@@ -3806,13 +3807,21 @@ function unpack(code){
   if (typeof h.APP !== 'function') throw new Error('format file beda');
   return h;
 }
-function fetchCode(){
+// v2.23.1: raw.githubusercontent.com di-cache sampai 5 menit -> versi baru telat kebaca.
+// Ambil lewat GitHub API dulu (cache ~1 menit), kalau gagal (mis. limit 60x/jam per IP) baru raw.
+const API_URL = 'https://api.github.com/repos/stevenkwok07/cs-helper/contents/wd-auto-manager.user.js?ref=main';
+function gmGet(url, headers){
   return new Promise((res, rej) => GM_xmlhttpRequest({
-    method: 'GET', url: UPDATE_URL + '?t=' + Date.now(), nocache: true, timeout: 20000, anonymous: true,
+    method: 'GET', url, headers: headers || {}, nocache: true, timeout: 20000, anonymous: true,
     onload: r => (r.status === 200 ? res(r.responseText) : rej(new Error('GitHub HTTP ' + r.status))),
     onerror: () => rej(new Error('jaringan error')),
     ontimeout: () => rej(new Error('timeout'))
   }));
+}
+async function fetchCode(){
+  try{ return await gmGet(API_URL + '&t=' + Date.now(), { 'Accept': 'application/vnd.github.raw' }); }
+  catch(e){ lg('GitHub API gagal (' + e.message + '), pakai raw'); }
+  return gmGet(UPDATE_URL + '?t=' + Date.now());
 }
 const env = { version: VERSION_TERPASANG, stop: null, autoStart: false };
 const U = { st: 'idle', ver: '', msg: '', h: null, code: '' };
