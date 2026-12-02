@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.55.0
+// @version      2.55.1
 // @description  Dashboard auto confirm / reject WD per gateway (jenis bank / e-wallet dibaca dari BO per web) & nominal + Refund Bridge + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal) + Balance Mutation Report qrishoki (Settlement hari ini, Gross / Nett bisa di-copy) + Selisih Deposit (qrishoki Success per paid date vs BO Transaction New Record Credit Confirm, keluarin ID + nominal + TID yang selisih) + Selisih Withdraw (qrishoki Withdraw Report Success, Total Amount vs BO Debit Confirm yang diproses Payment Gateway) + Coin Log (BO Credit Logs per hari 01:00:00 – 00:59:59 besoknya, download Excel + salin saldo akhir). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO
 // @author       You
 // @include      *instant_transaction*
@@ -2265,7 +2265,8 @@ function renderStat(){
 // sama kayak angka di Deposit Report qrishoki. API cuma bisa filter jam transaksi, jadi ditarik per jam transaksi
 // (mulai 2 jam sebelum tanggalnya, jeda bayar paling lama ~25 menit) lalu dikelompokkan per jam paid date.
 // Jam transaksi yang udah lewat > 90 menit disimpan (GM 'wdm_settle_c2'), jadi buka ulang langsung muncul.
-const ST_API = QH_HOST + '/api/employee/reports/deposits', ST_KEY = 'wdm_settle_c2', ST_BUFFER = 2;
+const ST_API = QH_HOST + '/api/employee/reports/deposits', ST_KEY = 'wdm_settle_c3', ST_BUFFER = 2, ST_FINAL_JAM = 12;
+try{ GM_setValue('wdm_settle_c2', null); }catch(e){}   // v2.55.1: simpanan lama (final 90 menit) dibuang, bikin kartu kurang dari Excel
 const ST_SESI = [['S1',0,6,'00:00 – 05:59'],['S2',6,18,'06:00 – 17:59'],['S3',18,24,'18:00 – 23:59']];
 let stHasil = null, stJalan = false, stRun = 0;
 try{ GM_setValue('wdm_settle_cache', null); }catch(e){}   // simpanan versi lama (patokan jam transaksi) dibuang
@@ -2287,27 +2288,16 @@ function stJamTrx(tgl, now){
   return out;
 }
 const stKunci = (t, h) => t + '|' + String(h).padStart(2,'0');
-// 1 jam transaksi -> {'YYYY-MM-DD|HH' (jam paid): [kotor, bersih, n]}
-async function stTarikJam(tgl, h){
-  const a = stAwalJam(tgl, h), range = new Date(a).toISOString() + ',' + new Date(a + 3600e3 - 1).toISOString();
-  const out = {}, seen = new Set();
-  for(let page = 1; page <= 30; page++){
-    const q = new URLSearchParams({page:String(page), limit:'1000', 'filter[status]':'Success', 'filter[transaction_date]':range});
-    const j = await gmJson(ST_API + '?' + q.toString());
-    if(!j || !Array.isArray(j.data)) throw new Error('format Deposit Report qrishoki berubah');
-    j.data.forEach(x => {
-      if(!/^success$/i.test(String(x.status||''))) return;
-      const id = x.transaction_id || x.whitelabel_transaction_id; if(id){ if(seen.has(id)) return; seen.add(id); }
-      const pd = String(x.paid_date || x.finished_at || x.transaction_date || '');
-      if(!/^\d{4}-\d{2}-\d{2} \d{2}/.test(pd)) return;
-      const k = pd.slice(0,10) + '|' + pd.slice(11,13), v = out[k] || (out[k] = [0,0,0]);
-      v[0] += Number(x.amount)||0; v[1] += Number(x.total_downline_amount)||0; v[2]++;
-    });
-    if(!(j.links && j.links.next) || j.data.length < 1000) break;
-    if(page === 30) throw new Error('jam '+h+':00 kebanyakan transaksi (>30 halaman)');
-  }
+// v2.55.1: kartu & Excel pakai tarikan + aturan yang SAMA (stTarikDetJam). Jam transaksi baru dianggap final
+// ST_FINAL_JAM jam setelah jamnya lewat (dulu 90 menit -> transaksi yang telat Success nggak kehitung di kartu).
+const stJamFinal = (t, h, waktu) => stAwalJam(t, h) + 3600e3 + ST_FINAL_JAM*3600e3 < waktu;
+// baris detail -> {'YYYY-MM-DD|HH' (jam paid): [kotor, bersih, n]}
+function stAgregat(rows){
+  const out = {};
+  rows.forEach(r => { const k = r.pd.slice(0,10) + '|' + r.pd.slice(11,13), v = out[k] || (out[k] = [0,0,0]); v[0] += r.k; v[1] += r.b; v[2]++; });
   return out;
 }
+async function stTarikJam(tgl, h){ const rows = []; await stTarikDetJam(tgl, h, rows, new Set()); return stAgregat(rows); }
 function stRingkas(tgl, potong, now){
   const jam = Array.from({length:24}, () => [0,0,0]);
   Object.values(potong).forEach(m => Object.entries(m).forEach(([k,v]) => {
@@ -2341,7 +2331,7 @@ function stRender(){
 // v2.38.3: SEMUA jam yang pernah ditarik disimpan. Buka menu = angka simpanan langsung tampil (detik pertama),
 // lalu cuma jam yang belum final (< 90 menit lalu) yang ditarik ulang di belakang.
 const stIsi = e => e && e.d ? e.d : e;                                  // format lama: langsung map
-const stFinal = e => !!e && (!e.d || e.f);
+const stFinal = (e, t, h) => !!e && !!e.d && !!e.t && stJamFinal(t, h, e.t);
 async function stHitung(opsi){
   const diam = !!(opsi && opsi.diam), tgl = (opsi && opsi.tgl) || $('#st-tgl').value;
   if(!/^\d{4}-\d{2}-\d{2}$/.test(tgl)) return;
@@ -2353,7 +2343,7 @@ async function stHitung(opsi){
   stJamTrx(tgl, now).forEach(([t,h]) => {
     const k = stKunci(t,h), e = cache[k];
     if(e){ potong[k] = stIsi(e); adaSimpanan++; if(e.t) tLama = tLama ? Math.min(tLama, e.t) : e.t; }
-    if(!stFinal(e)) tarik.push([t,h]);
+    if(!stFinal(e, t, h)) tarik.push([t,h]);
   });
   let selesai = 0, gagal = '';
   const st = $('#st-st');
@@ -2374,7 +2364,7 @@ async function stHitung(opsi){
       const x = await stTarikJam(t, h);
       if(!aktif()) return;
       const k = stKunci(t,h); potong[k] = x;
-      simpan[k] = {d:x, t:Date.now(), f: stAwalJam(t, h) + 3600e3 + 90*60e3 < Date.now()};
+      simpan[k] = {d:x, t:Date.now()};
     }catch(e){ gagal = e.message || 'error'; }
     selesai++; tampil();
   });
@@ -2410,17 +2400,29 @@ async function stTarikDetJam(tgl, h, out, seen){
 async function stUnduh(pilih){
   const tgl = $('#st-tgl').value; if(!/^\d{4}-\d{2}-\d{2}$/.test(tgl) || stDetJalan) return;
   stDetJalan = true;
-  const st = $('#st-st'), lama = st.textContent, jamList = stJamTrx(tgl, Date.now()), rows = [], seen = new Set();
+  const st = $('#st-st');
+  let lama = st.textContent;
+  const now = Date.now(), jamList = stJamTrx(tgl, now), rows = [], simpan = {};
   let n = 0, gagal = '';
   st.style.color = ''; st.textContent = `⏳ Narik detail transaksi ${tgl} buat Excel… 0/${jamList.length} jam`;
   try{
     await paralel(jamList, 8, async ([t,h]) => {
       if(appStop || gagal) return;
-      try{ await stTarikDetJam(t, h, rows, seen); }catch(e){ gagal = e.message || 'error'; }
+      try{
+        const r1 = []; await stTarikDetJam(t, h, r1, new Set());
+        rows.push(...r1); simpan[stKunci(t,h)] = {d:stAgregat(r1), t:Date.now()};
+      }catch(e){ gagal = e.message || 'error'; }
       n++; if(!gagal) st.textContent = `⏳ Narik detail transaksi ${tgl} buat Excel… ${n}/${jamList.length} jam (${formatRibuan(rows.length)||0} trx)`;
     });
     if(appStop) return;
     if(gagal){ st.style.color = '#f87171'; st.textContent = '⚠ Gagal download: ' + gagal + ' (login qrishoki di Chrome ini)'; return; }
+    // v2.55.1: hasil tarikan Excel langsung jadi angka kartu -> kartu & Excel pasti sama
+    stCacheSimpan(simpan);
+    if(!stJalan && $('#st-tgl').value === tgl){
+      const potong = {}; Object.entries(simpan).forEach(([k,e]) => potong[k] = e.d);
+      stHasil = stRingkas(tgl, potong, now); stRender();
+      lama = '✓ ' + tgl + ' · ' + formatRibuan(stHasil.tot.n) + ' transaksi · update ' + stJamWIB(Date.now()) + ' WIB (dari tarikan Excel)';
+    }
     const hari = rows.filter(r => r.pd.slice(0,10) === tgl).sort((a,b) => a.pd < b.pd ? -1 : a.pd > b.pd ? 1 : 0);
     const sesiDari = r => { const h = +r.pd.slice(11,13); return h < 6 ? 'S1' : h < 18 ? 'S2' : 'S3'; };
     const kolom = ['#', 'Paid Date', 'Transaction Date', 'Sesi', 'Member ID', 'Whitelabel TID (TID BO)', 'Transaction ID qrishoki', 'Kotor (Amount)', 'Fee', 'Bersih (Total Downline)', 'RRN', 'Payment Method', 'Settlement'];
