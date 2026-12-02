@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.54.0
+// @version      2.54.1
 // @description  Dashboard auto confirm / reject WD per gateway (jenis bank / e-wallet dibaca dari BO per web) & nominal + Refund Bridge + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal) + Balance Mutation Report qrishoki (Settlement hari ini, Gross / Nett bisa di-copy) + Selisih Deposit (qrishoki Success per paid date vs BO Transaction New Record Credit Confirm, keluarin ID + nominal + TID yang selisih) + Selisih Withdraw (qrishoki Withdraw Report Success, Total Amount vs BO Debit Confirm yang diproses Payment Gateway) + Coin Log (BO Credit Logs per hari 01:00:00 – 00:59:59 besoknya, download Excel + salin saldo akhir). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO
 // @author       You
 // @include      *instant_transaction*
@@ -4388,6 +4388,8 @@ async function slwTarikQH(p, out){
     if(!j || !Array.isArray(j.data)) throw new Error('format Withdraw Report qrishoki berubah');
     for(const x of j.data){
       if(!/^success$/i.test(String(x.status||''))) continue;
+      // v2.54.1: WD yang dibikin manual di Backoffice qrishoki (tarik saldo admin ke rekening, tanpa Whitelabel Transaction ID) bukan WD member -> skip
+      if(!String(x.whitelabel_transaction_id||'').trim() || /backoffice/i.test(String(x.integration_type||''))) continue;
       const td = Number(x.total_downline_amount);
       out.push({user:String(x.account_name||'').trim(), amt: Math.round(isFinite(td) && x.total_downline_amount != null ? td : (Number(x.amount)||0) - (Number(x.fee_amount)||0)), tid:qhTid(x.whitelabel_transaction_id), asli:slTidQH(x.whitelabel_transaction_id)});
     }
