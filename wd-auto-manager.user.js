@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.53.1
+// @version      2.54.0
 // @description  Dashboard auto confirm / reject WD per gateway (jenis bank / e-wallet dibaca dari BO per web) & nominal + Refund Bridge + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal) + Balance Mutation Report qrishoki (Settlement hari ini, Gross / Nett bisa di-copy) + Selisih Deposit (qrishoki Success per paid date vs BO Transaction New Record Credit Confirm, keluarin ID + nominal + TID yang selisih) + Selisih Withdraw (qrishoki Withdraw Report Success, Total Amount vs BO Debit Confirm yang diproses Payment Gateway) + Coin Log (BO Credit Logs per hari 01:00:00 – 00:59:59 besoknya, download Excel + salin saldo akhir). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO
 // @author       You
 // @include      *instant_transaction*
@@ -1979,7 +1979,7 @@ root.innerHTML=`
       • Tombol <b>CS Tools</b> (Reset Password, Buka Kunci, Kunci, Reset PIN, Ganti Nama, Pengaturan) ada di bawah nama member. Semua jalan di belakang layar dan dicatat di Log. Account Listing-nya udah disiapin duluan pas member dipilih, jadi tombolnya langsung jalan.<br>
       • <b>🔒 Kunci</b> = Status <b>Off</b> + Suspend <b>Suspended</b>. <b>🔓 Buka Kunci</b> = Status <b>On</b> + Suspend <b>No</b>. Sebelum jalan, Status &amp; Suspend member dicek dulu ke Account Listing (kalau udah sesuai, nggak diproses lagi). Sesudah simpan, dicek ulang — kalau Suspend di BO belum berubah, ditandai Gagal di Log.<br>
       • Klik <b>username</b> di WD Pending untuk buka member details di tab baru.<br>
-      • Tombol <b>—</b> / <b>✕</b> cuma menyembunyikan dashboard; script tetap jalan. Buka lagi lewat tombol kiri bawah.<br>
+      • Tombol <b>—</b> / <b>✕</b> cuma menyembunyikan dashboard; script tetap jalan. Buka lagi lewat tombol kiri bawah. Tiap halaman dibuka / di-refresh, dashboard mulai ketutup (cuma tombol kiri bawah) — klik tombolnya buat buka.<br>
       • <b>Refund &amp; status qrishoki</b>: sumber bisa dipilih — <b>Qrishoki langsung</b> (tab BO ngambil data qrishoki sendiri pakai login qrishoki di Chrome ini, tab qrishoki nggak perlu dibuka), <b>Tab qrishoki kebuka</b> (buka linkpembayaran.online di Chrome ini &amp; biarin kebuka, datanya dioper ke tab BO instan), atau <b>Bridge lokal</b>. Dua mode qrishoki: 100 WD terbaru dicek <b>tiap 1 detik</b> (Pending / Refund baru langsung kebaca) + cek lengkap kemarin–hari ini tiap 30 detik.<br>
       • <b>Tab qrishoki</b> (linkpembayaran.online): tiap baris Withdraw Report dapet badge status BO (<b>✓ REJECTED DI BO</b> / <b>✓ CONFIRMED DI BO</b> / <b>⏳ … DI BO</b>). Baris merah kedip = qrishoki masih Pending tapi BO udah Rejected. Tab BO harus kebuka.<br>
       • <b>🔒 Auto suspend</b> (panel Refund): qrishoki masih Pending / Processing tapi di BO udah Rejected → dicek ulang dua-duanya. Lalu dicek di halaman <b>Transaction</b> (kemarin–hari ini): kalau udah <b>ditarik</b> (Adjustment Debit Confirmed, Notes ada <b>PENDING</b>, nominal sama) → <b>nggak di-suspend</b>. Kalau belum ditarik / nominal nggak pas → akun dikunci (Status Off + Suspended) &amp; dicek ulang. Kalau gagal, Log nulis "kunci manual!".<br>
@@ -1990,10 +1990,15 @@ root.innerHTML=`
       </div></div>
   </section>
 </main>`;
+// v2.54.0: halaman baru dibuka / refresh -> dashboard ketutup, cuma tombol "WD Manager · Running/Stopped" di kiri bawah.
+// Klik tombolnya baru dashboard kebuka. Update tanpa refresh (⬆ Update) -> ikut keadaan sebelumnya (tadi kebuka tetap kebuka).
+const awalTerbuka = !!env.terbuka; env.terbuka = false;
+if(!awalTerbuka) root.classList.add('hide');
 document.body.appendChild(root);
 
 const fab=document.createElement('div');
 fab.id='wdm-fab'; fab.innerHTML='<span class="dot" id="wdm-fab-dot"></span><span id="wdm-fab-t">WD Manager</span>';
+if(!awalTerbuka) fab.style.display='flex';
 document.body.appendChild(fab);
 const toastEl=document.createElement('div'); toastEl.id='wdm-toast'; document.body.appendChild(toastEl);
 let toastT=null;
@@ -5825,6 +5830,7 @@ if(env.autoStart){ env.autoStart=false; mulai(); }
 env.stop = ()=>{
   if(appStop) return;
   appStop = true;
+  env.terbuka = !root.classList.contains('hide');   // v2.54.0: versi baru (update tanpa refresh) buka dashboard kalau tadi kebuka
   runId++; scriptActive=false; isRunning=false;
   clearTimeout(timer); clearInterval(tickNext); clearTimeout(toastT); clearTimeout(rtT); rtObs.disconnect(); clearInterval(qhLoop); clearInterval(stLoop); clearInterval(sbLoop); clearInterval(boLoop); clearInterval(susLoop); clearInterval(bulkLoop);
   try{ if(feedLst!=null && typeof GM_removeValueChangeListener==='function') GM_removeValueChangeListener(feedLst); }catch(e){}
