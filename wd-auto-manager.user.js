@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.52.0
-// @description  Dashboard auto confirm / reject WD per gateway (jenis bank / e-wallet dibaca dari BO per web) & nominal + Refund Bridge + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal) + Balance Mutation Report qrishoki (Settlement hari ini, Gross / Nett bisa di-copy) + Selisih Deposit (qrishoki Success per paid date vs BO Transaction New Record Credit Confirm, keluarin ID + nominal + TID yang selisih) + Selisih Withdraw (qrishoki Withdraw Report Success, Total Amount vs BO Debit Confirm yang diproses Payment Gateway). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO
+// @version      2.53.0
+// @description  Dashboard auto confirm / reject WD per gateway (jenis bank / e-wallet dibaca dari BO per web) & nominal + Refund Bridge + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal) + Balance Mutation Report qrishoki (Settlement hari ini, Gross / Nett bisa di-copy) + Selisih Deposit (qrishoki Success per paid date vs BO Transaction New Record Credit Confirm, keluarin ID + nominal + TID yang selisih) + Selisih Withdraw (qrishoki Withdraw Report Success, Total Amount vs BO Debit Confirm yang diproses Payment Gateway) + Coin Log (BO Credit Logs per hari 01:00:00 – 00:59:59 besoknya, download Excel + salin saldo akhir). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO
 // @author       You
 // @include      *instant_transaction*
 // @include      *instanttransaction*
@@ -1894,7 +1894,7 @@ root.innerHTML=`
   </section>
 
   <section class="view" data-view="selisih">
-    <div class="am-modes" id="sl-modes"><button type="button" data-sl="dep" class="act">💰 Selisih Deposit</button><button type="button" data-sl="wd">💳 Selisih Withdraw</button></div>
+    <div class="am-modes" id="sl-modes"><button type="button" data-sl="dep" class="act">💰 Selisih Deposit</button><button type="button" data-sl="wd">💳 Selisih Withdraw</button><button type="button" data-sl="cl">🪙 Coin Log</button></div>
     <div class="pnl am" id="sl-p-dep">
       <div class="ph"><div><h3>⚖️ Selisih Deposit</h3><small>Qrishoki Deposit Report <b>Success</b> (Transaction Date bulan ini · <b>Paid Date</b> = tanggal dipilih) vs BO <b>Transaction New Record</b> (Credit · Confirm · Show Promotion OFF · semua Bank + E-Wallet + QRISHOKI · Bank Details <b>Admin Deposit Transfer - QRISHOKI / QRISHOKI</b>) · dicocokin per TID / Ref No, sisanya ID + nominal</small></div><span class="grow"></span>
         <button class="btn sm ghost" type="button" id="sl-prev" title="Hari sebelumnya">‹</button>
@@ -1921,6 +1921,17 @@ root.innerHTML=`
       <div class="am-st" id="slw-st"></div>
       <div class="st-grid" id="slw-grid"></div>
       <div id="slw-hasil"></div>
+    </div>
+    <div class="pnl am" id="sl-p-cl" style="display:none">
+      <div class="ph"><div><h3>🪙 Coin Log</h3><small>BO <b>Credit Logs</b> (/agent_credit_logs) · 1 hari = <b>tanggal dipilih 01:00:00 – besoknya 00:59:59</b> (jam BO) · data cuma ditarik di belakang, nggak ditampilin · download Excel + saldo akhir (00:59:59) bisa di-copy</small></div><span class="grow"></span>
+        <button class="btn sm ghost" type="button" id="cl-prev" title="Hari sebelumnya">‹</button>
+        <input class="txt" type="date" id="cl-tgl" style="width:150px">
+        <button class="btn sm ghost" type="button" id="cl-next" title="Hari berikutnya">›</button>
+        <button class="btn sm ghost" type="button" id="cl-yday">Kemarin</button>
+        <button class="btn sm" type="button" id="cl-go">🪙 Tarik Coin Log</button>
+      </div>
+      <div class="am-st" id="cl-st"></div>
+      <div id="cl-hasil"></div>
     </div>
   </section>
 
@@ -4595,6 +4606,134 @@ $('#sl-modes').addEventListener('click', e => {
   $('#sl-modes').querySelectorAll('button').forEach(x => x.classList.toggle('act', x === b));
   $('#sl-p-dep').style.display = b.dataset.sl === 'dep' ? '' : 'none';
   $('#sl-p-wd').style.display = b.dataset.sl === 'wd' ? '' : 'none';
+  $('#sl-p-cl').style.display = b.dataset.sl === 'cl' ? '' : 'none';
+});
+
+// ==========================================================
+// 🪙 COIN LOG (v2.53.0)
+// POST /agent_credit_logs (date, date_end -> HTML, tabel #credit-logs, urut paling baru di atas).
+// Ditarik tanggal D s/d D+1 lalu disaring jam BO D 01:00:00 – D+1 00:59:59.
+// Data nggak dirender (bisa 15–20 rb baris) -> cuma ringkasan + Download Excel + Salin saldo akhir.
+// Saldo akhir = Balance baris paling baru <= D+1 00:59:59 (detik sama -> baris paling atas di BO).
+// ==========================================================
+let clHasil = null, clRun = 0;
+const clAwal = t => t + ' 01:00:00', clAkhir = t => stGeser(t, 1) + ' 00:59:59';
+const clRp = v => { const neg = v < 0; v = Math.abs(Math.round(v * 100)); const r = Math.floor(v / 100), k = v % 100;
+  return (neg ? '-' : '') + (formatRibuan(r) || '0') + (k ? ',' + String(k).padStart(2, '0') : ''); };   // 405.106.367,31
+async function clTarik(tgl){
+  const tok = csrf() || ((document.querySelector('input[name="_token"]') || {}).value) || '';
+  const r = await fetch(location.origin + '/agent_credit_logs', { method:'POST', credentials:'same-origin',
+    headers:{ 'Content-Type':'application/x-www-form-urlencoded; charset=UTF-8', 'X-Requested-With':'XMLHttpRequest' },
+    body: new URLSearchParams({ _token: tok, date: tgl, date_end: stGeser(tgl, 1) }).toString() });
+  if(!r.ok) throw new Error('BO HTTP ' + r.status);
+  const doc = new DOMParser().parseFromString(await r.text(), 'text/html');
+  const tb = doc.querySelector('#credit-logs') || doc.querySelector('table');
+  if(!tb) throw new Error('tabel Credit Logs nggak ketemu (sesi BO habis?)');
+  const a = clAwal(tgl), z = clAkhir(tgl), rows = [];
+  for(const tr of tb.querySelectorAll('tbody tr')){
+    const c = tr.cells; if(c.length < 8) continue;
+    const t = c[1].textContent.trim();
+    if(!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(t) || t < a || t > z) continue;
+    rows.push({ t, tid: c[2].textContent.trim(), tipe: c[3].textContent.trim(),
+      deb: angka(c[4].textContent) || 0, kre: angka(c[5].textContent) || 0, bal: angka(c[6].textContent) || 0, by: c[7].textContent.trim() });
+  }
+  return rows;   // urutan BO: paling baru di atas
+}
+function clRender(){
+  const h = $('#cl-hasil'); if(!h) return;
+  const r = clHasil; if(!r){ h.innerHTML = ''; return; }
+  if(!r.rows.length){ h.innerHTML = `<div class="sl-ok">Nggak ada data Coin Log di ${slEsc(r.a)} – ${slEsc(r.z)}.</div>`; return; }
+  const akhir = r.rows[0], awal = r.rows[r.rows.length - 1];
+  const saldoAwal = awal.bal + awal.deb - awal.kre;
+  const deb = r.rows.reduce((s, x) => s + x.deb, 0), kre = r.rows.reduce((s, x) => s + x.kre, 0);
+  h.innerHTML = `<div class="st-grid">
+    <div class="st-c"><h4>Periode</h4><small>${slEsc(r.a)} → ${slEsc(r.z)}</small>
+      <div class="ln"><span>Baris</span><b>${formatRibuan(r.rows.length)}</b></div>
+      <div class="ln"><span>Saldo awal</span><b>${clRp(saldoAwal)}</b></div></div>
+    <div class="st-c"><h4>Debit</h4><small>kredit agent keluar</small><div class="ln"><span>Total</span><b>${clRp(deb)}</b></div></div>
+    <div class="st-c"><h4>Credit</h4><small>kredit agent masuk</small><div class="ln"><span>Total</span><b>${clRp(kre)}</b></div></div>
+    <div class="st-c tot"><h4>Saldo akhir</h4><small>baris terakhir ${slEsc(akhir.t)}</small>
+      <div class="ln"><span>Balance</span><b>${clRp(akhir.bal)}</b></div></div>
+  </div>
+  <div class="st-bar"><span class="hint" style="margin:0">${r.jalan ? '⚠ Periode belum selesai (masih berjalan) · ' : ''}Saldo akhir = Balance transaksi paling akhir sebelum / pas ${slEsc(r.z)}</span><span class="grow"></span>
+    <button class="btn sm" type="button" id="cl-copy">⧉ Salin saldo akhir</button>
+    <button class="btn sm" type="button" id="cl-xlsx">⬇ Download Excel</button></div>`;
+}
+async function clHitung(){
+  const tgl = $('#cl-tgl').value, st = $('#cl-st');
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(tgl)) return;
+  const id = ++clRun, aktif = () => !appStop && id === clRun, t0 = Date.now();
+  clHasil = null; clRender();
+  $('#cl-go').disabled = true; st.style.color = '';
+  st.textContent = `⏳ Tarik Coin Log ${clAwal(tgl)} – ${clAkhir(tgl)}…`;
+  try{
+    const rows = await clTarik(tgl);
+    if(!aktif()) return;
+    clHasil = { tgl, a: clAwal(tgl), z: clAkhir(tgl), rows, jalan: clAkhir(tgl) > slWIB(Date.now()) };
+    clRender();
+    st.textContent = `✓ ${tgl} · ${formatRibuan(rows.length) || 0} baris · ${((Date.now()-t0)/1000).toFixed(1)} dtk`;
+  }catch(e){
+    if(!aktif()) return;
+    st.style.color = '#f87171'; st.textContent = '⚠ Gagal: ' + e.message + ' — klik Tarik Coin Log lagi';
+  }finally{ if(id === clRun) $('#cl-go').disabled = false; }
+}
+// ---- XLSX mini (zip STORE + CRC32, tanpa library) ----
+const clCRC = (() => { const t = new Uint32Array(256); for(let n = 0; n < 256; n++){ let c = n; for(let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; }
+  return b => { let c = 0xFFFFFFFF; for(let i = 0; i < b.length; i++) c = t[(c ^ b[i]) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }; })();
+function clZip(files){
+  const enc = new TextEncoder(), parts = [], cent = []; let off = 0;
+  for(const [nama, isi] of files){
+    const nm = enc.encode(nama), d = enc.encode(isi), crc = clCRC(d);
+    const lh = new DataView(new ArrayBuffer(30));
+    lh.setUint32(0, 0x04034b50, true); lh.setUint16(4, 20, true); lh.setUint16(8, 0, true);
+    lh.setUint32(14, crc, true); lh.setUint32(18, d.length, true); lh.setUint32(22, d.length, true); lh.setUint16(26, nm.length, true);
+    parts.push(lh.buffer, nm, d);
+    const ch = new DataView(new ArrayBuffer(46));
+    ch.setUint32(0, 0x02014b50, true); ch.setUint16(4, 20, true); ch.setUint16(6, 20, true);
+    ch.setUint32(16, crc, true); ch.setUint32(20, d.length, true); ch.setUint32(24, d.length, true); ch.setUint16(28, nm.length, true); ch.setUint32(42, off, true);
+    cent.push(ch.buffer, nm);
+    off += 30 + nm.length + d.length;
+  }
+  const cLen = cent.reduce((s, x) => s + x.byteLength, 0), e = new DataView(new ArrayBuffer(22));
+  e.setUint32(0, 0x06054b50, true); e.setUint16(8, files.length, true); e.setUint16(10, files.length, true); e.setUint32(12, cLen, true); e.setUint32(16, off, true);
+  return new Blob([...parts, ...cent, e.buffer], { type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+}
+function clXlsx(r){
+  const x = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  const kol = i => String.fromCharCode(65 + i);
+  const sel = (v, i, n, st) => v === '' || v == null ? '' : (typeof v === 'number'
+    ? `<c r="${kol(i)}${n}"${st ? ' s="' + st + '"' : ''}><v>${v}</v></c>`
+    : `<c r="${kol(i)}${n}" t="inlineStr"${st ? ' s="' + st + '"' : ''}><is><t>${x(v)}</t></is></c>`);
+  const baris = [['#', 'Date & Time', 'Transaction Id', 'Transaction Type', 'Debit', 'Credit', 'Balance', 'Credited By']];
+  r.rows.forEach((o, i) => baris.push([i + 1, o.t, o.tid, o.tipe, o.deb || '', o.kre || '', o.bal, o.by]));
+  baris.push(['', '', '', 'Total:', r.rows.reduce((s, o) => s + o.deb, 0), r.rows.reduce((s, o) => s + o.kre, 0), '', '']);
+  const xml = baris.map((b, j) => `<row r="${j + 1}">` + b.map((v, i) => sel(v, i, j + 1, j === 0 ? 1 : (i >= 4 && i <= 6 && typeof v === 'number' ? 2 : 0))).join('') + '</row>').join('');
+  const sheet = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols><col min="1" max="1" width="7" customWidth="1"/><col min="2" max="2" width="20" customWidth="1"/><col min="3" max="3" width="22" customWidth="1"/><col min="4" max="4" width="28" customWidth="1"/><col min="5" max="7" width="18" customWidth="1"/><col min="8" max="8" width="22" customWidth="1"/></cols><sheetData>${xml}</sheetData></worksheet>`;
+  const styles = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="1"><numFmt numFmtId="164" formatCode="#,##0.00"/></numFmts><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="3"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/><xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs></styleSheet>`;
+  return clZip([
+    ['[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>'],
+    ['_rels/.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>'],
+    ['xl/workbook.xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Coin Log" sheetId="1" r:id="rId1"/></sheets></workbook>'],
+    ['xl/_rels/workbook.xml.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>'],
+    ['xl/styles.xml', styles],
+    ['xl/worksheets/sheet1.xml', sheet]
+  ]);
+}
+$('#cl-tgl').value = stHariWIB(1);
+const clSet = t => { if(t > stHariWIB(0)) t = stHariWIB(0); $('#cl-tgl').value = t; clHitung(); };
+$('#cl-prev').addEventListener('click', () => clSet(stGeser($('#cl-tgl').value || stHariWIB(1), -1)));
+$('#cl-next').addEventListener('click', () => clSet(stGeser($('#cl-tgl').value || stHariWIB(1), 1)));
+$('#cl-yday').addEventListener('click', () => clSet(stHariWIB(1)));
+$('#cl-tgl').addEventListener('change', () => clSet($('#cl-tgl').value));
+$('#cl-go').addEventListener('click', () => clHitung());
+$('#cl-hasil').addEventListener('click', e => {
+  if(!clHasil || !clHasil.rows.length) return;
+  if(e.target.closest('#cl-copy')){ const v = clRp(clHasil.rows[0].bal); salin(v); toast('Saldo akhir ' + clHasil.z + ' disalin: ' + v); }
+  if(e.target.closest('#cl-xlsx')){
+    const a = document.createElement('a'); a.href = URL.createObjectURL(clXlsx(clHasil));
+    a.download = 'coin-log_' + location.host.split('.')[0] + '_' + clHasil.tgl + '.xlsx';
+    document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+  }
 });
 
 // ==========================================================
