@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.44.0
+// @version      2.45.0
 // @description  Dashboard auto confirm / reject WD per gateway (jenis bank / e-wallet dibaca dari BO per web) & nominal + Refund Bridge + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO
 // @author       You
 // @include      *instant_transaction*
@@ -1547,7 +1547,8 @@ css.textContent = `
 #wdm-root .st-c .ln b{color:#fff;font-size:15px;font-variant-numeric:tabular-nums}
 #wdm-root .st-c.tot .ln b{color:#fbbf24}
 #wdm-root .st-c .ln.kc b{font-size:12px;color:#cfcbef;font-weight:600}
-#wdm-root .sb-wrap{display:grid;grid-template-columns:1.4fr 1fr 1fr 1fr;gap:10px}
+#wdm-root .sb-wrap{display:grid;grid-template-columns:1.4fr 1fr 1fr 1fr 1fr;gap:10px}
+#wdm-root .st-c .ln .sb-cp{width:26px;height:26px;font-size:13px;flex:none}
 @media (max-width:1200px){#wdm-root .sb-wrap{grid-template-columns:repeat(2,minmax(0,1fr))}}
 #wdm-root .st-bar{display:flex;align-items:center;gap:10px;margin-top:12px;flex-wrap:wrap}
 @media (max-width:1200px){#wdm-root .st-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
@@ -1847,9 +1848,10 @@ root.innerHTML=`
       <div class="sb-wrap">
         <div class="st-c tot"><h4>Settlement berjalan</h4><small id="sb-web-l">WEB: <b id="sb-web" title="Klik buat ganti" style="color:#fff;cursor:pointer;border-bottom:1px dashed #a16207">-</b></small>
           <div class="ln"><span></span><b id="sb-total" style="font-size:24px">-</b></div></div>
-        <div class="st-c"><h4>Active balance</h4><small>credit agent qrishoki</small><div class="ln"><span></span><b id="sb-bal">-</b></div></div>
-        <div class="st-c"><h4>WD Pending</h4><small id="sb-pend-s">-</small><div class="ln"><span></span><b id="sb-pend">-</b></div></div>
-        <div class="st-c"><h4>WD Success</h4><small id="sb-suc-s">-</small><div class="ln"><span></span><b id="sb-suc">-</b></div></div>
+        <div class="st-c"><h4>Active balance</h4><small>credit agent qrishoki</small><div class="ln"><button class="ib sb-cp" type="button" data-cp="bal" title="Copy">⧉</button><b id="sb-bal">-</b></div></div>
+        <div class="st-c"><h4>WD Pending <span style="color:#9a96c0;font-weight:400;font-size:11px">(tanpa fee)</span></h4><small id="sb-pend-s">-</small><div class="ln"><button class="ib sb-cp" type="button" data-cp="pend" title="Copy">⧉</button><b id="sb-pend">-</b></div></div>
+        <div class="st-c"><h4>WD Success <span style="color:#9a96c0;font-weight:400;font-size:11px">(tanpa fee)</span></h4><small id="sb-suc-s">-</small><div class="ln"><button class="ib sb-cp" type="button" data-cp="suc" title="Copy">⧉</button><b id="sb-suc">-</b></div></div>
+        <div class="st-c"><h4>Total fee</h4><small id="sb-fee-s">fee WD Pending + WD Success</small><div class="ln"><button class="ib sb-cp" type="button" data-cp="fee" title="Copy">⧉</button><b id="sb-fee">-</b></div></div>
       </div>
       <div class="am-st" id="sb-st" style="margin:8px 0 0"></div>
       <div id="sb-pause" style="display:none;margin-top:8px;padding:10px 12px;border:1px solid #ef4444;border-radius:10px;background:#2a0f14;color:#fecaca;font-weight:600"></div>
@@ -2427,8 +2429,10 @@ function sbRender(){
   if(d){
     $('#sb-total').textContent = 'Rp ' + sbFmt(d.bal + d.pend[0] + d.suc[0]);
     $('#sb-bal').textContent = 'Rp ' + sbFmt(d.bal);
-    $('#sb-pend').textContent = 'Rp ' + sbFmt(d.pend[0]); $('#sb-pend-s').textContent = d.pend[1] + ' trx · fee ' + sbFmt(d.pend[2]) + (d.rinci.length ? ' · ' + d.rinci.map(x => x[0] + ' ' + x[1]).join(', ') : '');
-    $('#sb-suc').textContent = 'Rp ' + sbFmt(d.suc[0]); $('#sb-suc-s').textContent = d.suc[1] + ' trx · fee ' + sbFmt(d.suc[2]);
+    // v2.45.0: kartu WD Pending / Success tampil TANPA fee (fee ditulis di keterangan), total settlement tetap termasuk fee
+    $('#sb-pend').textContent = 'Rp ' + sbFmt(d.pend[0] - d.pend[2]); $('#sb-pend-s').textContent = d.pend[1] + ' trx · fee ' + sbFmt(d.pend[2]) + (d.rinci.length ? ' · ' + d.rinci.map(x => x[0] + ' ' + x[1]).join(', ') : '');
+    $('#sb-suc').textContent = 'Rp ' + sbFmt(d.suc[0] - d.suc[2]); $('#sb-suc-s').textContent = d.suc[1] + ' trx · fee ' + sbFmt(d.suc[2]);
+    $('#sb-fee').textContent = 'Rp ' + sbFmt(d.pend[2] + d.suc[2]); $('#sb-fee-s').textContent = 'Pending ' + sbFmt(d.pend[2]) + ' + Success ' + sbFmt(d.suc[2]);
   }
   const st = $('#sb-st');
   if(sbErr){ st.style.color = '#f87171'; st.textContent = '⚠ ' + sbErr + ' (login qrishoki di Chrome ini)' + (d ? ' · angka terakhir ' + stJamWIB(d.t) + ' WIB' : ''); }
@@ -2439,6 +2443,14 @@ function sbRender(){
   }
 }
 $('#sb-ref').addEventListener('click', () => sbAmbil());
+// v2.45.0: copy angka per kartu (format koma, tanpa "Rp")
+const SB_CP = {bal:['Active balance', d => d.bal], pend:['WD Pending (tanpa fee)', d => d.pend[0] - d.pend[2]], suc:['WD Success (tanpa fee)', d => d.suc[0] - d.suc[2]], fee:['Total fee', d => d.pend[2] + d.suc[2]]};
+root.querySelector('[data-view="settle"] .sb-wrap').addEventListener('click', e => {
+  const b = e.target.closest('.sb-cp'); if(!b) return;
+  const x = SB_CP[b.dataset.cp]; if(!x) return;
+  if(!sbData) return toast('Data settlement belum ada');
+  const t = sbFmt(x[1](sbData)); salin(t); toast(x[0] + ' disalin: ' + t);
+});
 // v2.40.1: Salin = Auto Confirm & Auto Reject DIMATIIN dulu (saldo qrishoki nggak jalan), nunggu proses yang lagi jalan selesai,
 // ambil angka terbaru, baru disalin. Tombol jadi "Selesai" -> klik = Auto Confirm / Auto Reject balik ke keadaan sebelumnya.
 // Status jeda disimpan di cfg.sbJeda (tetap kejeda walau halaman di-refresh).
