@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.39.0
+// @version      2.39.1
 // @description  Dashboard auto confirm / reject WD per gateway & nominal + Refund Bridge + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di Withdraw Report qrishoki (Active balance + WD Pending + WD Success hari ini). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO
 // @author       You
 // @include      *instant_transaction*
@@ -202,10 +202,19 @@ tr.wdm-bahaya > td{background:#fee2e2 !important}`;
     }catch(e){}
   }
   // ===== v2.39.0: SETTLEMENT BERJALAN (cuma di halaman Withdraw Report qrishoki) =====
-  // = Active balance (credit agent) + amount WD belum selesai (Pending/Waiting/Scheduled/Draft/Pre-Processing/Processing) + amount WD Success.
+  // = Active balance (credit agent) + amount (termasuk fee) WD belum selesai (Pending/Waiting/Scheduled/Draft/Pre-Processing/Processing) + amount WD Success.
   // WD dihitung hari ini 00:00 WIB s/d sekarang (endpoint total qrishoki). Update tiap 10 detik.
   const SB_PENDING = QH_STAT_LIST;
   let sbEl = null, sbT = 0, sbJalan = false, sbData = null, sbErr = '';
+  // nama web: dibaca tab BO dari banner kiri atas (disimpan di K_BOHOSTS[host].nama). Bisa diganti manual (GM 'wdm_sb_web').
+  const sbWeb = () => {
+    let manual = ''; try{ manual = GM_getValue('wdm_sb_web', '') || ''; }catch(e){}
+    if(manual) return {nama:manual, manual:true};
+    let reg = {}; try{ reg = GM_getValue(K_BOHOSTS, {}) || {}; }catch(e){}
+    const x = Object.values(reg).filter(v => v && v.nama).sort((a,b) => (b.t||0) - (a.t||0))[0];
+    return {nama: x ? x.nama : '', manual:false};
+  };
+  const sbFormat = () => { const w = sbWeb().nama || 'WEB'; const v = Math.round(sbData.bal + sbData.pend[0] + sbData.suc[0]); return w + '\n' + v.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ','); };
   const sbRp = v => 'Rp ' + Math.round(Number(v)||0).toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.');
   const sbJam = t => new Date(t + 7*3600e3).toISOString().slice(11,19);
   const sbHal = () => /\/reports\/withdraw(s)?\/?$/i.test(location.pathname);
@@ -215,11 +224,25 @@ tr.wdm-bahaya > td{background:#fee2e2 !important}`;
       const h = {headers:{'Accept':'application/json', 'X-Requested-With':'XMLHttpRequest'}, credentials:'include'};
       const j = async u => { const r = await f(u, h); if(r.status === 401 || r.status === 419) throw new Error('belum login qrishoki'); if(!r.ok) throw new Error('qrishoki HTTP ' + r.status); return r.json(); };
       const range = qhIsoWIB(0, true) + ',' + new Date().toISOString();
-      const tot = async st => { const x = await j(QH_API + '/total?' + new URLSearchParams({'filter[status]':st, 'filter[transaction_date]':range})); const d = x && x.data && x.data[0]; if(!d) throw new Error('format total WD berubah'); return [Number(d.total_amount)||0, Number(d.total_row)||0]; };
+      // v2.39.1: endpoint /total cuma ngasih amount TANPA fee -> dijumlah per baris: Amount (udah termasuk Downline Fee)
+      const tot = async st => {
+        let amt = 0, n = 0, fee = 0; const seen = new Set();
+        for(let page = 1; page <= 20; page++){
+          const x = await j(QH_API + '?' + new URLSearchParams({page:String(page), limit:'1000', 'filter[status]':st, 'filter[transaction_date]':range}));
+          if(!x || !Array.isArray(x.data)) throw new Error('format WD report berubah');
+          x.data.forEach(r => {
+            if(String(r.status||'').toLowerCase() !== st.toLowerCase()) return;
+            const id = (r.transaction_id && (r.transaction_id.name || r.transaction_id)) || r.whitelabel_transaction_id; if(id){ const k = String(id); if(seen.has(k)) return; seen.add(k); }
+            const fe = Number(r.fee_amount)||0, a = Number(r.amount); amt += isFinite(a) && a ? a : (Number(r.total_downline_amount)||0) + fe; fee += fe; n++;
+          });
+          if(!(x.links && x.links.next) || x.data.length < 1000) break;
+        }
+        return [amt, n, fee];
+      };
       const [me, suc, ...pend] = await Promise.all([j(QH_HOST + '/api/employee/auth/me'), tot('Success'), ...SB_PENDING.map(tot)]);
       const bal = me && me.data && me.data.agent ? Number(me.data.agent.credit) : NaN;
       if(!isFinite(bal)) throw new Error('active balance nggak kebaca');
-      const p = pend.reduce((a, x) => [a[0] + x[0], a[1] + x[1]], [0,0]);
+      const p = pend.reduce((a, x) => [a[0] + x[0], a[1] + x[1], a[2] + x[2]], [0,0,0]);
       sbData = {bal, pend:p, suc, t:Date.now(), rinci:SB_PENDING.map((st,i) => [st, pend[i]]).filter(x => x[1][1])}; sbErr = '';
     }catch(e){ sbErr = e.message || 'error'; }
     finally{ sbJalan = false; sbT = Date.now(); sbRender(); }
@@ -232,13 +255,24 @@ tr.wdm-bahaya > td{background:#fee2e2 !important}`;
       sbEl.addEventListener('click', e => {
         const b = e.target.closest('[data-sb]'); if(!b) return;
         if(b.dataset.sb === 'min'){ sbEl.dataset.min = sbEl.dataset.min ? '' : '1'; sbRender(); }
-        else if(b.dataset.sb === 'copy' && sbData){ const v = String(Math.round(sbData.bal + sbData.pend[0] + sbData.suc[0])); (navigator.clipboard ? navigator.clipboard.writeText(v) : Promise.reject()).then(() => { b.textContent = '✓ Disalin'; setTimeout(() => sbRender(), 1200); }).catch(() => {}); }
+        else if(b.dataset.sb === 'copy' && sbData){ const v = sbFormat(); (navigator.clipboard ? navigator.clipboard.writeText(v) : Promise.reject()).then(() => { b.textContent = '✓ Disalin'; setTimeout(() => sbRender(), 1200); }).catch(() => { const ta = document.createElement('textarea'); ta.value = v; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove(); b.textContent = '✓ Disalin'; setTimeout(() => sbRender(), 1200); }); }
+        else if(b.dataset.sb === 'web'){ sbEl.dataset.edit = '1'; sbRender(); const i = sbEl.querySelector('input[data-sbw]'); if(i){ i.focus(); i.select(); } }
         else if(b.dataset.sb === 'ref'){ sbAmbil(); }
+      });
+      sbEl.addEventListener('keydown', e => {
+        const i = e.target.closest('input[data-sbw]'); if(!i) return;
+        if(e.key === 'Enter' || e.key === 'Escape'){
+          if(e.key === 'Enter'){ try{ GM_setValue('wdm_sb_web', i.value.trim().toUpperCase()); }catch(x){} }
+          sbEl.dataset.edit = ''; sbRender();
+        }
       });
       document.body.appendChild(sbEl);
     }
     if(!sbEl) return;
-    const d = sbData, total = d ? d.bal + d.pend[0] + d.suc[0] : 0;
+    const d = sbData, total = d ? d.bal + d.pend[0] + d.suc[0] : 0, web = sbWeb();
+    const webHtml = sbEl.dataset.edit
+      ? `<div style="margin-top:6px;display:flex;gap:6px;align-items:center"><input data-sbw value="${(web.manual ? web.nama : '').replace(/"/g,'&quot;')}" placeholder="${(web.nama || 'nama web').replace(/"/g,'&quot;')}" style="flex:1;min-width:0;height:28px;background:#0b0a1a;color:#fff;border:1px solid #6d5bd0;border-radius:6px;padding:0 8px;font:700 12px system-ui;text-transform:uppercase"><small style="color:#7d79a8">Enter simpan · kosong = otomatis</small></div>`
+      : `<div style="margin-top:6px;font-size:12px;color:#a9a5d1">WEB: <b data-sb="web" title="Klik buat ganti" style="color:#fff;cursor:pointer;border-bottom:1px dashed #6d5bd0">${web.nama || '⚠ belum kebaca (buka tab BO / klik buat isi)'}</b>${web.manual ? ' <small style="color:#7d79a8">(manual)</small>' : ''}</div>`;
     const baris = (l, v, sub) => `<div style="display:flex;justify-content:space-between;gap:8px;margin-top:6px"><span style="color:#a9a5d1">${l}${sub ? ' <small style="color:#7d79a8">' + sub + '</small>' : ''}</span><b style="color:#fff;font-variant-numeric:tabular-nums">${v}</b></div>`;
     const kepala = `<div style="display:flex;align-items:center;gap:6px"><b style="color:#fff;font-size:13px">🧾 Settlement berjalan</b><span style="flex:1"></span>
       <button data-sb="ref" title="Update sekarang" style="background:none;border:0;color:#a78bfa;cursor:pointer;font-size:14px">⟳</button>
@@ -246,12 +280,13 @@ tr.wdm-bahaya > td{background:#fee2e2 !important}`;
     if(sbEl.dataset.min){ sbEl.innerHTML = kepala + (d ? `<div style="font-size:18px;font-weight:800;color:#fbbf24;margin-top:4px;font-variant-numeric:tabular-nums">${sbRp(total)}</div>` : ''); return; }
     sbEl.innerHTML = kepala
       + (d ? `<div style="font-size:22px;font-weight:800;color:#fbbf24;margin:6px 0 2px;font-variant-numeric:tabular-nums">${sbRp(total)}</div>
-        <div style="font-size:11px;color:#7d79a8">Active balance + WD Pending + WD Success · WD hari ini 00:00 – sekarang</div>
+        <div style="font-size:11px;color:#7d79a8">Active balance + WD Pending + WD Success (amount + fee) · WD hari ini 00:00 – sekarang</div>
         ${baris('Active balance', sbRp(d.bal))}
-        ${baris('WD Pending', sbRp(d.pend[0]), d.pend[1] + ' trx' + (d.rinci.length ? ' · ' + d.rinci.map(x => x[0] + ' ' + x[1][1]).join(', ') : ''))}
-        ${baris('WD Success', sbRp(d.suc[0]), d.suc[1] + ' trx')}
+        ${baris('WD Pending', sbRp(d.pend[0]), d.pend[1] + ' trx · fee ' + sbRp(d.pend[2]).slice(3) + (d.rinci.length ? ' · ' + d.rinci.map(x => x[0] + ' ' + x[1][1]).join(', ') : ''))}
+        ${baris('WD Success', sbRp(d.suc[0]), d.suc[1] + ' trx · fee ' + sbRp(d.suc[2]).slice(3))}
+        ${webHtml}
         <div style="display:flex;align-items:center;gap:8px;margin-top:10px"><small style="color:${sbErr ? '#f87171' : '#7d79a8'};flex:1">${sbErr ? '⚠ ' + sbErr + ' · angka terakhir ' + sbJam(d.t) : 'update ' + sbJam(d.t) + ' WIB · tiap 10 dtk'}</small>
-        <button data-sb="copy" style="border:0;border-radius:8px;padding:6px 10px;background:#7c3aed;color:#fff;font-weight:700;cursor:pointer;font-size:12px">⧉ Salin total</button></div>`
+        <button data-sb="copy" style="border:0;border-radius:8px;padding:6px 10px;background:#7c3aed;color:#fff;font-weight:700;cursor:pointer;font-size:12px">⧉ Salin WEB + nominal</button></div>`
       : `<div style="margin-top:8px;color:${sbErr ? '#f87171' : '#a9a5d1'}">${sbErr ? '⚠ ' + sbErr : 'Ngambil data…'}</div>`);
   }
   const sbTick = () => { if(!sbHal()){ sbRender(); return; } if(!sbEl) sbRender(); if(Date.now() - sbT > 10000) sbAmbil(); };
@@ -3418,6 +3453,21 @@ async function boStatus(idRaw, segar){
   if(BOST.size>1500){ [...BOST.keys()].slice(0,500).forEach(k=>BOST.delete(k)); }
   return x;
 }
+// v2.39.1: nama web dari banner kiri atas BO (mis. MEGA338) -> dipakai panel Settlement berjalan di tab qrishoki
+let namaWebC = {v:'', t:0};
+function namaWebBO(){
+  if(Date.now() - namaWebC.t < 30000) return namaWebC.v;
+  const ambil = el => { if(!el) return ''; const im = el.matches && el.matches('img') ? el : el.querySelector && el.querySelector('img');
+    return [(el.innerText || el.textContent || ''), im && (im.alt || im.title), el.title, el.getAttribute && el.getAttribute('aria-label')].filter(Boolean).join(' '); };
+  const token = t => { const m = String(t||'').toUpperCase().match(/\b[A-Z][A-Z0-9]*\d[A-Z0-9]*\b|\b[A-Z]{4,}\d*\b/g) || []; return m.find(x => /[A-Z]/.test(x) && /\d/.test(x)) || ''; };
+  let v = '';
+  const sel = ['.navbar-brand','.logo','.brand','.site-name','.main-header .logo','.sidebar-header','.navbar-header','header a[href="/"]','a[href="/"]'];
+  for(const q of sel){ const el = [...document.querySelectorAll(q)].find(e => !e.closest('#wdm-root') && e.getBoundingClientRect().top < 120 && e.getBoundingClientRect().left < 400); v = token(ambil(el)); if(v) break; }
+  if(!v){ for(const [x,y] of [[60,25],[120,25],[200,25],[60,45],[120,45]]){ let el = document.elementFromPoint(x,y); for(let i=0; el && i<4 && !v; i++, el = el.parentElement){ if(el.closest && el.closest('#wdm-root')) break; v = token(ambil(el)); } if(v) break; } }
+  if(!v) v = token(document.title);
+  namaWebC = {v, t:Date.now()};
+  return v;
+}
 function terbitBoStat(){
   const map={};
   [...BOST.entries()].sort((a,b)=>b[1].t-a[1].t).slice(0,600).forEach(([id,x])=>{ map[id]=x; });
@@ -3426,7 +3476,7 @@ function terbitBoStat(){
   const now=Date.now(), mode=cfg.refundOn?cfg.refundSrc:'off';
   try{ GM_setValue(K_BOSTAT+'@'+location.host, {t:now, origin:location.origin, mode, map}); }catch(e){}
   try{ GM_setValue(K_BOSTAT, {t:now, origin:location.origin, mode:'tab', map}); }catch(e){}   // format lama (tab qrishoki versi lama): selalu 'tab' biar feed nggak putus-nyambung
-  try{ const reg=GM_getValue(K_BOHOSTS, {})||{}; reg[location.host]={t:now, mode, jenis:/^\/transactions\//.test(location.pathname)?'GIGA':'UG'}; Object.keys(reg).forEach(h=>{ if(now-(reg[h].t||0)>864e5) delete reg[h]; }); GM_setValue(K_BOHOSTS, reg); }catch(e){}
+  try{ const reg=GM_getValue(K_BOHOSTS, {})||{}; reg[location.host]={t:now, mode, jenis:/^\/transactions\//.test(location.pathname)?'GIGA':'UG', nama:namaWebBO() || (reg[location.host] && reg[location.host].nama) || ''}; Object.keys(reg).forEach(h=>{ if(now-(reg[h].t||0)>864e5) delete reg[h]; }); GM_setValue(K_BOHOSTS, reg); }catch(e){}
 }
 // ID ini punya BO ini? UG = angka doang, GIGA = huruf+angka (06b0f…)
 const BO_GIGA = /^\/transactions\//.test(location.pathname);
