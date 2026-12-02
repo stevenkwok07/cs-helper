@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.60.1
+// @version      2.61.0
 // @description  Dashboard auto confirm / reject WD per gateway (jenis bank / e-wallet dibaca dari BO per web) & nominal + Refund Bridge + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal) + Balance Mutation Report qrishoki (Settlement hari ini, Gross / Nett bisa di-copy) + Selisih Deposit (qrishoki Success per paid date vs BO Transaction New Record Credit Confirm, keluarin ID + nominal + TID yang selisih) + Selisih Withdraw (qrishoki Withdraw Report Success, Total Amount vs BO Debit Confirm yang diproses Payment Gateway) + Cek Buku (Google Sheet semua tab sesuai rumus coin buku vs BO Transaction Summary per fund method + Withdraw + Promotion + Rebate, Credit Log ber-ID vs UP / CUT CREDIT, cek ID + nominal kalau nggak pas) + Coin Log (BO Credit Logs per hari 01:00:00 – 00:59:59 besoknya, download Excel + salin saldo akhir). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO
 // @author       You
 // @include      *instant_transaction*
@@ -1879,7 +1879,7 @@ root.innerHTML=`
       <div class="am-st" id="bm-st" style="margin:8px 0 0"></div>
     </div>
     <div class="pnl am">
-      <div class="ph"><div><h3>🧾 Settlement Qrishoki</h3><small>Deposit <b>Success</b> dari Deposit Report qrishoki, dihitung per sesi dari <b>Paid Date</b> (jam member selesai bayar, WIB) · S1 00:00–05:59 · S2 06:00–17:59 · S3 18:00–23:59</small></div><span class="grow"></span>
+      <div class="ph"><div><h3>🧾 Settlement Qrishoki</h3><small>Deposit <b>Success</b> dari Deposit Report qrishoki, dihitung per sesi dari <b>Paid Date</b> (jam member selesai bayar, WIB) · <b>Sesi 1</b> (settle 08:00) = kemarin 18:00 – 05:59 · <b>Sesi 2</b> (settle 20:00) = 06:00 – 17:59</small></div><span class="grow"></span>
         <button class="btn sm ghost" type="button" id="st-prev" title="Hari sebelumnya">‹</button>
         <input class="txt" type="date" id="st-tgl" style="width:150px">
         <button class="btn sm ghost" type="button" id="st-next" title="Hari berikutnya">›</button>
@@ -1890,9 +1890,9 @@ root.innerHTML=`
       <div class="am-st" id="st-st"></div>
       <div class="st-grid" id="st-grid"></div>
       <div class="st-bar">
-        <span class="hint" style="margin:0">Satu klik nyalin 8 angka sekaligus (Kotor S1, Bersih S1, Kotor S2, Bersih S2, Kotor S3, Bersih S3, Total kotor, Total bersih). Taruh kursor di kolom Kotor S1 di sheet lalu paste.</span>
+        <span class="hint" style="margin:0">Satu klik nyalin 6 angka sekaligus (Kotor Sesi 1, Bersih Sesi 1, Kotor Sesi 2, Bersih Sesi 2, Total kotor, Total bersih). Taruh kursor di kolom Kotor Sesi 1 di sheet lalu paste.</span>
         <span class="grow"></span>
-        <button class="btn sm" type="button" id="st-copy" disabled>⧉ Salin 8 kolom</button>
+        <button class="btn sm" type="button" id="st-copy" disabled>⧉ Salin 6 kolom</button>
       </div>
     </div>
   </section>
@@ -2357,12 +2357,12 @@ function stRender(){
     <div class="ln"><span>Bersih</span><b>${x?stRp(x.b):'-'}</b></div>
     <div class="ln kc"><span>Fee</span><b>${x?stRp(x.k-x.b):'-'}</b></div>
     <div class="ln kc"><span>Transaksi</span><b>${x?formatRibuan(x.n)||'0':'-'}</b></div>
-    ${x && x.n ? `<button class="btn sm ghost" type="button" data-stdl="${dl}" style="width:100%;margin-top:10px" title="Download semua transaksi ${dl==='all'?'3 sesi (1 sheet per sesi)':dl==='T1'?'Settlement 1 (Sesi 3 kemarin + Sesi 1)':'sesi ini'} ke Excel">⬇ Excel ${dl==='all'?'semua sesi':dl==='T1'?'Settlement 1':'sesi ' + dl.slice(1)}</button>` : ''}</div>`;
+    ${x && x.n ? `<button class="btn sm ghost" type="button" data-stdl="${dl}" style="width:100%;margin-top:10px" title="Download semua transaksi ${dl==='all'?'Sesi 1 + Sesi 2 (1 sheet per sesi)':'sesi ini'} ke Excel">⬇ Excel ${dl==='all'?'semua sesi':dl==='T1'?'sesi 1':'sesi 2'}</button>` : ''}</div>`;
   const kk = r ? stGeser(r.tgl, -1).slice(5).split('-').reverse().join('/') : 'kemarin', kn = r ? r.tgl.slice(5).split('-').reverse().join('/') : '';
-  g.innerHTML = ST_SESI.map(([s,,,jam]) => kartu('Sesi '+s.slice(1), jam + ' ' + (s === 'S3' ? kk : kn) + (r && r.sesi[s].ket ? ' · ' + r.sesi[s].ket : ''), r && r.sesi[s], false, s)).join('')
-    + kartu('Total', r ? r.tgl + ' · Sesi 3 ' + kk + ' + Sesi 1 + Sesi 2' + (r.lengkap ? '' : ' (berjalan)') : '', r && r.tot, true, 'all')
-    + kartu('Settlement 1 · jam 08:00', `Sesi 3 ${kk} (18:00–23:59) + Sesi 1 ${kn} (00:00–05:59)${r && r.set1.ket ? ' · ' + r.set1.ket : ''}`, r && r.set1, true, 'T1')
-    + kartu('Settlement 2 · jam 20:00', `Sesi 2 ${kn} (06:00–17:59)${r && r.set2.ket ? ' · ' + r.set2.ket : ''}`, r && r.set2, true, 'S2');
+  // v2.61.0: cuma 2 sesi settlement + Total. Sesi 1 (settle jam 08:00) = kemarin 18:00 – hari ini 05:59 · Sesi 2 (settle jam 20:00) = 06:00 – 17:59
+  g.innerHTML = kartu('Sesi 1 · settle jam 08:00', `${kk} 18:00 – ${kn} 05:59${r && r.set1.ket ? ' · ' + r.set1.ket : ''}`, r && r.set1, false, 'T1')
+    + kartu('Sesi 2 · settle jam 20:00', `${kn} 06:00 – 17:59${r && r.set2.ket ? ' · ' + r.set2.ket : ''}`, r && r.set2, false, 'S2')
+    + kartu('Total', r ? r.tgl + ' · Sesi 1 + Sesi 2' + (r.lengkap ? '' : ' (berjalan)') : '', r && r.tot, true, 'all');
   $('#st-copy').disabled = !r || !!r.jalan;
 }
 // tarik semua jam transaksi yang belum ada di simpanan. diam = jalan di belakang (nggak nyentuh tampilan)
@@ -2467,15 +2467,16 @@ async function stUnduh(pilih){
     const sesiDari = r => { const h = +r.pd.slice(11,13); return r.pd.slice(0,10) !== tgl ? 'S3' : h < 6 ? 'S1' : 'S2'; };
     const kolom = ['#', 'Paid Date', 'Transaction Date', 'Sesi', 'Member ID', 'Whitelabel TID (TID BO)', 'Transaction ID qrishoki', 'Kotor (Amount)', 'Fee', 'Bersih (Total Downline)', 'RRN', 'Payment Method', 'Settlement'];
     const sheet = (nama, list) => {
-      const baris = list.map((r, i) => [i + 1, r.pd, r.td, 'Sesi ' + sesiDari(r).slice(1), r.user, r.tid, r.ref, r.k, Math.round((r.k - r.b) * 100) / 100, r.b, r.rrn, r.pm, r.stl]);
+      const baris = list.map((r, i) => [i + 1, r.pd, r.td, sesiDari(r) === 'S2' ? 'Sesi 2' : 'Sesi 1', r.user, r.tid, r.ref, r.k, Math.round((r.k - r.b) * 100) / 100, r.b, r.rrn, r.pm, r.stl]);
       baris.push(['', '', '', '', '', '', 'Total:', list.reduce((a,r)=>a+r.k,0), Math.round(list.reduce((a,r)=>a+r.k-r.b,0)*100)/100, list.reduce((a,r)=>a+r.b,0), '', '', '']);
       return { nama, kolom, lebar:[7, 20, 20, 8, 18, 24, 40, 16, 12, 18, 16, 14, 20], uang:[7, 8, 9], baris };
     };
-    const sesiList = pilih === 'all' ? ['S3','S1','S2'] : pilih === 'T1' ? ['S3','S1'] : [pilih];
-    const sheets = sesiList.map(s => { const z = ST_SESI.find(x => x[0] === s); return sheet('Sesi ' + s.slice(1) + ' ' + (s === 'S3' ? kmrnX : tgl).slice(5) + ' (' + z[3].replace(/:/g,'.').replace(/\s/g,'') + ')', hari.filter(r => sesiDari(r) === s)); });
-    xlsxUnduh(xlsxBuat(sheets), 'settlement-qrishoki_' + tgl + '_' + (pilih === 'all' ? 'semua-sesi' : pilih === 'T1' ? 'settlement1' : 'sesi' + pilih.slice(1)) + '.xlsx');
+    const s1 = () => sheet('Sesi 1 (' + kmrnX.slice(5) + ' 18.00-' + tgl.slice(5) + ' 05.59)', hari.filter(r => sesiDari(r) !== 'S2'));
+    const s2 = () => sheet('Sesi 2 (' + tgl.slice(5) + ' 06.00-17.59)', hari.filter(r => sesiDari(r) === 'S2'));
+    const sheets = pilih === 'all' ? [s1(), s2()] : pilih === 'T1' ? [s1()] : [s2()];
+    xlsxUnduh(xlsxBuat(sheets), 'settlement-qrishoki_' + tgl + '_' + (pilih === 'all' ? 'semua-sesi' : pilih === 'T1' ? 'sesi1' : 'sesi2') + '.xlsx');
     const jml = sheets.reduce((a, sh) => a + sh.baris.length - 1, 0);
-    st.textContent = lama; toast(`⬇ Excel ${pilih === 'all' ? 'semua sesi' : pilih === 'T1' ? 'Settlement 1' : 'sesi ' + pilih.slice(1)} · ${formatRibuan(jml)||0} transaksi`);
+    st.textContent = lama; toast(`⬇ Excel ${pilih === 'all' ? 'semua sesi' : pilih === 'T1' ? 'sesi 1' : 'sesi 2'} · ${formatRibuan(jml)||0} transaksi`);
   } finally { stDetJalan = false; }
 }
 $('#st-grid').addEventListener('click', e => { const b = e.target.closest('[data-stdl]'); if(b) stUnduh(b.dataset.stdl); });
@@ -2490,9 +2491,8 @@ $('#st-go').addEventListener('click', () => stHitung());
 $('#st-copy').addEventListener('click', () => {
   const r = stHasil; if(!r) return;
   const v = [];
-  ST_SESI.forEach(([s]) => { v.push(Math.round(r.sesi[s].k), Math.round(r.sesi[s].b)); });
-  v.push(Math.round(r.tot.k), Math.round(r.tot.b));
-  salin(v.join('\t')); toast('8 kolom settlement ' + r.tgl + ' disalin' + (r.lengkap ? '' : ' (hari ini, belum lengkap)'));
+  [r.set1, r.set2, r.tot].forEach(x => v.push(Math.round(x.k), Math.round(x.b)));
+  salin(v.join('\t')); toast('6 kolom settlement ' + r.tgl + ' disalin' + (r.lengkap ? '' : ' (belum lengkap)'));
 });
 // v2.38.2: begitu halaman BO kebuka, data kemarin & hari ini disiapin di belakang -> buka menu Settlement langsung muncul.
 // Tiap 1 menit: kalau menu Settlement lagi kebuka & tanggalnya hari ini -> update di layar; kalau nggak -> cuma isi simpanan (tiap 10 menit).
