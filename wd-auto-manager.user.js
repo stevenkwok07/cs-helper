@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.38.0
+// @version      2.38.1
 // @description  Dashboard auto confirm / reject WD per gateway & nominal + Refund Bridge + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB, kotor/bersih, salin 8 kolom ke sheet). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO
 // @author       You
 // @include      *instant_transaction*
@@ -2045,56 +2045,77 @@ function stRender(){
     <div class="ln"><span>Bersih</span><b>${x?stRp(x.b):'-'}</b></div>
     <div class="ln kc"><span>Fee</span><b>${x?stRp(x.k-x.b):'-'}</b></div>
     <div class="ln kc"><span>Transaksi</span><b>${x?formatRibuan(x.n)||'0':'-'}</b></div></div>`;
-  g.innerHTML = ST_SESI.map(([s,,,jam]) => kartu('Sesi '+s.slice(1), jam, r && r.sesi[s])).join('') + kartu('Total', r ? r.tgl : '', r && r.tot, true);
-  $('#st-copy').disabled = !r || !r.lengkap;
+  g.innerHTML = ST_SESI.map(([s,,,jam]) => kartu('Sesi '+s.slice(1), jam + (r && r.sesi[s].ket ? ' · ' + r.sesi[s].ket : ''), r && r.sesi[s])).join('')
+    + kartu('Total', r ? r.tgl + (r.lengkap ? '' : ' · hari ini (berjalan)') : '', r && r.tot, true);
+  $('#st-copy').disabled = !r || !!r.jalan;
+}
+// v2.38.1: tiap Hitung / ganti tanggal = putaran baru (hasil putaran lama dibuang), angka langsung tampil per jam yang masuk
+let stRun = 0;
+function stRingkas(tgl, hasil, now){
+  const r = {tgl, sesi:{}, tot:{k:0,b:0,n:0}, lengkap: stAwalJam(tgl, 24) <= now};
+  ST_SESI.forEach(([s,a,z]) => {
+    const x = {k:0,b:0,n:0};
+    for(let h=a; h<z; h++){ const v = hasil[h]; if(v){ x.k += v[0]; x.b += v[1]; x.n += v[2]; } }
+    const mulai = stAwalJam(tgl, a), habis = stAwalJam(tgl, z);
+    x.ket = now < mulai ? 'belum mulai' : now < habis ? 'berjalan s/d ' + new Date(now + 7*3600e3).toISOString().slice(11,16) : '';
+    r.sesi[s] = x; r.tot.k += x.k; r.tot.b += x.b; r.tot.n += x.n;
+  });
+  return r;
 }
 async function stHitung(){
-  if(stJalan) return;
   const tgl = $('#st-tgl').value; if(!/^\d{4}-\d{2}-\d{2}$/.test(tgl)) return;
-  stJalan = true; $('#st-go').disabled = true; stHasil = null; stRender();
+  const id = ++stRun;
+  stJalan = true; stHasil = null;
   const t0 = Date.now(), now = Date.now(), cache = stCacheBaca(), jam = [], hasil = {};
   let dariCache = 0, selesai = 0, gagal = '';
   for(let h = 0; h < 24; h++){
-    if(stAwalJam(tgl, h) > now) continue;   // jam yang belum mulai
+    if(stAwalJam(tgl, h) > now) continue;   // jam yang belum mulai (hari ini)
     const key = tgl + '|' + String(h).padStart(2,'0');
     if(cache[key]){ hasil[h] = cache[key]; dariCache++; } else jam.push(h);
   }
   const st = $('#st-st'); st.style.color = '';
-  st.textContent = 'Narik Deposit Report… 0/' + jam.length + ' jam' + (dariCache ? ' (' + dariCache + ' dari simpanan)' : '');
-  await paralel(jam, 6, async h => {
-    if(appStop || gagal) return;
+  const tampil = () => {
+    if(appStop || id !== stRun) return;
+    stHasil = stRingkas(tgl, hasil, now); stHasil.jalan = selesai < jam.length; stRender();
+    if(stHasil.jalan) st.textContent = 'Narik Deposit Report ' + tgl + '… ' + selesai + '/' + jam.length + ' jam (angka nambah terus sampai selesai)' + (dariCache ? ' · ' + dariCache + ' jam dari simpanan' : '');
+  };
+  tampil();
+  await paralel(jam, 8, async h => {
+    if(appStop || id !== stRun || gagal) return;
     try{
-      const x = await stTarikJam(tgl, h); hasil[h] = x;
+      const x = await stTarikJam(tgl, h);
+      if(id !== stRun) return;
+      hasil[h] = x;
       if(stAwalJam(tgl, h) + 3600e3 + 30*60e3 < Date.now()) cache[tgl + '|' + String(h).padStart(2,'0')] = x;
     }catch(e){ gagal = e.message || 'error'; }
-    selesai++;
-    if(!appStop) st.textContent = 'Narik Deposit Report… ' + selesai + '/' + jam.length + ' jam' + (dariCache ? ' (' + dariCache + ' dari simpanan)' : '');
+    selesai++; tampil();
   });
-  if(appStop) return;
-  stCacheSimpan(cache);
-  stJalan = false; $('#st-go').disabled = false;
-  if(gagal){ st.style.color = '#f87171'; st.textContent = '⚠ Gagal: ' + gagal + ' (login qrishoki di Chrome ini, lalu Hitung lagi)'; return; }
-  const r = {tgl, sesi:{}, tot:{k:0,b:0,n:0}, lengkap: stAwalJam(tgl, 24) <= now};
-  ST_SESI.forEach(([s,a,z]) => { const x = {k:0,b:0,n:0}; for(let h=a; h<z; h++){ const v = hasil[h]; if(v){ x.k += v[0]; x.b += v[1]; x.n += v[2]; } } r.sesi[s] = x; r.tot.k += x.k; r.tot.b += x.b; r.tot.n += x.n; });
-  stHasil = r; stRender();
-  st.textContent = '✓ ' + formatRibuan(r.tot.n) + ' transaksi · ' + ((Date.now()-t0)/1000).toFixed(1) + ' detik · ' + jam.length + ' jam ditarik baru, ' + dariCache + ' dari simpanan' + (r.lengkap ? '' : ' · hari ini belum selesai (angka masih jalan)');
+  if(appStop || id !== stRun) return;
+  stCacheSimpan(Object.assign(stCacheBaca(), cache));
+  stJalan = false;
+  if(gagal){ stHasil = null; stRender(); st.style.color = '#f87171'; st.textContent = '⚠ Gagal: ' + gagal + ' (login qrishoki di Chrome ini, lalu Hitung lagi)'; return; }
+  selesai = jam.length; tampil();
+  const r = stHasil;
+  st.textContent = '✓ ' + tgl + ' · ' + formatRibuan(r.tot.n) + ' transaksi · ' + ((Date.now()-t0)/1000).toFixed(1) + ' detik · ' + jam.length + ' jam ditarik baru, ' + dariCache + ' dari simpanan' + (r.lengkap ? '' : ' · hari ini belum selesai, data s/d ' + new Date(now + 7*3600e3).toISOString().slice(11,16) + ' WIB (klik Hitung buat update)');
 }
-function stSetTgl(t){ $('#st-tgl').value = t; stHasil = null; stRender(); $('#st-st').textContent = ''; }
+function stSetTgl(t){ $('#st-tgl').value = t; }
 $('#st-tgl').value = stHariWIB(1);
 $('#st-prev').addEventListener('click', () => { stSetTgl(stGeser($('#st-tgl').value || stHariWIB(1), -1)); stHitung(); });
 $('#st-next').addEventListener('click', () => { const t = stGeser($('#st-tgl').value || stHariWIB(1), 1); if(t > stHariWIB(0)) return; stSetTgl(t); stHitung(); });
 $('#st-today').addEventListener('click', () => { stSetTgl(stHariWIB(0)); stHitung(); });
 $('#st-yday').addEventListener('click', () => { stSetTgl(stHariWIB(1)); stHitung(); });
-$('#st-tgl').addEventListener('change', () => { stHasil = null; stRender(); });
+$('#st-tgl').addEventListener('change', () => { const t = $('#st-tgl').value; if(t > stHariWIB(0)) $('#st-tgl').value = stHariWIB(0); stHitung(); });
 $('#st-go').addEventListener('click', stHitung);
 $('#st-copy').addEventListener('click', () => {
   const r = stHasil; if(!r) return;
   const v = [];
   ST_SESI.forEach(([s]) => { v.push(Math.round(r.sesi[s].k), Math.round(r.sesi[s].b)); });
   v.push(Math.round(r.tot.k), Math.round(r.tot.b));
-  salin(v.join('\t')); toast('8 kolom settlement ' + r.tgl + ' disalin');
+  salin(v.join('\t')); toast('8 kolom settlement ' + r.tgl + ' disalin' + (r.lengkap ? '' : ' (hari ini, belum lengkap)'));
 });
 stRender();
+// siapin data kemarin di belakang (jam yang udah lewat kesimpan), jadi buka menu Settlement langsung muncul
+setTimeout(() => { if(!appStop && !stJalan && !stHasil) stHitung(); }, 4000);
 
 // ===== NAVIGASI =====
 function bukaView(v){
@@ -2104,6 +2125,7 @@ function bukaView(v){
   if(v==='adjust'){ setTimeout(()=>{ const q=$('#adj-paste'); if(q && !ADJ_ROWS.length) q.focus(); }, 50); }
   if(v==='account'){ setTimeout(()=>{ const q=$('#am-q-user'); if(q && !am.id) q.focus(); }, 50); amIsiAgent(); }
   if(v==='settle' && !stHasil && !stJalan) stHitung();
+  if(v==='settle' && stHasil && stHasil.tgl === stHariWIB(0) && !stJalan) stHitung();   // hari ini: update tiap menu dibuka
 }
 root.querySelectorAll('.nav').forEach(n=>n.addEventListener('click',()=>bukaView(n.dataset.v)));
 root.querySelectorAll('.tab').forEach(t=>t.addEventListener('click',()=>bukaView(t.dataset.go)));
