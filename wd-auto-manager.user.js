@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.42.1
+// @version      2.42.2
 // @description  Dashboard auto confirm / reject WD per gateway & nominal + Refund Bridge + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO
 // @author       You
 // @include      *instant_transaction*
@@ -865,6 +865,8 @@ const KLAIM = new Set(), SELESAI = new Map();
 let manualJalan = false;
 const udahSelesai = k => { const t = SELESAI.get(k); if(t && Date.now() - t < 3*60e3) return true; if(t) SELESAI.delete(k); return false; };
 function klaim(r, lbl){
+  // v2.42.2: lagi jeda settlement -> confirm / reject auto yang udah kerencana di siklus ini langsung berhenti (manual & refund tetap jalan)
+  if(cfg.sbJeda && r.plan && r.plan.src!=='manual' && r.plan.src!=='refund'){ log('info', `Ditahan: ${lbl}`, 'auto dijeda buat settlement'); return false; }
   if(KLAIM.has(r.key)){ log('info', `Dilewati: ${lbl}`, 'lagi diproses jalur lain (auto / manual)'); return false; }
   if(udahSelesai(r.key)){ log('info', `Dilewati: ${lbl}`, 'barusan udah diproses'); return false; }
   KLAIM.add(r.key); return true;
@@ -2395,14 +2397,18 @@ $('#sb-copy').addEventListener('click', async () => {
   cfg.autoConfirm = false; cfg.autoReject = false; saveCfg(); renderToggle(); renderPending();
   log('info', 'Settlement: Auto Confirm & Auto Reject dimatiin sementara (saldo dikunci buat salin nominal)');
   try{
-    b.textContent = '⏳ Nunggu proses yang jalan…';
-    for(let i = 0; i < 120 && (isRunning || manualJalan) && !appStop; i++) await new Promise(r => setTimeout(r, 250));
+    const t0 = Date.now();
+    // v2.42.2: nggak nunggu satu siklus auto penuh lagi. Cukup nunggu request confirm / reject yang LAGI DIKIRIM (biasanya < 1 dtk);
+    // yang belum dikirim langsung ditahan (lihat klaim()).
+    b.textContent = '⏳ Nunggu WD yang lagi dikirim…';
+    for(let i = 0; i < 60 && KLAIM.size && !appStop; i++) await new Promise(r => setTimeout(r, 150));
     b.textContent = '⏳ Ambil angka terbaru…';
-    while(sbJalan && !appStop) await new Promise(r => setTimeout(r, 200));
-    sbT = 0; await sbAmbil(true);   // tarik penuh biar angka yang disalin pasti lengkap
+    while(sbJalan && !appStop) await new Promise(r => setTimeout(r, 100));
+    // data per WD udah segar (live tiap ±2 dtk) -> cukup saldo + 100 WD terbaru. Tarik penuh cuma kalau datanya belum ada / basi.
+    sbT = 0; await sbAmbil(!sbTFull || Date.now() - sbTFull > 60000);
     if(sbErr || !sbData) throw new Error(sbErr || 'data belum ada');
     sbTeks = (sbWeb().nama || 'WEB') + '\n' + sbFmt(sbData.bal + sbData.pend[0] + sbData.suc[0], ',');
-    await salin(sbTeks); toast('Disalin: ' + sbTeks.replace('\n', ' · '));
+    await salin(sbTeks); toast('Disalin (' + ((Date.now() - t0)/1000).toFixed(1) + ' dtk): ' + sbTeks.replace('\n', ' · '));
   }catch(e){ toast('Gagal ambil angka: ' + (e.message||e) + ' · auto tetap dimatiin, klik Selesai buat nyalain lagi'); }
   finally{ sbSibuk = false; sbRenderTombol(); }
 });
