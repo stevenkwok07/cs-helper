@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.42.2
+// @version      2.42.3
 // @description  Dashboard auto confirm / reject WD per gateway & nominal + Refund Bridge + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO
 // @author       You
 // @include      *instant_transaction*
@@ -676,11 +676,11 @@ function simpanDone(){ try{ localStorage.setItem(KEY_DONE, JSON.stringify(DONE))
 // 'chrome' : tab BO ngambil data qrishoki sendiri (mesin qrishoki di atas, cepat 1 dtk + lengkap 30 dtk)
 // 'tab'    : data dioper dari tab qrishoki yang kebuka (instan)
 // 'bridge' : cara lama lewat server lokal 127.0.0.1:8765
-function gmJson(url){
+function gmJson(url, tmo){
   return new Promise((res, rej)=>{
     if(typeof GM_xmlhttpRequest !== 'function') return rej(new Error('GM_xmlhttpRequest nggak ada — install ulang script'));
     GM_xmlhttpRequest({
-      method:'GET', url, timeout:20000, anonymous:false,
+      method:'GET', url, timeout:tmo||20000, anonymous:false,
       headers:{'Accept':'application/json', 'X-Requested-With':'XMLHttpRequest'},
       onload: r=>{
         if(r.status===401 || r.status===419 || /\/login/i.test(r.finalUrl||'')) return rej(new Error('belum login qrishoki di Chrome ini'));
@@ -2279,7 +2279,7 @@ setTimeout(async () => {
   if(!appStop && !stHasil && !stJalan) stHitung();
 }, 3000);
 const stLoop = setInterval(() => {
-  if(appStop || stJalan) return;
+  if(appStop || stJalan || sbSibuk) return;   // v2.42.3: lagi Salin settlement -> deposit nggak narik dulu (biar request Salin nggak antre)
   if(stMenuBuka() && $('#st-tgl').value === stHariWIB(0)) stHitung();
   else stHitung({diam:true, tgl:stHariWIB(0)}).catch(()=>{});   // jam terakhir hari ini selalu segar di simpanan
 }, 60000);
@@ -2307,10 +2307,15 @@ function sbMasuk(m, r){
   if(!sbLacak(st)){ m.delete(id); return; }
   const [a, fe] = sbAmt(r); m.set(id, [st, a, fe]);
 }
+// v2.42.3: request settlement dikasih batas waktu pendek + coba ulang 1x (kadang request qrishoki nyangkut puluhan detik)
+async function sbGet(url, tmo){
+  try{ return await gmJson(url, tmo); }
+  catch(e){ if(/timeout|nggak bisa dihubungi/.test(e.message)) return gmJson(url, tmo); throw e; }
+}
 async function sbList(q, maks){
   const out = [], lim = q.limit || 1000;
   for(let page = 1; page <= maks; page++){
-    const x = await gmJson(QH_API + '?' + new URLSearchParams(Object.assign({page:String(page), limit:String(lim)}, q.f)));
+    const x = await sbGet(QH_API + '?' + new URLSearchParams(Object.assign({page:String(page), limit:String(lim)}, q.f)), lim <= 100 ? 6000 : 15000);
     if(!x || !Array.isArray(x.data)) throw new Error('format WD report qrishoki berubah');
     out.push(...x.data);
     if(!(x.links && x.links.next) || x.data.length < lim) break;
@@ -2319,7 +2324,7 @@ async function sbList(q, maks){
 }
 const sbRange = () => qhIsoWIB(0, true) + ',' + new Date().toISOString();
 async function sbSaldo(){
-  const me = await gmJson(QH_HOST + '/api/employee/auth/me');
+  const me = await sbGet(QH_HOST + '/api/employee/auth/me', 6000);
   const bal = me && me.data && me.data.agent ? Number(me.data.agent.credit) : NaN;
   if(!isFinite(bal)) throw new Error('active balance qrishoki nggak kebaca');
   sbBal = bal; sbTBal = Date.now();
@@ -2363,7 +2368,11 @@ function sbRender(){
   }
   const st = $('#sb-st');
   if(sbErr){ st.style.color = '#f87171'; st.textContent = '⚠ ' + sbErr + ' (login qrishoki di Chrome ini)' + (d ? ' · angka terakhir ' + stJamWIB(d.t) + ' WIB' : ''); }
-  else if(d){ st.style.color = ''; st.textContent = '● live · update ' + new Date(d.t + 7*3600e3).toISOString().slice(11,19) + ' WIB · tiap ±2 dtk (cek penuh tiap 30 dtk)'; }
+  else if(d){
+    const umur = Math.round((Date.now() - d.t)/1000);
+    st.style.color = umur > 15 ? '#fbbf24' : '';
+    st.textContent = (umur > 15 ? '⚠ qrishoki lambat, data ' + umur + ' dtk lalu' : '● live') + ' · update ' + new Date(d.t + 7*3600e3).toISOString().slice(11,19) + ' WIB · tiap ±2 dtk (cek penuh tiap 30 dtk)';
+  }
 }
 $('#sb-ref').addEventListener('click', () => sbAmbil());
 // v2.40.1: Salin = Auto Confirm & Auto Reject DIMATIIN dulu (saldo qrishoki nggak jalan), nunggu proses yang lagi jalan selesai,
@@ -2426,7 +2435,12 @@ $('#sb-web-l').addEventListener('click', e => {
   i.addEventListener('blur', () => { if(i.isConnected) selesai(false); });
   i.title = 'Enter = simpan · kosong = otomatis dari banner BO';
 });
-const sbLoop = setInterval(() => { if(!appStop && !sbSibuk && stMenuBuka() && Date.now() - sbT > SB_FAST_MS - 500) sbAmbil(); }, 500);
+let sbRT = 0;
+const sbLoop = setInterval(() => {
+  if(appStop || sbSibuk || !stMenuBuka()) return;
+  if(Date.now() - sbT > SB_FAST_MS - 500) sbAmbil();
+  if(sbJalan && sbData && Date.now() - sbRT > 1000){ sbRT = Date.now(); sbRender(); }   // request nyangkut -> umur data tetap kelihatan
+}, 500);
 
 // ===== NAVIGASI =====
 function bukaView(v){
