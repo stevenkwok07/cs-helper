@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.48.1
+// @version      2.48.2
 // @description  Dashboard auto confirm / reject WD per gateway (jenis bank / e-wallet dibaca dari BO per web) & nominal + Refund Bridge + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal) + Balance Mutation Report qrishoki (Settlement hari ini, Gross / Nett bisa di-copy) + Selisih Deposit (qrishoki Success per paid date vs BO Transaction New Record Credit Confirm, keluarin ID + nominal + TID yang selisih). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO
 // @author       You
 // @include      *instant_transaction*
@@ -4238,7 +4238,8 @@ function slFee(list){
     if(!induk){ out.push(v); return; }
     induk.n += v.n; induk.g += v.g; induk.net += v.net; induk.fee += v.fee;
   });
-  out.forEach(o => { if(o.g) o.pct = Math.round(o.fee / o.g * 1e4) / 100; });  // persen ditampilin dari total grup
+  // v2.48.2: fee per trx di API udah dibulatkan (237,5 -> 238). Patokan sheet: FEE = Total trx × persen, UNSETTLED = Total trx − FEE (ada desimalnya)
+  out.forEach(o => { o.fee = o.g * o.pct / 100; o.net = o.g - o.fee; });
   return out.sort((a,b) => a.pct - b.pct);
 }
 function slBarisSheet(tgl, f){
