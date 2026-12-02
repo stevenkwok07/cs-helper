@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.47.1
+// @version      2.47.2
 // @description  Dashboard auto confirm / reject WD per gateway (jenis bank / e-wallet dibaca dari BO per web) & nominal + Refund Bridge + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal) + Balance Mutation Report qrishoki (Settlement hari ini, Gross / Nett bisa di-copy) + Selisih Deposit (qrishoki Success per paid date vs BO Transaction New Record Credit Confirm, keluarin ID + nominal + TID yang selisih). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO
 // @author       You
 // @include      *instant_transaction*
@@ -1895,7 +1895,7 @@ root.innerHTML=`
 
   <section class="view" data-view="selisih">
     <div class="pnl am">
-      <div class="ph"><div><h3>⚖️ Selisih Deposit</h3><small>Qrishoki Deposit Report <b>Success</b> (Transaction Date bulan ini · <b>Paid Date</b> = tanggal dipilih) vs BO <b>Transaction New Record</b> (Credit · Confirm · Show Promotion OFF · semua Bank + E-Wallet + QRISHOKI) · dicocokin per TID / Ref No, sisanya ID + nominal</small></div><span class="grow"></span>
+      <div class="ph"><div><h3>⚖️ Selisih Deposit</h3><small>Qrishoki Deposit Report <b>Success</b> (Transaction Date bulan ini · <b>Paid Date</b> = tanggal dipilih) vs BO <b>Transaction New Record</b> (Credit · Confirm · Show Promotion OFF · semua Bank + E-Wallet + QRISHOKI · Bank Details <b>Admin Deposit Transfer - QRISHOKI / QRISHOKI</b>) · dicocokin per TID / Ref No, sisanya ID + nominal</small></div><span class="grow"></span>
         <button class="btn sm ghost" type="button" id="sl-prev" title="Hari sebelumnya">‹</button>
         <input class="txt" type="date" id="sl-tgl" style="width:150px">
         <button class="btn sm ghost" type="button" id="sl-next" title="Hari berikutnya">›</button>
@@ -4108,6 +4108,7 @@ const susLoop=setInterval(async ()=>{
 // Biar cepat & nggak ngelag: dua-duanya ditarik per jam (24 potong) barengan, HTML BO dibaca pakai regex (nggak di-parse jadi DOM),
 // yang ditampilin cuma jumlah + total + baris yang selisih. Rentang full tanggal itu aja (00:00:00 – 23:59:59 WIB), 24 potong per jam.
 // Cocok: TID (whitelabel_transaction_id qrishoki = Transaction ID BO) -> Ref No (transaction_id qrishoki) -> ID member + nominal.
+const SL_BANK = 'admin deposit transfer - qrishoki / qrishoki';   // cuma Bank Details ini yang diambil dari BO
 const SL_PAR_QH = 8, SL_PAR_BO = 8;
 const SL_UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
 let slRun = 0, slHasil = null, slForm = null;
@@ -4164,6 +4165,8 @@ function slBacaBO(s, d, out){
   for(let k=0; k<pos.length; k++){
     const seg = s.slice(pos[k], k+1 < pos.length ? pos[k+1] : s.length);
     const tid = (seg.match(/>\s*(\d{5,})\s*<\/a>/)||[])[1]; if(!tid) continue;
+    const bd = seg.match(/<td class="text-center">\s*<div>([\s\S]*?)<\/div>/);      // kolom Bank Details
+    if(!bd || bd[1].replace(/<[^>]+>/g,' ').replace(/\s+/g,' ').trim().toLowerCase() !== SL_BANK) continue;
     const um = seg.match(/member_details\/\d+[^>]*>([\s\S]*?)<\/a>/);
     const user = um ? um[1].replace(/<[^>]+>/g,' ').trim().split(/\s+/).pop() : '';
     const cr = seg.match(/class="amount_font"[^>]*data-sort="([\d.]+)"/);   // kolom Credit
@@ -4222,7 +4225,7 @@ function slRender(){
   if(!r){ g.innerHTML = ''; h.innerHTML = ''; return; }
   const nS = r.qhSaja.length + r.boSaja.length + r.beda.length;
   g.innerHTML = kartu('Qrishoki', 'Deposit Report · Success · paid ' + r.tgl, r.qhN, r.qhT)
-    + kartu('BO', 'Transaction New Record · Credit · Confirm', r.boN, r.boT)
+    + kartu('BO', 'Credit · Confirm · Admin Deposit Transfer - QRISHOKI / QRISHOKI', r.boN, r.boT)
     + `<div class="st-c tot"><h4>Selisih</h4><small>Qrishoki − BO</small>
       <div class="ln"><span>Transaksi</span><b>${formatRibuan(nS)||'0'}</b></div>
       <div class="ln"><span>Total</span><b>${r.qhT-r.boT<0?'-':''}${stRp(Math.abs(r.qhT-r.boT))}</b></div></div>`
