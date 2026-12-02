@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.41.2
+// @version      2.42.0
 // @description  Dashboard auto confirm / reject WD per gateway & nominal + Refund Bridge + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO
 // @author       You
 // @include      *instant_transaction*
@@ -859,6 +859,17 @@ async function paralel(list, n, fn){
 }
 const PARALEL_CONFIRM = 4, PARALEL_REJECT = 3;
 let lagiKlik = false;
+// v2.42.0: manual (Confirm / Reject Terpilih, Confirm >= 2jt) boleh jalan BARENGAN sama siklus auto.
+// Pengaman dobel: tiap WD dikunci (KLAIM) selama diproses, dan WD yang udah sukses (SELESAI, 3 menit) nggak diproses lagi dari jalur mana pun.
+const KLAIM = new Set(), SELESAI = new Map();
+let manualJalan = false;
+const udahSelesai = k => { const t = SELESAI.get(k); if(t && Date.now() - t < 3*60e3) return true; if(t) SELESAI.delete(k); return false; };
+function klaim(r, lbl){
+  if(KLAIM.has(r.key)){ log('info', `Dilewati: ${lbl}`, 'lagi diproses jalur lain (auto / manual)'); return false; }
+  if(udahSelesai(r.key)){ log('info', `Dilewati: ${lbl}`, 'barusan udah diproses'); return false; }
+  KLAIM.add(r.key); return true;
+}
+const lepas = r => KLAIM.delete(r.key);
 
 // Penanda "udah diproses" dipisah per aksi ('confirm:<key>' / 'reject:<key>'),
 // jadi WD yang barusan di-confirm tetap bisa langsung di-reject kalau balik sebagai refund.
@@ -2385,7 +2396,7 @@ $('#sb-copy').addEventListener('click', async () => {
   log('info', 'Settlement: Auto Confirm & Auto Reject dimatiin sementara (saldo dikunci buat salin nominal)');
   try{
     b.textContent = '⏳ Nunggu proses yang jalan…';
-    for(let i = 0; i < 120 && isRunning && !appStop; i++) await new Promise(r => setTimeout(r, 250));
+    for(let i = 0; i < 120 && (isRunning || manualJalan) && !appStop; i++) await new Promise(r => setTimeout(r, 250));
     b.textContent = '⏳ Ambil angka terbaru…';
     while(sbJalan && !appStop) await new Promise(r => setTimeout(r, 200));
     sbT = 0; await sbAmbil(true);   // tarik penuh biar angka yang disalin pasti lengkap
@@ -4597,13 +4608,17 @@ const tickNext = setInterval(()=>{
   else if(isRunning) el.textContent='memproses…';
   else if(nextAt){ const s=Math.max(0,Math.ceil((nextAt-Date.now())/1000)); el.textContent='Search '+s+'s · real-time'; }
 }, 1000);
-function setBusy(b){ ['#w-proc','#w-sel-c','#w-sel-r','#w-big-c'].forEach(id=>$(id).classList.toggle('busy', b)); }
+// v2.42.0: auto lagi jalan cuma ngunci tombol "Proses sekarang"; tombol manual cuma kekunci selama manual sendiri jalan
+function setBusy(b){ ['#w-proc'].forEach(id=>$(id).classList.toggle('busy', b)); }
+function setBusyManual(b){ ['#w-sel-c','#w-sel-r','#w-big-c'].forEach(id=>$(id).classList.toggle('busy', b)); }
 
 let lagiRefresh=false, KEY_DIKENAL=new Set();
 // cari=true -> klik Search BO dulu; cari=false -> cuma baca tabel yang ada sekarang (dipakai proses real-time)
 async function refreshData(cari=true){
   if(appStop) return;
   if(cari){
+    // v2.42.0: jalur lain lagi klik tombol Confirm di tabel BO -> tunggu selesai dulu sebelum Search (biar tabel nggak reload di tengah klik)
+    for(let i=0; lagiKlik && i<300 && !appStop; i++) await sleep(200);
     lagiRefresh=true;
     try{ await refreshTabelBO(); } finally { setTimeout(()=>{ lagiRefresh=false; }, 300); }
   }
@@ -4654,6 +4669,8 @@ async function doReject(rej, stopped){
       log('info',`Dilewati: ${lbl}`,'DOUBLE CONFIRM — cuma boleh di-reject kalau REFUND');
       return;
     }
+    if(!klaim(r, lbl)) return;
+    try{
     SUDAH.set('reject:'+r.key, Date.now());
     if(!r.rejectUrl){ log('err',`Reject gagal: ${lbl}`,'tombol reject nggak ada di baris'); tandaGagal(r); return; }
     // refund auto: cek ulang ke bridge detik ini, masih refund nggak
@@ -4665,7 +4682,7 @@ async function doReject(rej, stopped){
     let h;
     try{ h=await rejectSatu(r.rejectUrl, r.plan.alasan); }catch(e){ h={ok:false, pesan:e.message}; }
     if(h.ok){
-      DITOLAK.set(r.key, Date.now());
+      DITOLAK.set(r.key, Date.now()); SELESAI.set(r.key, Date.now());
       tambahStat('r',1); log('rej',`Reject: ${lbl}`,'Alasan: '+r.plan.alasan);
       if(r.refund || r.plan.src==='refund'){ DONE[normTid(r.trx)]=Date.now(); simpanDone(); }
     }
@@ -4674,6 +4691,7 @@ async function doReject(rej, stopped){
       tandaGagal(r);
       if(/sesi BO habis/.test(h.pesan)) habis=true;
     }
+    } finally { lepas(r); }
   });
   if(habis){ matikan('Sesi BO habis. Login ulang lalu Start lagi.'); return false; }
   return true;
@@ -4699,31 +4717,39 @@ async function doConfirm(con, stopped){
   let habis=false;
   await paralel(conTombol.filter(c=>c.cPay!=null), PARALEL_CONFIRM, async c=>{
     if(stopped() || habis) return;
-    SUDAH.set('confirm:'+c.key, Date.now());
     const lbl=`${c.user} (${c.gw||'-'}) – Rp ${formatRibuan(c.nominal||0)}`;
+    if(!klaim(c, lbl)) return;
+    try{
+    SUDAH.set('confirm:'+c.key, Date.now());
     let h;
     try{ h=await confirmSatuReq(c); }catch(e){ h={ok:false, pesan:e.message}; }
-    if(h.ok){ tambahStat('c',1); log('ok',`Confirm: ${lbl}`, h.pesan); }
-    else if(h.ok===null) log('info',`Confirm (cek BO): ${lbl}`, h.pesan);
+    if(h.ok){ SELESAI.set(c.key, Date.now()); tambahStat('c',1); log('ok',`Confirm: ${lbl}`, h.pesan); }
+    else if(h.ok===null){ SELESAI.set(c.key, Date.now()); log('info',`Confirm (cek BO): ${lbl}`, h.pesan); }
     else if(h.hilang) log('info',`Dilewati: ${lbl}`, h.pesan);
     else { log('err',`Confirm gagal: ${lbl}`, h.pesan||'gagal'); tandaGagal(c); if(/sesi BO habis/.test(h.pesan)) habis=true; }
+    } finally { lepas(c); }
   });
   if(habis){ matikan('Sesi BO habis. Login ulang lalu Start lagi.'); return false; }
   // 2) BO lain (tombol tanpa data PG): cara lama, klik tombol satu-satu
   const conKlik=conTombol.filter(c=>c.cPay==null);
+  // cara klik pakai tabel & popup BO -> cuma 1 jalur yang boleh klik dalam satu waktu (auto / manual gantian)
+  if(conKlik.length){ for(let i=0; lagiKlik && i<600 && !stopped(); i++) await sleep(200); }
   lagiKlik = conKlik.length>0;   // cara klik butuh tabel diam -> Search ditahan dulu
   try{
   for(let i=0;i<conKlik.length;i++){
     if(stopped()) return false;
     const c=conKlik[i];
-    SUDAH.set('confirm:'+c.key, Date.now());
     const lbl=`${c.user} (${c.gw||'-'}) – Rp ${formatRibuan(c.nominal||0)}`;
+    if(!klaim(c, lbl)) continue;
+    try{
+    SUDAH.set('confirm:'+c.key, Date.now());
     let h;
     try{ h=await confirmLewatTombol(c.key); }catch(e){ h={ok:false, pesan:e.message}; }
-    if(h.ok){ tambahStat('c',1); log('ok',`Confirm: ${lbl}`, h.pesan); }
-    else if(h.ok===null) log('info',`Confirm (cek BO): ${lbl}`, h.pesan);   // status nggak jelas -> jangan dicoba ulang
+    if(h.ok){ SELESAI.set(c.key, Date.now()); tambahStat('c',1); log('ok',`Confirm: ${lbl}`, h.pesan); }
+    else if(h.ok===null){ SELESAI.set(c.key, Date.now()); log('info',`Confirm (cek BO): ${lbl}`, h.pesan); }   // status nggak jelas -> jangan dicoba ulang
     else if(h.hilang) log('info',`Dilewati: ${lbl}`, h.pesan);
     else { log('err',`Confirm gagal: ${lbl}`, h.pesan||'gagal'); tandaGagal(c); }
+    } finally { lepas(c); }
     // tabel BO bisa ke-refresh setelah confirm -> baca ulang (cepat) biar tombol berikutnya masih valid
     if(i<conKlik.length-1){ await sleep(300); ROWS=scan(); tandaiRefund(); }
   }
@@ -4737,12 +4763,15 @@ async function doConfirm(con, stopped){
     if(!c.pgw || c.pgw==='0'){ log('info',`Dilewati: ${c.user} – Rp ${formatRibuan(c.nominal||0)}`,'nggak ada PG, dibiarkan pending (anti manual)'); return; }
     (grup[c.pgw]=grup[c.pgw]||[]).push(c);
   });
-  for(const [pg, list] of Object.entries(grup)){
+  for(const [pg, list0] of Object.entries(grup)){
     if(stopped()) return false;
+    const list=list0.filter(c=>klaim(c, `${c.user} (${c.gw||'-'}) – Rp ${formatRibuan(c.nominal||0)}`));
+    if(!list.length) continue;
     list.forEach(c=>SUDAH.set('confirm:'+c.key, Date.now()));
     try{
       const h=await confirmBanyak(list);
       if(h.ok){
+        list.forEach(c=>SELESAI.set(c.key, Date.now()));
         tambahStat('c',list.length);
         list.forEach(c=>log('ok',`Confirm via PG ${pg}: ${c.user} (${c.gw||'-'}) – Rp ${formatRibuan(c.nominal||0)}`));
         if(h.pesan) log('info','BO: '+h.pesan);
@@ -4750,8 +4779,9 @@ async function doConfirm(con, stopped){
     }catch(e){
       log('err',`Confirm via PG ${pg} gagal`, e.message);
       list.forEach(c=>tandaGagal(c));
-      if(/sesi BO habis/.test(e.message)){ matikan('Sesi BO habis. Login ulang lalu Start lagi.'); return false; }
+      if(/sesi BO habis/.test(e.message)){ list.forEach(lepas); matikan('Sesi BO habis. Login ulang lalu Start lagi.'); return false; }
     }
+    finally{ list.forEach(lepas); }
   }
   return true;
 }
@@ -4786,7 +4816,7 @@ async function jalankan(force, cuma, cari=true){
 
 // ===== PROSES MANUAL (baris yang dicentang) =====
 async function prosesManual(aksi){
-  if(isRunning){ toast('Lagi memproses, tunggu sebentar'); return; }
+  if(manualJalan){ toast('Proses manual sebelumnya masih jalan, tunggu sebentar'); return; }
   const keys=new Set(PILIH);
   const awal=ROWS.filter(r=>keys.has(r.key));
   if(!awal.length){ toast('Centang dulu WD yang mau diproses'); return; }
@@ -4808,11 +4838,15 @@ async function prosesManual(aksi){
     if(!PW.confirm(`Reject ${awal.length} WD (total Rp ${formatRibuan(tot)||0}) pakai alasan:\n${alasan}?`+warn)) return;
   }
 
-  isRunning=true;
-  const myId=runId, stopped=()=>myId!==runId;
-  setBusy(true);
+  manualJalan=true;
+  const myId=runId, stopped=()=>myId!==runId || appStop;
+  setBusyManual(true);
+  const barengAuto=isRunning;
+  if(barengAuto) log('info','Manual jalan barengan sama auto','WD yang lagi diproses auto otomatis dilewati');
   try{
-    await refreshData();   // baca ulang tabel biar data paling baru
+    // auto lagi jalan -> jangan klik Search (bisa tabrakan), cukup baca tabel yang ada sekarang
+    if(barengAuto || isRunning){ ROWS=scan(); tandaiRefund(); }
+    else await refreshData();   // baca ulang tabel biar data paling baru
     if(stopped()) return;
     const fresh=ROWS.filter(r=>keys.has(r.key));
     const hilang=keys.size-fresh.length;
@@ -4834,17 +4868,16 @@ async function prosesManual(aksi){
       if(list.length){ log('scan',`Manual: reject ${list.length} WD`); await doReject(list, stopped); }
     }
     PILIH.clear();
-    if(!stopped()) await refreshData();
+    if(!stopped()){ if(isRunning) adaPerubahan=true; else await refreshData(); }
   } finally {
-    if(myId===runId) isRunning=false;
-    setBusy(false);
+    manualJalan=false;
+    setBusyManual(false);
     renderPending();
-    if(scriptActive && myId===runId) nextAt=Date.now()+cfg.interval*1000;
   }
 }
 $('#w-sel-c').addEventListener('click', ()=>prosesManual('confirm'));
 $('#w-big-c').addEventListener('click', ()=>{
-  if(isRunning){ toast('Lagi memproses, tunggu sebentar'); return; }
+  if(manualJalan){ toast('Proses manual sebelumnya masih jalan, tunggu sebentar'); return; }
   const list=kandidatBesar();
   if(!list.length){ toast('Nggak ada WD ≥ 2 juta yang bisa di-confirm'); return; }
   PILIH.clear(); list.forEach(r=>PILIH.add(r.key)); renderPending();
@@ -4967,7 +5000,7 @@ env.refreshUpd = ()=>{
 };
 $('#w-upd').addEventListener('click', ()=>env.updClick());
 // dipakai UPDATER: lagi sibuk? (update ditunda sampai proses selesai biar nggak kepotong di tengah)
-env.sibuk = ()=> isRunning || adj.busy || am.running || am.loading || am.csBusy;
+env.sibuk = ()=> isRunning || manualJalan || adj.busy || am.running || am.loading || am.csBusy;
 env.lagiRunning = ()=> scriptActive;
 env.toast = t=>toast(t);
 env.log = (...a)=>log(...a);
