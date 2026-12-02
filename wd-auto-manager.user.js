@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.58.0
+// @version      2.59.0
 // @description  Dashboard auto confirm / reject WD per gateway (jenis bank / e-wallet dibaca dari BO per web) & nominal + Refund Bridge + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal) + Balance Mutation Report qrishoki (Settlement hari ini, Gross / Nett bisa di-copy) + Selisih Deposit (qrishoki Success per paid date vs BO Transaction New Record Credit Confirm, keluarin ID + nominal + TID yang selisih) + Selisih Withdraw (qrishoki Withdraw Report Success, Total Amount vs BO Debit Confirm yang diproses Payment Gateway) + Cek Buku (Google Sheet semua tab sesuai rumus coin buku vs BO Transaction Summary per fund method + Withdraw + Promotion + Rebate, Credit Log ber-ID vs UP / CUT CREDIT, cek ID + nominal kalau nggak pas) + Coin Log (BO Credit Logs per hari 01:00:00 – 00:59:59 besoknya, download Excel + salin saldo akhir). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO
 // @author       You
 // @include      *instant_transaction*
@@ -1946,7 +1946,8 @@ root.innerHTML=`
         <button class="btn sm ghost" type="button" id="bk-yday">Kemarin</button>
         <button class="btn sm" type="button" id="bk-go">📒 Cek Buku</button>
       </div>
-      <div style="display:flex;gap:8px;align-items:center;margin:0 0 8px"><input class="txt" id="bk-link" placeholder="Link Google Sheet buku web ini (https://docs.google.com/spreadsheets/d/…)" style="flex:1"><button class="btn sm ghost" type="button" id="bk-save">💾 Simpan link</button><button class="btn sm ghost" type="button" id="bk-sa-btn" title="Akun robot Google (service account) buat profile Chrome yang nggak login Google">🔑 Akun robot</button></div>
+      <div style="display:flex;gap:8px;align-items:center;margin:0 0 8px"><input class="txt" id="bk-link" placeholder="Link Google Sheet buku web ini (https://docs.google.com/spreadsheets/d/…)" style="flex:1"><button class="btn sm ghost" type="button" id="bk-save">💾 Simpan link</button><button class="btn sm ghost" type="button" id="bk-file-btn" title="Pakai file buku .xlsx (File → Download → Microsoft Excel) — nggak perlu login Google">📂 Buka file buku</button><input type="file" id="bk-file" accept=".xlsx" style="display:none"><button class="btn sm ghost" type="button" id="bk-sa-btn" title="Akun robot Google (service account) buat profile Chrome yang nggak login Google">🔑 Akun robot</button></div>
+      <div id="bk-file-info" class="hint" style="display:none;margin:0 0 8px"></div>
       <div id="bk-sa" style="display:none;margin:0 0 8px;padding:10px;border:1px solid #2a2550;border-radius:10px">
         <div class="hint" style="margin:0 0 6px">Paste <b>isi file kunci .json</b> service account. Disimpan di browser PC ini aja (semua web). Buku harus di-<b>Bagikan</b> ke email robot sebagai <b>Viewer</b>. Kosongin + Simpan = balik pakai login Google Chrome.</div>
         <textarea class="txt" id="bk-sa-json" rows="3" style="width:100%;font-family:Consolas,monospace;font-size:11px" placeholder='{"type": "service_account", "client_email": "…", "private_key": "-----BEGIN PRIVATE KEY-----…"}'></textarea>
@@ -4864,7 +4865,7 @@ const BK_ALIAS = {'QRIS HOKI':'QRISHOKI','QHOKI':'QRISHOKI','QRIS ANDA':'QRISAND
 //   ADJUSTMENT DEPOSIT / WITHDRAW manual = Manual Adjustment (Adj Deposit / Adj Withdraw)
 // Yang tipenya DI LUAR daftar ini (dan ada ID) = calon selisih coin.
 const BK_CL_BIASA = /^(deposit|qrishoki withdraw confirmed|promotion|reach to|cashrebate|adjustment deposit|adjustment withdraw(al)?|withdraw)$/i;
-let bkHasil = null, bkRun = 0;
+let bkHasil = null, bkRun = 0, bkFile = null;   // bkFile = {nama, wb, t} dari 📂 Buka file buku
 const BK_TOL = 5;   // toleransi pembulatan coin (rebate BO pakai sen, buku dibulatkan)
 const bkLinkBaca = () => { try{ return (GM_getValue(BK_KEY, {}) || {})[location.host] || ''; }catch(e){ return ''; } };
 const bkLinkSimpan = v => { try{ const m = GM_getValue(BK_KEY, {}) || {}; if(v) m[location.host] = v; else delete m[location.host]; GM_setValue(BK_KEY, m); }catch(e){} };
@@ -5247,14 +5248,15 @@ async function bkHitung(){
   const tgl = $('#bk-tgl').value, st = $('#bk-st');
   if(!/^\d{4}-\d{2}-\d{2}$/.test(tgl)) return;
   const sid = bkSheetId(($('#bk-link').value || '').trim());
-  if(!sid){ st.style.color = '#f87171'; st.textContent = '⚠ Paste link Google Sheet buku dulu (https://docs.google.com/spreadsheets/d/…), lalu Simpan'; return; }
+  if(!sid && !bkFile){ st.style.color = '#f87171'; st.textContent = '⚠ Paste link Google Sheet buku dulu (https://docs.google.com/spreadsheets/d/…), lalu Simpan'; return; }
   const id = ++bkRun, aktif = () => !appStop && id === bkRun, t0 = Date.now();
   bkHasil = null; bkRender(); $('#bk-go').disabled = true; st.style.color = '';
   try{
     st.textContent = '⏳ Download buku + BO Transaction Summary + Credit Log ' + tgl + ' (barengan)…';
     const pCl = bkCreditLog(tgl).catch(e => e);
     const sa = bkSaBaca();   // ada kunci robot -> baca lewat Sheets API (nggak perlu login Google di profile ini)
-    const [wb, sum] = await Promise.all([sa ? bkWorkbookSA(sid, sa) : bkUnduh('https://docs.google.com/spreadsheets/d/' + sid + '/export?format=xlsx').then(bkWorkbook), bkSummary(tgl)]);
+    // v2.59.0: file .xlsx yang dibuka manual didahulukan (nggak perlu login Google / robot)
+    const [wb, sum] = await Promise.all([bkFile ? Promise.resolve(bkFile.wb) : sa ? bkWorkbookSA(sid, sa) : bkUnduh('https://docs.google.com/spreadsheets/d/' + sid + '/export?format=xlsx').then(bkWorkbook), bkSummary(tgl)]);
     if(!aktif()) return;
     const B = bkBaca(wb, tgl), T = sum.tot;
     const r = {tgl, dep:[]};
@@ -5327,6 +5329,25 @@ async function bkHitung(){
   }finally{ if(id === bkRun) $('#bk-go').disabled = false; }
 }
 $('#bk-link').value = bkLinkBaca();
+const bkFileInfo = () => {
+  const el = $('#bk-file-info');
+  if(!bkFile){ el.style.display = 'none'; $('#bk-file-btn').textContent = '📂 Buka file buku'; return; }
+  el.style.display = '';
+  el.innerHTML = `📂 Pakai file <b>${slEsc(bkFile.nama)}</b> (dibuka ${slEsc(stJamWIB(bkFile.t))} WIB · ${Object.keys(bkFile.wb.tabs).length} tab) — link / akun robot nggak dipakai selama file ini kebuka. Data = isi file pas di-download. <button class="btn sm ghost" type="button" id="bk-file-x" style="padding:0 8px">✕ Tutup file</button>`;
+  $('#bk-file-btn').textContent = '📂 Ganti file';
+};
+$('#bk-file-btn').addEventListener('click', () => { $('#bk-file').value = ''; $('#bk-file').click(); });
+$('#bk-file').addEventListener('change', async e => {
+  const f = e.target.files && e.target.files[0]; if(!f) return;
+  const st = $('#bk-st'); st.style.color = ''; st.textContent = '⏳ Baca file ' + f.name + '…';
+  try{
+    const wb = await bkWorkbook(await f.arrayBuffer());
+    if(!wb.tabs['COIN HISTORY']) throw new Error('tab COIN HISTORY nggak ada — bener file bukunya? (Download pakai Microsoft Excel .xlsx)');
+    bkFile = {nama:f.name, wb, t:Date.now()}; bkFileInfo();
+    st.textContent = '✓ File ' + f.name + ' kebaca — pilih tanggal lalu klik Cek Buku';
+  }catch(err){ st.style.color = '#f87171'; st.textContent = '⚠ File nggak kebaca: ' + err.message; }
+});
+$('#bk-file-info').addEventListener('click', e => { if(e.target.closest('#bk-file-x')){ bkFile = null; bkFileInfo(); toast('File buku ditutup — balik pakai link'); } });
 const bkSaInfo = () => { const sa = bkSaBaca(); $('#bk-sa-info').innerHTML = sa ? '🔑 Aktif: <b>' + slEsc(sa.client_email) + '</b> (share buku ke email ini)' : 'Belum ada kunci — pakai login Google di Chrome ini'; $('#bk-sa-btn').textContent = sa ? '🔑 Akun robot ✓' : '🔑 Akun robot'; };
 bkSaInfo();
 $('#bk-sa-btn').addEventListener('click', () => { const b = $('#bk-sa'); b.style.display = b.style.display === 'none' ? '' : 'none'; });
