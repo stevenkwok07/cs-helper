@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.40.0
+// @version      2.40.1
 // @description  Dashboard auto confirm / reject WD per gateway & nominal + Refund Bridge + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO
 // @author       You
 // @include      *instant_transaction*
@@ -432,6 +432,8 @@ function loadCfg(){
         if(OPSI_BO.includes(o.remark)) cfg.remark=o.remark;
       }
     }
+    // v2.40.1: jeda settlement (Auto Confirm / Reject dimatiin sementara) tetap kebawa walau halaman di-refresh
+    if(s && s.sbJeda && typeof s.sbJeda==='object' && s.sbJeda.t) cfg.sbJeda={c:!!s.sbJeda.c, r:!!s.sbJeda.r, t:+s.sbJeda.t};
   }catch(e){ console.warn('[WDM] gagal muat settings', e); }
   ['remark','doubleRemark','refundRemark','manualRemark'].forEach(k=>{ if(!cfg[k] || typeof cfg[k]!=='string') cfg[k]=DEF[k]; });
   cfg.interval = Math.max(5, Math.min(300, parseInt(cfg.interval)||5));
@@ -1766,6 +1768,7 @@ root.innerHTML=`
     <div class="pnl am" style="margin-bottom:12px">
       <div class="ph"><div><h3>⚡ Settlement berjalan</h3><small>Active balance qrishoki + WD <b>Pending</b> + WD <b>Success</b> (Amount, udah termasuk Downline Fee) · WD hari ini 00:00 WIB – sekarang · update tiap 10 detik selama menu ini kebuka</small></div><span class="grow"></span>
         <button class="btn sm ghost" type="button" id="sb-ref">⟳ Update</button>
+        <button class="btn sm ghost" type="button" id="sb-copy2" style="display:none">⧉ Salin lagi</button>
         <button class="btn sm" type="button" id="sb-copy" disabled>⧉ Salin WEB + nominal</button>
       </div>
       <div class="sb-wrap">
@@ -1776,6 +1779,7 @@ root.innerHTML=`
         <div class="st-c"><h4>WD Success</h4><small id="sb-suc-s">-</small><div class="ln"><span></span><b id="sb-suc">-</b></div></div>
       </div>
       <div class="am-st" id="sb-st" style="margin:8px 0 0"></div>
+      <div id="sb-pause" style="display:none;margin-top:8px;padding:10px 12px;border:1px solid #ef4444;border-radius:10px;background:#2a0f14;color:#fecaca;font-weight:600"></div>
     </div>
     <div class="pnl am">
       <div class="ph"><div><h3>🧾 Settlement Qrishoki</h3><small>Deposit <b>Success</b> dari Deposit Report qrishoki, dihitung per sesi dari <b>Paid Date</b> (jam member selesai bayar, WIB) · S1 00:00–05:59 · S2 06:00–17:59 · S3 18:00–23:59</small></div><span class="grow"></span>
@@ -2306,7 +2310,7 @@ async function sbAmbil(){
 function sbRender(){
   const d = sbData, w = sbWeb();
   if(!$('#sb-web-l').querySelector('input')) $('#sb-web').textContent = (w.nama || '⚠ belum kebaca, klik buat isi') + (w.manual ? ' (manual)' : '');
-  $('#sb-copy').disabled = !d;
+  sbRenderTombol();
   if(d){
     $('#sb-total').textContent = 'Rp ' + sbFmt(d.bal + d.pend[0] + d.suc[0]);
     $('#sb-bal').textContent = 'Rp ' + sbFmt(d.bal);
@@ -2318,11 +2322,51 @@ function sbRender(){
   else if(d){ st.style.color = ''; st.textContent = '✓ update ' + new Date(d.t + 7*3600e3).toISOString().slice(11,19) + ' WIB'; }
 }
 $('#sb-ref').addEventListener('click', () => sbAmbil());
-$('#sb-copy').addEventListener('click', () => {
-  if(!sbData) return;
-  const t = (sbWeb().nama || 'WEB') + '\n' + sbFmt(sbData.bal + sbData.pend[0] + sbData.suc[0], ',');
-  salin(t); toast('Disalin: ' + t.replace('\n', ' · '));
+// v2.40.1: Salin = Auto Confirm & Auto Reject DIMATIIN dulu (saldo qrishoki nggak jalan), nunggu proses yang lagi jalan selesai,
+// ambil angka terbaru, baru disalin. Tombol jadi "Selesai" -> klik = Auto Confirm / Auto Reject balik ke keadaan sebelumnya.
+// Status jeda disimpan di cfg.sbJeda (tetap kejeda walau halaman di-refresh).
+let sbTeks = '', sbSibuk = false;
+const sbJeda = () => cfg.sbJeda && typeof cfg.sbJeda === 'object' ? cfg.sbJeda : null;
+function sbRenderTombol(){
+  const j = sbJeda(), b = $('#sb-copy'), b2 = $('#sb-copy2'), box = $('#sb-pause');
+  if(sbSibuk) return;
+  if(j){
+    b.disabled = false; b.className = 'btn sm green'; b.textContent = '✓ Selesai (nyalain lagi auto)';
+    b2.style.display = sbTeks ? '' : 'none';
+    box.style.display = ''; box.innerHTML = '⏸ Auto Confirm &amp; Auto Reject <b>dimatiin</b> sejak ' + stJamWIB(j.t) + ' WIB buat settlement' + (sbTeks ? ' · disalin: <b style="color:#fff">' + esc(sbTeks.replace('\n', ' · ')) + '</b>' : '') + '. Klik <b>Selesai</b> buat nyalain lagi.';
+  } else {
+    b.disabled = !sbData; b.className = 'btn sm'; b.textContent = '⧉ Salin WEB + nominal';
+    b2.style.display = 'none'; box.style.display = 'none';
+  }
+}
+$('#sb-copy').addEventListener('click', async () => {
+  if(sbSibuk) return;
+  const b = $('#sb-copy');
+  if(sbJeda()){
+    const j = sbJeda();
+    cfg.autoConfirm = !!j.c; cfg.autoReject = !!j.r; delete cfg.sbJeda; saveCfg(); renderToggle(); renderPending();
+    log('info', 'Settlement selesai: Auto Confirm ' + (cfg.autoConfirm?'ON':'OFF') + ', Auto Reject ' + (cfg.autoReject?'ON':'OFF') + ' (balik kayak sebelum jeda)');
+    toast('Auto Confirm / Auto Reject nyala lagi'); sbTeks = ''; sbRenderTombol(); return;
+  }
+  sbSibuk = true; b.disabled = true;
+  cfg.sbJeda = {c:!!cfg.autoConfirm, r:!!cfg.autoReject, t:Date.now()};
+  cfg.autoConfirm = false; cfg.autoReject = false; saveCfg(); renderToggle(); renderPending();
+  log('info', 'Settlement: Auto Confirm & Auto Reject dimatiin sementara (saldo dikunci buat salin nominal)');
+  try{
+    b.textContent = '⏳ Nunggu proses yang jalan…';
+    for(let i = 0; i < 120 && isRunning && !appStop; i++) await new Promise(r => setTimeout(r, 250));
+    b.textContent = '⏳ Ambil angka terbaru…';
+    while(sbJalan && !appStop) await new Promise(r => setTimeout(r, 200));
+    sbT = 0; await sbAmbil();
+    if(sbErr || !sbData) throw new Error(sbErr || 'data belum ada');
+    sbTeks = (sbWeb().nama || 'WEB') + '\n' + sbFmt(sbData.bal + sbData.pend[0] + sbData.suc[0], ',');
+    await salin(sbTeks); toast('Disalin: ' + sbTeks.replace('\n', ' · '));
+  }catch(e){ toast('Gagal ambil angka: ' + (e.message||e) + ' · auto tetap dimatiin, klik Selesai buat nyalain lagi'); }
+  finally{ sbSibuk = false; sbRenderTombol(); }
 });
+sbRenderTombol();
+if(sbJeda()) setTimeout(() => { if(!appStop) toast('⏸ Auto Confirm / Reject masih dimatiin buat settlement — menu Settlement → Selesai'); }, 1500);
+$('#sb-copy2').addEventListener('click', () => { if(sbTeks){ salin(sbTeks); toast('Disalin lagi: ' + sbTeks.replace('\n', ' · ')); } });
 $('#sb-web-l').addEventListener('click', e => {
   if(!e.target.closest('#sb-web')) return;
   const w = sbWeb(), b = $('#sb-web');
