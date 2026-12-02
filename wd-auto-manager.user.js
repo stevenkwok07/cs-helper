@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.48.2
+// @version      2.48.3
 // @description  Dashboard auto confirm / reject WD per gateway (jenis bank / e-wallet dibaca dari BO per web) & nominal + Refund Bridge + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal) + Balance Mutation Report qrishoki (Settlement hari ini, Gross / Nett bisa di-copy) + Selisih Deposit (qrishoki Success per paid date vs BO Transaction New Record Credit Confirm, keluarin ID + nominal + TID yang selisih). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO
 // @author       You
 // @include      *instant_transaction*
@@ -4242,20 +4242,22 @@ function slFee(list){
   out.forEach(o => { o.fee = o.g * o.pct / 100; o.net = o.g - o.fee; });
   return out.sort((a,b) => a.pct - b.pct);
 }
-function slBarisSheet(tgl, f){
-  const note = slTglID(tgl) + '\nUNSETTLED : ' + slID2(f.net) + '\nFEE (' + slID2(f.pct) + '%) : ' + slID2(f.fee);
-  return [slTglID(stGeser(tgl, 1)), 'QRIS HOKI', '= ' + slRumus(f.net) + ' + ' + slRumus(f.fee), '', '', '"' + note + '"'].join('\t');
+// v2.48.3: 1 baris aja. NOMINAL = total semua trx, NOTE dipisah per fee (garis putus-putus)
+const SL_GARIS = '-----------------------------------------------------------------------';
+function slBarisSheet(tgl, fees){
+  const tot = fees.reduce((a,f) => a + f.g, 0);
+  const note = fees.map(f => slTglID(tgl) + '\nUNSETTLED : ' + slID2(f.net) + '\nFEE (' + slID2(f.pct) + '%) : ' + slID2(f.fee)).join('\n' + SL_GARIS + '\n');
+  return [slTglID(stGeser(tgl, 1)), 'QRIS HOKI', formatRibuan(Math.round(tot)) || '0', '', '', '"' + note + '"'].join('\t');
 }
 function slRenderFee(){
   const box = $('#sl-fee'); if(!box) return;
   const r = slHasil;
   if(!r || !r.fee || !r.fee.length){ box.innerHTML = ''; return; }
-  box.innerHTML = `<div class="st-bar"><span class="hint" style="margin:0"><b>📋 Copy ke sheet</b> · per fee qrishoki (Downline Fee Amount) · kolom DATE · FROM · NOMINAL · TO (kosong) · CS (kosong) · NOTE · taruh kursor di kolom DATE lalu paste</span></div>
-    <div class="st-grid" style="grid-template-columns:repeat(${Math.min(r.fee.length, 4)},minmax(0,1fr))">` + r.fee.map((f,i) => `<div class="st-c tot"><h4>TOTAL TRX FEE ${slID2(f.pct).replace(/,00$/,'')}%</h4><small>${slTglID(r.tgl)} · ${formatRibuan(f.n)||0} transaksi</small>
+  box.innerHTML = `<div class="st-bar"><span class="hint" style="margin:0"><b>📋 Copy ke sheet</b> · 1 baris: DATE · FROM · NOMINAL (total semua trx Rp ${formatRibuan(Math.round(r.fee.reduce((a,f)=>a+f.g,0)))||0}) · TO · CS · NOTE (dipisah per fee) · taruh kursor di kolom DATE lalu paste</span><span class="grow"></span><button class="btn sm" type="button" id="sl-sheet">⧉ Salin baris sheet</button></div>
+    <div class="st-grid" style="grid-template-columns:repeat(${Math.min(r.fee.length, 4)},minmax(0,1fr))">` + r.fee.map(f => `<div class="st-c tot"><h4>TOTAL TRX FEE ${slID2(f.pct).replace(/,00$/,'')}%</h4><small>${slTglID(r.tgl)} · ${formatRibuan(f.n)||0} transaksi</small>
       <div class="ln"><span>Total trx</span><b>${slID2(f.g)}</b></div>
       <div class="ln kc"><span>Unsettled</span><b>${slID2(f.net)}</b></div>
-      <div class="ln kc"><span>Fee (${slID2(f.pct)}%)</span><b>${slID2(f.fee)}</b></div>
-      <button class="btn sm" type="button" data-slfee="${i}" style="margin-top:10px;width:100%">⧉ Salin baris fee ${slID2(f.pct).replace(/,00$/,'')}%</button></div>`).join('') + '</div>';
+      <div class="ln kc"><span>Fee (${slID2(f.pct)}%)</span><b>${slID2(f.fee)}</b></div></div>`).join('') + '</div>';
 }
 const slEsc = s => String(s==null?'':s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 function slRender(){
@@ -4324,9 +4326,8 @@ $('#sl-yday').addEventListener('click', () => slSet(stHariWIB(1)));
 $('#sl-tgl').addEventListener('change', () => slSet($('#sl-tgl').value));
 $('#sl-go').addEventListener('click', () => slHitung());
 $('#sl-fee').addEventListener('click', e => {
-  const b = e.target.closest('[data-slfee]'); if(!b || !slHasil || !slHasil.fee) return;
-  const f = slHasil.fee[+b.dataset.slfee]; if(!f) return;
-  salin(slBarisSheet(slHasil.tgl, f)); toast('Baris fee ' + slID2(f.pct) + '% ' + slTglID(slHasil.tgl) + ' disalin');
+  if(!e.target.closest('#sl-sheet') || !slHasil || !slHasil.fee || !slHasil.fee.length) return;
+  salin(slBarisSheet(slHasil.tgl, slHasil.fee)); toast('Baris sheet ' + slTglID(slHasil.tgl) + ' disalin (' + slHasil.fee.length + ' fee)');
 });
 $('#sl-hasil').addEventListener('click', e => {
   if(!e.target.closest('#sl-copy') || !slHasil || !slHasil.salin) return;
