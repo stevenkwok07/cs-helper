@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.41.1
+// @version      2.41.2
 // @description  Dashboard auto confirm / reject WD per gateway & nominal + Refund Bridge + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO
 // @author       You
 // @include      *instant_transaction*
@@ -3626,6 +3626,13 @@ function namaWebBO(){
     if(sc.src) continue;
     const m = sc.textContent.match(/"webTitle"\s*:\s*"([^"]{2,40})"/) || sc.textContent.match(/"PageTitle"\s*:\s*"([^"]{2,40})"/);
     if(m){ v = m[1].trim().toUpperCase(); break; }
+  }
+  // v2.41.2: BO GIGA nggak punya webTitle -> nama web ada di nama file banner: ...__MEGAHOKI__3100x800.png
+  if(!v){
+    const im = document.querySelector('a.navbar-brand img, .navbar-brand img, .logo img');
+    const f = im ? decodeURIComponent(String(im.getAttribute('src')||'').split(/[?#]/)[0].split('/').pop()) : '';
+    const m = f.match(/__([A-Za-z][A-Za-z0-9 ._-]{1,38}?)__\d+x\d+/) || f.match(/__([A-Za-z][A-Za-z0-9]{2,38})__/);
+    if(m) v = m[1].replace(/[\s._-]+/g, '').toUpperCase();
   }
   const sel = ['.navbar-brand','.logo','.brand','.site-name','.main-header .logo','.sidebar-header','.navbar-header','header a[href="/"]','a[href="/"]'];
   if(!v) for(const q of sel){ const el = [...document.querySelectorAll(q)].find(e => !e.closest('#wdm-root') && e.getBoundingClientRect().top < 120 && e.getBoundingClientRect().left < 400); v = token(ambil(el)); if(v) break; }
