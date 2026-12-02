@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.45.0
-// @description  Dashboard auto confirm / reject WD per gateway (jenis bank / e-wallet dibaca dari BO per web) & nominal + Refund Bridge + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO
+// @version      2.46.0
+// @description  Dashboard auto confirm / reject WD per gateway (jenis bank / e-wallet dibaca dari BO per web) & nominal + Refund Bridge + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal) + Balance Mutation Report qrishoki (Settlement hari ini, Gross / Nett bisa di-copy). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO
 // @author       You
 // @include      *instant_transaction*
 // @include      *instanttransaction*
@@ -1856,6 +1856,17 @@ root.innerHTML=`
       <div class="am-st" id="sb-st" style="margin:8px 0 0"></div>
       <div id="sb-pause" style="display:none;margin-top:8px;padding:10px 12px;border:1px solid #ef4444;border-radius:10px;background:#2a0f14;color:#fecaca;font-weight:600"></div>
     </div>
+    <div class="pnl am" style="margin-bottom:12px">
+      <div class="ph"><div><h3>📒 Balance Mutation Report</h3><small>Qrishoki · Type <b>Settlement</b> · hari ini 00:00 – 23:59 WIB · update tiap ±10 detik selama menu ini kebuka</small></div><span class="grow"></span>
+        <button class="btn sm ghost" type="button" id="bm-ref">⟳ Update</button>
+      </div>
+      <div class="sb-wrap" style="grid-template-columns:1.4fr 1fr 1fr">
+        <div class="st-c tot"><h4>Balance Mutation</h4><small>WEB: <b id="bm-web" style="color:#fff">-</b></small><div class="ln"><span></span><b id="bm-n" style="font-size:18px">-</b></div></div>
+        <div class="st-c"><h4>Gross Amount</h4><small>Type Settlement</small><div class="ln"><button class="ib sb-cp" type="button" data-bm="g" title="Copy">⧉</button><b id="bm-g">-</b></div></div>
+        <div class="st-c"><h4>Nett Amount</h4><small>Type Settlement</small><div class="ln"><button class="ib sb-cp" type="button" data-bm="n" title="Copy">⧉</button><b id="bm-nt">-</b></div></div>
+      </div>
+      <div class="am-st" id="bm-st" style="margin:8px 0 0"></div>
+    </div>
     <div class="pnl am">
       <div class="ph"><div><h3>🧾 Settlement Qrishoki</h3><small>Deposit <b>Success</b> dari Deposit Report qrishoki, dihitung per sesi dari <b>Paid Date</b> (jam member selesai bayar, WIB) · S1 00:00–05:59 · S2 06:00–17:59 · S3 18:00–23:59</small></div><span class="grow"></span>
         <button class="btn sm ghost" type="button" id="st-prev" title="Hari sebelumnya">‹</button>
@@ -2511,10 +2522,49 @@ $('#sb-web-l').addEventListener('click', e => {
   i.addEventListener('blur', () => { if(i.isConnected) selesai(false); });
   i.title = 'Enter = simpan · kosong = otomatis dari banner BO';
 });
+// ===== BALANCE MUTATION REPORT (v2.46.0) =====
+// Qrishoki /api/employee/reports/agent-credit-histories/total, filter type=Settlement, hari ini WIB. Gross = amount, Nett = total_amount.
+const BM_API = QH_HOST + '/api/employee/reports/agent-credit-histories';
+let bmData = null, bmJalan = false, bmT = 0, bmErr = '';
+async function bmAmbil(){
+  if(bmJalan || appStop) return; bmJalan = true;
+  if(!bmData) $('#bm-st').textContent = 'Ngambil Balance Mutation qrishoki…';
+  try{
+    const tgl = stHariWIB(0), a = stAwalJam(tgl, 0);
+    const f = {'filter[type]':'Settlement', 'filter[transaction_date]': new Date(a).toISOString() + ',' + new Date(a + 864e5 - 1).toISOString()};
+    const [tot, list] = await Promise.all([
+      sbGet(BM_API + '/total?' + new URLSearchParams(f), 8000),
+      sbGet(BM_API + '?' + new URLSearchParams(Object.assign({page:'1', limit:'1'}, f)), 8000)
+    ]);
+    const x = tot && Array.isArray(tot.data) ? (tot.data[0] || {amount:0, total_amount:0}) : null;
+    if(!x) throw new Error('format Balance Mutation qrishoki berubah');
+    bmData = {g:Number(x.amount)||0, n:Number(x.total_amount)||0, trx:list && list.meta ? +list.meta.total || 0 : null, tgl, t:Date.now()}; bmErr = '';
+  }catch(e){ bmErr = e.message || 'error'; }
+  finally{ bmJalan = false; bmT = Date.now(); if(!appStop) bmRender(); }
+}
+function bmRender(){
+  const d = bmData;
+  $('#bm-web').textContent = sbWeb().nama || '⚠ belum kebaca (isi di Settlement berjalan)';
+  if(d){
+    $('#bm-g').textContent = 'Rp ' + sbFmt(d.g); $('#bm-nt').textContent = 'Rp ' + sbFmt(d.n);
+    $('#bm-n').textContent = d.trx == null ? '-' : d.trx + ' trx';
+  }
+  const st = $('#bm-st');
+  if(bmErr){ st.style.color = '#f87171'; st.textContent = '⚠ ' + bmErr + ' (login qrishoki di Chrome ini)' + (d ? ' · angka terakhir ' + stJamWIB(d.t) + ' WIB' : ''); }
+  else if(d){ st.style.color = ''; st.textContent = '● ' + d.tgl + ' · update ' + new Date(d.t + 7*3600e3).toISOString().slice(11,19) + ' WIB'; }
+}
+$('#bm-ref').addEventListener('click', () => bmAmbil());
+root.querySelector('[data-view="settle"]').addEventListener('click', e => {
+  const b = e.target.closest('[data-bm]'); if(!b) return;
+  if(!bmData) return toast('Data Balance Mutation belum ada');
+  const t = sbFmt(b.dataset.bm === 'g' ? bmData.g : bmData.n);
+  salin(t); toast((b.dataset.bm === 'g' ? 'Gross' : 'Nett') + ' Amount disalin: ' + t);
+});
 let sbRT = 0;
 const sbLoop = setInterval(() => {
   if(appStop || sbSibuk || !stMenuBuka()) return;
   if(Date.now() - sbT > SB_FAST_MS - 500) sbAmbil();
+  if(Date.now() - bmT > 10000) bmAmbil();
   if(sbJalan && sbData && Date.now() - sbRT > 1000){ sbRT = Date.now(); sbRender(); }   // request nyangkut -> umur data tetap kelihatan
 }, 500);
 
