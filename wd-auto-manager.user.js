@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.49.1
+// @version      2.50.0
 // @description  Dashboard auto confirm / reject WD per gateway (jenis bank / e-wallet dibaca dari BO per web) & nominal + Refund Bridge + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal) + Balance Mutation Report qrishoki (Settlement hari ini, Gross / Nett bisa di-copy) + Selisih Deposit (qrishoki Success per paid date vs BO Transaction New Record Credit Confirm, keluarin ID + nominal + TID yang selisih) + Selisih Withdraw (qrishoki Withdraw Report Success, Total Amount vs BO Debit Confirm yang diproses Payment Gateway). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO
 // @author       You
 // @include      *instant_transaction*
@@ -4429,6 +4429,61 @@ async function slwCariID(q, tgl){
   const fm = seg.match(/<td align="center">\s*([^<]+?)\s*<\/td>/);
   q.boSt = [st && st[1], fm && fm[1], SLW_JAM2.test(seg) ? '' : 'tanpa -:'].filter(Boolean).join(' · ') || 'ada di BO';
 }
+// v2.50.0: selisih yang udah DITARIK nggak ditampilin. Per username dicari di BO (status ALL, semua jenis, tanggal -1 s/d +1):
+// ada Adjustment · Debit · Confirmed · Notes ada "reject" / "pending" (mis. "WD SUKSES DI REJECT", "QRISHOKI WD PENDING") · nominal sama -> dianggap beres.
+const SLW_NOTE_TARIK = /reject|pending/i;
+async function slwTrxUser(user, tgl){
+  const F = await slFormBO(), body = new URLSearchParams();
+  F.pairs.forEach(([k,v]) => {
+    if(k==='_token') v = csrf() || v;
+    else if(k==='daterange') v = stGeser(tgl, -1) + ' 00:00:00 - ' + stGeser(tgl, 1) + ' 23:59:59';
+    else if(k==='form_option') v = 'user_name';
+    else if(k==='user_name') v = user;
+    body.append(k, v);                                                      // recordType & status tetap ALL (default form)
+  });
+  body.append('fund_methods[]', F.fmAll);
+  body.append('promo_data', '');
+  const r = await fetch(TRX_PAGE.ajax, {method:'POST', credentials:'include', headers:HDR_POST, body:body.toString()});
+  cekRes(r);
+  let t = await r.text(); const i = t.indexOf('<tbody'); if(i < 0) return [];
+  let z = t.indexOf('<tfoot', i); if(z < 0) z = t.lastIndexOf('</tbody>');
+  t = t.slice(i, z > i ? z : t.length).replace(/<!--[\s\S]*?-->/g, '');
+  const re = /<tr[^>]*>\s*<td[^>]*>\s*\d+\s*<\/td>/g, pos = []; let m; while((m = re.exec(t))) pos.push(m.index);
+  const txt = h => h.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+  return pos.map((p, k) => {
+    const seg = t.slice(p, k+1 < pos.length ? pos[k+1] : t.length);
+    const tr = seg.lastIndexOf('</tr>'), last = seg.lastIndexOf('<td', tr > 0 ? tr : seg.length);
+    const db = seg.match(/class="amount_font"[^>]*>\s*([\d.,]+)\s*</);
+    const um = seg.match(/member_details\/\d+[^>]*>([\s\S]*?)<\/a>/);
+    return {
+      tid: normTid((seg.match(/>\s*(\d{5,})\s*<\/a>/)||[])[1] || ''),
+      user: um ? txt(um[1]).split(' ').pop() : '',
+      fund: txt((seg.match(/<td align="center">([\s\S]*?)<\/td>/)||[])[1] || ''),
+      status: ((seg.match(/>\s*(Confirmed|Rejected|Cancelled|In Progress|Pending|Processing)\s*</i)||[])[1] || ''),
+      debit: db ? Math.round(parseFloat(db[1].replace(/,/g,''))||0) : 0,
+      notes: last >= 0 ? txt(seg.slice(last, tr > 0 ? tr : seg.length)) : ''
+    };
+  });
+}
+async function slwCekTarik(c, tgl, st){
+  const daftar = [...c.qhSaja.map(x => ({x, user:x.id||''})), ...c.boSaja.map(x => ({x, user:x.user||''}))].filter(d => d.user);
+  const users = [...new Set(daftar.map(d => d.user.toLowerCase()))];
+  if(!users.length) return [];
+  const rows = new Map(); let n = 0;
+  await paralel(users.slice(0, 150), 4, async u => {
+    try{ rows.set(u, (await slwTrxUser(u, tgl)).filter(r => r.user.toLowerCase() === u)); }catch(e){}
+    n++; if(st) st.textContent = `⏳ ${tgl} · cek tarik (Adjustment notes reject / pending) ${n}/${users.length} username…`;
+  });
+  const dipakai = new Set(), beres = [];
+  daftar.forEach(d => {
+    const adj = (rows.get(d.user.toLowerCase()) || []).find(r => !dipakai.has(r.tid) && /adjust/i.test(r.fund) && /^confirm/i.test(r.status) && r.debit === d.x.amt && SLW_NOTE_TARIK.test(r.notes));
+    if(!adj) return;
+    dipakai.add(adj.tid); d.x.tarik = adj; beres.push(d.x);
+  });
+  c.qhSaja = c.qhSaja.filter(x => !x.tarik);
+  c.boSaja = c.boSaja.filter(x => !x.tarik);
+  return beres;
+}
 function slwCocok(qh, bo){
   const byTid = new Map(); bo.forEach(b => { if(b.tid && !byTid.has(b.tid)) byTid.set(b.tid, b); });
   const pakai = new Set(), qhSaja = [], beda = [];
@@ -4456,7 +4511,9 @@ function slwRender(){
       <div class="ln kc"><span>Qrishoki ada, BO nggak</span><b>${r.qhSaja.length}</b></div>
       <div class="ln kc"><span>BO ada, qrishoki nggak</span><b>${r.boSaja.length}</b></div>
       <div class="ln kc"><span>Nominal beda</span><b>${r.beda.length}</b></div></div>`;
-  if(!nS){ h.innerHTML = `<div class="sl-ok">✓ Nggak ada selisih — ${formatRibuan(r.qhN)} WD qrishoki cocok semua sama BO.</div>`; return; }
+  const infoBeres = r.beres && r.beres.length ? `<div class="hint" style="margin:10px 0 0">🔕 ${r.beres.length} selisih nggak ditampilin karena udah <b>ditarik</b> (Adjustment Debit Confirmed, notes reject / pending, nominal sama): `
+    + r.beres.map(x => `<span title="${slEsc(x.tarik.notes)} · TID tarik ${slEsc(x.tarik.tid)}">${slEsc(x.id || x.user)} Rp ${stRp(x.amt)} (${slEsc(x.tarik.notes)})</span>`).join(' · ') + '</div>' : '';
+  if(!nS){ h.innerHTML = `<div class="sl-ok">✓ Nggak ada selisih — ${formatRibuan(r.qhN)} WD qrishoki cocok semua sama BO${r.beres && r.beres.length ? ' (sisanya udah ditarik)' : ''}.</div>` + infoBeres; return; }
   const baris = [];
   // [keterangan, ID member, nominal, TID, nama rekening]
   r.qhSaja.forEach(q => baris.push([`<span class="k" style="color:#f87171">Qrishoki ada · BO nggak</span>${q.boSt ? `<br><small style="color:#9a96c0">BO: ${slEsc(q.boSt)}</small>` : ''}`, q.id || '', q.amt, q.tid, q.user]));
@@ -4465,7 +4522,7 @@ function slwRender(){
   h.innerHTML = `<div class="st-bar"><span class="hint" style="margin:0">${nS} WD selisih · dicocokin <b>TID qrishoki ↔ TID BO</b>. Salin = TID · Nominal · ID (tab, langsung paste ke sheet).</span><span class="grow"></span><button class="btn sm" type="button" id="slw-copy">⧉ Salin selisih</button></div>
     <div class="am-box"><table class="sl-tb"><thead><tr><th>#</th><th>Keterangan</th><th>TID</th><th style="text-align:right">Nominal</th><th>ID Member</th><th>Nama rekening</th></tr></thead><tbody>`
     + baris.map((x,i) => `<tr><td>${i+1}</td><td>${x[0]}</td><td class="m">${slEsc(x[3]||'-')}</td><td class="n">${stRp(x[2])}</td><td class="m">${slEsc(x[1]||'-')}</td><td class="m" style="font-size:11px;color:#9a96c0">${slEsc(x[4]||'-')}</td></tr>`).join('')
-    + '</tbody></table></div>';
+    + '</tbody></table></div>' + infoBeres;
   r.salin = baris.map(x => [x[3]||'', x[2], x[1]||''].join('\t')).join('\n');
 }
 async function slwHitung(){
@@ -4495,6 +4552,9 @@ async function slwHitung(){
     await paralel(c.qhSaja.slice(0, 200), 4, async q => { try{ await slwCariID(q, tgl); }catch(e){} });
     if(!aktif()) return;
   }
+  const beres = await slwCekTarik(c, tgl, st);
+  if(!aktif()) return;
+  c.beres = beres;
   slwHasil = Object.assign({tgl, qhN:Q.length, qhT:Q.reduce((a,x)=>a+x.amt,0), boN:B.length, boT:B.reduce((a,x)=>a+x.amt,0)}, c);
   slwRender();
   st.textContent = `✓ ${tgl} · selesai ${((Date.now()-t0)/1000).toFixed(1)} dtk · ${slWIB(Date.now()).slice(11,16)} WIB` + (stAwalJam(tgl, 24) > Date.now() ? ' · hari ini (masih berjalan)' : '');
