@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.54.1
+// @version      2.54.2
 // @description  Dashboard auto confirm / reject WD per gateway (jenis bank / e-wallet dibaca dari BO per web) & nominal + Refund Bridge + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal) + Balance Mutation Report qrishoki (Settlement hari ini, Gross / Nett bisa di-copy) + Selisih Deposit (qrishoki Success per paid date vs BO Transaction New Record Credit Confirm, keluarin ID + nominal + TID yang selisih) + Selisih Withdraw (qrishoki Withdraw Report Success, Total Amount vs BO Debit Confirm yang diproses Payment Gateway) + Coin Log (BO Credit Logs per hari 01:00:00 – 00:59:59 besoknya, download Excel + salin saldo akhir). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO
 // @author       You
 // @include      *instant_transaction*
@@ -4485,6 +4485,7 @@ async function slwTrxUser(user, tgl){
   });
 }
 async function slwCekTarik(c, tgl, st){
+  c.qhSaja.forEach(x => { x.sisi = 'qh'; }); c.boSaja.forEach(x => { x.sisi = 'bo'; });
   const daftar = [...c.qhSaja.map(x => ({x, user:x.id||''})), ...c.boSaja.map(x => ({x, user:x.user||''}))].filter(d => d.user);
   const users = [...new Set(daftar.map(d => d.user.toLowerCase()))];
   if(!users.length) return [];
@@ -4521,19 +4522,25 @@ function slwRender(){
     <div class="ln"><span>Transaksi</span><b>${formatRibuan(n)||'0'}</b></div>
     <div class="ln"><span>Total</span><b>${stRp(tot)}</b></div></div>`;
   const nS = r.qhSaja.length + r.boSaja.length + r.beda.length;
+  // v2.54.2: Total selisih = mentah (Qrishoki − BO) dikurangi yang udah ditarik lewat Adjustment; ID yang ditarik ditampilin di kartu
+  const beres = r.beres || [], tarikQ = beres.filter(x => x.sisi !== 'bo').reduce((a,x) => a + x.amt, 0), tarikB = beres.filter(x => x.sisi === 'bo').reduce((a,x) => a + x.amt, 0);
+  const mentah = r.qhT - r.boT, bersih = mentah - tarikQ + tarikB;
+  const lnTarik = beres.length ? `<div class="ln kc"><span>Selisih mentah</span><b style="font-size:13px">${mentah<0?'-':''}${stRp(Math.abs(mentah))}</b></div>
+      <div class="ln kc"><span>Udah ditarik (Adjustment)</span><b style="font-size:13px">${stRp(tarikQ + tarikB)}</b></div>
+      <div style="margin-top:6px;font-size:12px;color:#fbbf24;line-height:1.6">` + beres.map(x => `ID <b>${slEsc(x.id || x.user)}</b> · Rp ${stRp(x.amt)} <button class="btn sm ghost" type="button" data-slwcp="${slEsc(x.id || x.user)}" title="Copy ID" style="padding:0 6px">⧉</button>`).join('<br>') + '</div>' : '';
   g.innerHTML = kartu('Qrishoki', 'Withdraw Report · Success · Total Amount · ' + r.tgl, r.qhN, r.qhT).replace(/<\/div>$/, `
     <div class="ln kc"><span>Fee (Rp ${formatRibuan(SLW_FEE)} × ${formatRibuan(r.qhN)||0})</span><b>${stRp(SLW_FEE * r.qhN)}</b></div>
     <div style="display:flex;gap:6px;margin-top:10px"><input class="txt" id="slw-cs" placeholder="CS" title="Nama CS (kolom CS)" style="width:90px;padding:4px 8px" value="${slEsc(slwCS())}"><button class="btn sm" type="button" id="slw-sheet" style="flex:1">⧉ Copy ke sheet</button></div></div>`)
     + kartu('BO', 'Debit · Confirm · ada tanda -: (Payment Gateway)', r.boN, r.boT)
-    + `<div class="st-c tot"><h4>Selisih</h4><small>Qrishoki − BO</small>
+    + `<div class="st-c tot"><h4>Selisih</h4><small>Qrishoki − BO${beres.length ? ' − udah ditarik' : ''}</small>
       <div class="ln"><span>Transaksi</span><b>${formatRibuan(nS)||'0'}</b></div>
-      <div class="ln"><span>Total</span><b>${r.qhT-r.boT<0?'-':''}${stRp(Math.abs(r.qhT-r.boT))}</b></div></div>`
+      <div class="ln"><span>Total</span><b>${bersih<0?'-':''}${stRp(Math.abs(bersih))}</b></div>${lnTarik}</div>`
     + `<div class="st-c"><h4>Rincian</h4><small>baris yang beda</small>
       <div class="ln kc"><span>Qrishoki ada, BO nggak</span><b>${r.qhSaja.length}</b></div>
       <div class="ln kc"><span>BO ada, qrishoki nggak</span><b>${r.boSaja.length}</b></div>
       <div class="ln kc"><span>Nominal beda</span><b>${r.beda.length}</b></div></div>`;
   const infoBeres = r.beres && r.beres.length ? `<div class="hint" style="margin:10px 0 0">🔕 ${r.beres.length} selisih nggak ditampilin karena udah <b>ditarik</b> (Adjustment Debit Confirmed, nominal sama): `
-    + r.beres.map(x => `<span title="${slEsc(x.tarik.notes)} · TID tarik ${slEsc(x.tarik.tid)}">${slEsc(x.id || x.user)} Rp ${stRp(x.amt)} (${slEsc(x.tarik.notes)})</span>`).join(' · ') + '</div>' : '';
+    + r.beres.map(x => `<span title="${slEsc(x.tarik.notes)} · TID tarik ${slEsc(x.tarik.tid)}">ID <b>${slEsc(x.id || x.user)}</b> Rp ${stRp(x.amt)} · TID WD ${slEsc(x.asli || x.tid || '-')} · ditarik TID ${slEsc(x.tarik.tid || '-')} (${slEsc(x.tarik.notes)})</span>`).join(' · ') + '</div>' : '';
   if(!nS){ h.innerHTML = `<div class="sl-ok">✓ Nggak ada selisih — ${formatRibuan(r.qhN)} WD qrishoki cocok semua sama BO${r.beres && r.beres.length ? ' (sisanya udah ditarik)' : ''}.</div>` + infoBeres; return; }
   const baris = [];
   // [keterangan, ID member, nominal, TID, nama rekening]
@@ -4558,6 +4565,7 @@ function slwBarisSheet(r, cs){
   ].join('\n');
 }
 $('#slw-grid').addEventListener('click', e => {
+  const cpb = e.target.closest('[data-slwcp]'); if(cpb){ salin(cpb.dataset.slwcp); toast('ID ' + cpb.dataset.slwcp + ' disalin'); return; }
   if(!e.target.closest('#slw-sheet') || !slwHasil) return;
   const cs = ($('#slw-cs') && $('#slw-cs').value.trim().toUpperCase()) || slwCS();
   try{ localStorage.setItem('wdm_slw_cs', cs); }catch(x){}
