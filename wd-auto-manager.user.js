@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.37.0
-// @description  Dashboard auto confirm / reject WD per gateway & nominal + Refund Bridge + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction. Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO
+// @version      2.38.0
+// @description  Dashboard auto confirm / reject WD per gateway & nominal + Refund Bridge + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB, kotor/bersih, salin 8 kolom ke sheet). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO
 // @author       You
 // @include      *instant_transaction*
 // @include      *instanttransaction*
@@ -137,7 +137,7 @@ function workerQH(){
     }
     if(badge){
       const e = pakaiFeed ? M.err() : '';
-      badge.textContent = e ? '⚠ WD Manager feed: ' + e : pakaiFeed ? '● WD Manager · feed refund aktif (jangan tutup tab ini)' : '● WD Manager · status BO aktif';
+      badge.textContent = e ? '⚠ WD Manager feed: ' + e : pakaiFeed ? '● WD Manager · feed refund aktif (boleh pindah halaman qrishoki, jangan tutup tab ini)' : '● WD Manager · status BO aktif';
       badge.style.borderColor = e ? '#ef4444' : '#22c55e';
     }
     badgeBO(bo);
@@ -605,7 +605,7 @@ function cekFeed(){
   const f=bacaFeed();
   if(!f || Date.now()-f.t>QH_FEED_BASI) throw new Error(typeof GM_addValueChangeListener !== 'function'
     ? 'script di Tampermonkey masih versi lama, belum jalan di tab qrishoki — install ulang dari Tampermonkey'
-    : 'tab qrishoki nggak kebuka (buka Withdraw Report qrishoki & biarin kebuka)');
+    : 'tab qrishoki nggak kebuka (buka halaman qrishoki mana aja & biarin kebuka)');
   if(f.err && Date.now()-(f.full||0)>60000) throw new Error('tab qrishoki: '+f.err);
   return f;
 }
@@ -1370,6 +1370,18 @@ css.textContent = `
 #wdm-root td.rek{white-space:nowrap;font-variant-numeric:tabular-nums}
 #wdm-root td.rek b{color:#fff;letter-spacing:.3px}
 #wdm-root td.saldo{font-variant-numeric:tabular-nums;font-weight:700;color:#fbbf24;white-space:nowrap}
+/* ===== SETTLEMENT ===== */
+#wdm-root .st-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-top:6px}
+#wdm-root .st-c{border:1px solid #2a2650;border-radius:12px;background:#0f0d22;padding:12px}
+#wdm-root .st-c.tot{border-color:#a16207;background:#1f1708}
+#wdm-root .st-c h4{margin:0 0 2px;font-size:14px;color:#fff}
+#wdm-root .st-c small{color:#9a96c0;font-size:11px}
+#wdm-root .st-c .ln{display:flex;justify-content:space-between;gap:8px;margin-top:8px;font-size:12px;color:#a9a5d1}
+#wdm-root .st-c .ln b{color:#fff;font-size:15px;font-variant-numeric:tabular-nums}
+#wdm-root .st-c.tot .ln b{color:#fbbf24}
+#wdm-root .st-c .ln.kc b{font-size:12px;color:#cfcbef;font-weight:600}
+#wdm-root .st-bar{display:flex;align-items:center;gap:10px;margin-top:12px;flex-wrap:wrap}
+@media (max-width:1200px){#wdm-root .st-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 #wdm-fab{position:fixed;left:16px;bottom:16px;z-index:2147483000;display:none;align-items:center;gap:8px;padding:10px 16px;border-radius:999px;border:1px solid #6d28d9;background:#1a1640;color:#fff;font:600 13px "Segoe UI",sans-serif;cursor:pointer;box-shadow:0 4px 16px rgba(0,0,0,.4)}
 #wdm-fab .dot{width:9px;height:9px;border-radius:50%;background:#888;display:inline-block}
 #wdm-fab .dot.on{background:#22c55e}
@@ -1389,6 +1401,7 @@ root.innerHTML=`
   <div class="nav" data-v="pending"><i>▤</i>WD Pending<span class="cnt" id="w-nav-cnt">0</span></div>
   <div class="nav" data-v="account"><i>👥</i>Account Management</div>
   <div class="nav" data-v="adjust"><i>💸</i>Adjust Dep / WD</div>
+  <div class="nav" data-v="settle"><i>🧾</i>Settlement Qrishoki</div>
   <div class="nav" data-v="log"><i>◷</i>Riwayat / Log</div>
   <div class="nav" data-v="settings"><i>⚙</i>Pengaturan</div>
   <div class="nav" data-v="reasons"><i>☰</i>Alasan Reject</div>
@@ -1412,6 +1425,7 @@ root.innerHTML=`
     <div class="tab" data-go="pending">▤ WD Pending</div>
     <div class="tab" data-go="account">👥 Account</div>
     <div class="tab" data-go="adjust">💸 Adjust</div>
+    <div class="tab" data-go="settle">🧾 Settlement</div>
     <div class="tab" data-go="log">◷ Log</div>
     <div class="tab" data-go="reasons">☰ Alasan Reject</div>
     <div class="tab" data-go="settings">⋯ Lainnya</div>
@@ -1651,6 +1665,26 @@ root.innerHTML=`
 
       <div class="am-cap"><span>🕘 Riwayat Manual Adjustment &amp; Withdrawal (sesi ini)</span></div>
       <div class="am-box" style="margin-top:8px"><table><thead><tr><th>Waktu</th><th>Jenis</th><th>Member</th><th style="text-align:right">Jumlah</th><th>Hasil</th></tr></thead><tbody id="adj-m-body"></tbody></table></div>
+    </div>
+  </section>
+
+  <section class="view" data-view="settle">
+    <div class="pnl am">
+      <div class="ph"><div><h3>🧾 Settlement Qrishoki</h3><small>Deposit <b>Success</b> dari Deposit Report qrishoki, dihitung per sesi (jam transaksi, WIB) · S1 00:00–05:59 · S2 06:00–17:59 · S3 18:00–23:59</small></div><span class="grow"></span>
+        <button class="btn sm ghost" type="button" id="st-prev" title="Hari sebelumnya">‹</button>
+        <input class="txt" type="date" id="st-tgl" style="width:150px">
+        <button class="btn sm ghost" type="button" id="st-next" title="Hari berikutnya">›</button>
+        <button class="btn sm ghost" type="button" id="st-today">Hari ini</button>
+        <button class="btn sm ghost" type="button" id="st-yday">Kemarin</button>
+        <button class="btn sm" type="button" id="st-go">Hitung</button>
+      </div>
+      <div class="am-st" id="st-st"></div>
+      <div class="st-grid" id="st-grid"></div>
+      <div class="st-bar">
+        <span class="hint" style="margin:0">Satu klik nyalin 8 angka sekaligus (Kotor S1, Bersih S1, Kotor S2, Bersih S2, Kotor S3, Bersih S3, Total kotor, Total bersih). Taruh kursor di kolom Kotor S1 di sheet lalu paste.</span>
+        <span class="grow"></span>
+        <button class="btn sm" type="button" id="st-copy" disabled>⧉ Salin 8 kolom</button>
+      </div>
     </div>
   </section>
 
@@ -1970,6 +2004,98 @@ function renderStat(){
     : '<tr><td colspan="4" class="empty">Belum ada data</td></tr>';
 }
 
+// ===== SETTLEMENT QRISHOKI (v2.38.0) =====
+// Deposit Success dari /api/employee/reports/deposits, filter per JAM transaksi (WIB), ditarik paralel.
+// Jam yang udah lewat > 30 menit disimpan (GM 'wdm_settle_cache'), jadi hitung ulang cepat.
+const ST_API = QH_HOST + '/api/employee/reports/deposits', ST_KEY = 'wdm_settle_cache';
+const ST_SESI = [['S1',0,6,'00:00 – 05:59'],['S2',6,18,'06:00 – 17:59'],['S3',18,24,'18:00 – 23:59']];
+let stHasil = null, stJalan = false;
+const stHariWIB = mundur => new Date(Date.now() + 7*3600e3 - mundur*864e5).toISOString().slice(0,10);
+const stGeser = (tgl, n) => { const [y,m,d] = tgl.split('-').map(Number); return new Date(Date.UTC(y,m-1,d+n)).toISOString().slice(0,10); };
+const stAwalJam = (tgl, h) => { const [y,m,d] = tgl.split('-').map(Number); return Date.UTC(y,m-1,d,h) - 7*3600e3; };
+function stCacheBaca(){ let c = {}; try{ c = GM_getValue(ST_KEY, {}) || {}; }catch(e){} return c; }
+function stCacheSimpan(c){
+  const batas = stGeser(stHariWIB(0), -40);
+  Object.keys(c).forEach(k => { if(k.slice(0,10) < batas) delete c[k]; });
+  try{ GM_setValue(ST_KEY, c); }catch(e){}
+}
+async function stTarikJam(tgl, h){
+  const a = stAwalJam(tgl, h), range = new Date(a).toISOString() + ',' + new Date(a + 3600e3 - 1).toISOString();
+  let k = 0, b = 0, n = 0; const seen = new Set();
+  for(let page = 1; page <= 30; page++){
+    const q = new URLSearchParams({page:String(page), limit:'1000', 'filter[status]':'Success', 'filter[transaction_date]':range});
+    const j = await gmJson(ST_API + '?' + q.toString());
+    if(!j || !Array.isArray(j.data)) throw new Error('format Deposit Report qrishoki berubah');
+    j.data.forEach(x => {
+      if(!/^success$/i.test(String(x.status||''))) return;
+      const id = x.transaction_id || x.whitelabel_transaction_id; if(id){ if(seen.has(id)) return; seen.add(id); }
+      k += Number(x.amount)||0; b += Number(x.total_downline_amount)||0; n++;
+    });
+    if(!(j.links && j.links.next) || j.data.length < 1000) break;
+    if(page === 30) throw new Error('jam '+h+':00 kebanyakan transaksi (>30 halaman)');
+  }
+  return [k, b, n];
+}
+const stRp = v => formatRibuan(Math.round(v)) || '0';
+function stRender(){
+  const g = $('#st-grid'); if(!g) return;
+  const r = stHasil;
+  const kartu = (judul, sub, x, tot) => `<div class="st-c${tot?' tot':''}"><h4>${judul}</h4><small>${sub}</small>
+    <div class="ln"><span>Kotor</span><b>${x?stRp(x.k):'-'}</b></div>
+    <div class="ln"><span>Bersih</span><b>${x?stRp(x.b):'-'}</b></div>
+    <div class="ln kc"><span>Fee</span><b>${x?stRp(x.k-x.b):'-'}</b></div>
+    <div class="ln kc"><span>Transaksi</span><b>${x?formatRibuan(x.n)||'0':'-'}</b></div></div>`;
+  g.innerHTML = ST_SESI.map(([s,,,jam]) => kartu('Sesi '+s.slice(1), jam, r && r.sesi[s])).join('') + kartu('Total', r ? r.tgl : '', r && r.tot, true);
+  $('#st-copy').disabled = !r || !r.lengkap;
+}
+async function stHitung(){
+  if(stJalan) return;
+  const tgl = $('#st-tgl').value; if(!/^\d{4}-\d{2}-\d{2}$/.test(tgl)) return;
+  stJalan = true; $('#st-go').disabled = true; stHasil = null; stRender();
+  const t0 = Date.now(), now = Date.now(), cache = stCacheBaca(), jam = [], hasil = {};
+  let dariCache = 0, selesai = 0, gagal = '';
+  for(let h = 0; h < 24; h++){
+    if(stAwalJam(tgl, h) > now) continue;   // jam yang belum mulai
+    const key = tgl + '|' + String(h).padStart(2,'0');
+    if(cache[key]){ hasil[h] = cache[key]; dariCache++; } else jam.push(h);
+  }
+  const st = $('#st-st'); st.style.color = '';
+  st.textContent = 'Narik Deposit Report… 0/' + jam.length + ' jam' + (dariCache ? ' (' + dariCache + ' dari simpanan)' : '');
+  await paralel(jam, 6, async h => {
+    if(appStop || gagal) return;
+    try{
+      const x = await stTarikJam(tgl, h); hasil[h] = x;
+      if(stAwalJam(tgl, h) + 3600e3 + 30*60e3 < Date.now()) cache[tgl + '|' + String(h).padStart(2,'0')] = x;
+    }catch(e){ gagal = e.message || 'error'; }
+    selesai++;
+    if(!appStop) st.textContent = 'Narik Deposit Report… ' + selesai + '/' + jam.length + ' jam' + (dariCache ? ' (' + dariCache + ' dari simpanan)' : '');
+  });
+  if(appStop) return;
+  stCacheSimpan(cache);
+  stJalan = false; $('#st-go').disabled = false;
+  if(gagal){ st.style.color = '#f87171'; st.textContent = '⚠ Gagal: ' + gagal + ' (login qrishoki di Chrome ini, lalu Hitung lagi)'; return; }
+  const r = {tgl, sesi:{}, tot:{k:0,b:0,n:0}, lengkap: stAwalJam(tgl, 24) <= now};
+  ST_SESI.forEach(([s,a,z]) => { const x = {k:0,b:0,n:0}; for(let h=a; h<z; h++){ const v = hasil[h]; if(v){ x.k += v[0]; x.b += v[1]; x.n += v[2]; } } r.sesi[s] = x; r.tot.k += x.k; r.tot.b += x.b; r.tot.n += x.n; });
+  stHasil = r; stRender();
+  st.textContent = '✓ ' + formatRibuan(r.tot.n) + ' transaksi · ' + ((Date.now()-t0)/1000).toFixed(1) + ' detik · ' + jam.length + ' jam ditarik baru, ' + dariCache + ' dari simpanan' + (r.lengkap ? '' : ' · hari ini belum selesai (angka masih jalan)');
+}
+function stSetTgl(t){ $('#st-tgl').value = t; stHasil = null; stRender(); $('#st-st').textContent = ''; }
+$('#st-tgl').value = stHariWIB(1);
+$('#st-prev').addEventListener('click', () => { stSetTgl(stGeser($('#st-tgl').value || stHariWIB(1), -1)); stHitung(); });
+$('#st-next').addEventListener('click', () => { const t = stGeser($('#st-tgl').value || stHariWIB(1), 1); if(t > stHariWIB(0)) return; stSetTgl(t); stHitung(); });
+$('#st-today').addEventListener('click', () => { stSetTgl(stHariWIB(0)); stHitung(); });
+$('#st-yday').addEventListener('click', () => { stSetTgl(stHariWIB(1)); stHitung(); });
+$('#st-tgl').addEventListener('change', () => { stHasil = null; stRender(); });
+$('#st-go').addEventListener('click', stHitung);
+$('#st-copy').addEventListener('click', () => {
+  const r = stHasil; if(!r) return;
+  const v = [];
+  ST_SESI.forEach(([s]) => { v.push(Math.round(r.sesi[s].k), Math.round(r.sesi[s].b)); });
+  v.push(Math.round(r.tot.k), Math.round(r.tot.b));
+  salin(v.join('\t')); toast('8 kolom settlement ' + r.tgl + ' disalin');
+});
+stRender();
+
 // ===== NAVIGASI =====
 function bukaView(v){
   root.querySelectorAll('.view').forEach(s=>s.classList.toggle('act', s.dataset.view===v));
@@ -1977,6 +2103,7 @@ function bukaView(v){
   root.querySelectorAll('.tab').forEach(t=>t.classList.toggle('act', t.dataset.go===v));
   if(v==='adjust'){ setTimeout(()=>{ const q=$('#adj-paste'); if(q && !ADJ_ROWS.length) q.focus(); }, 50); }
   if(v==='account'){ setTimeout(()=>{ const q=$('#am-q-user'); if(q && !am.id) q.focus(); }, 50); amIsiAgent(); }
+  if(v==='settle' && !stHasil && !stJalan) stHitung();
 }
 root.querySelectorAll('.nav').forEach(n=>n.addEventListener('click',()=>bukaView(n.dataset.v)));
 root.querySelectorAll('.tab').forEach(t=>t.addEventListener('click',()=>bukaView(t.dataset.go)));
