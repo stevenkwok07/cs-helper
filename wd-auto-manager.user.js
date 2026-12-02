@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.42.0
+// @version      2.42.1
 // @description  Dashboard auto confirm / reject WD per gateway & nominal + Refund Bridge + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO
 // @author       You
 // @include      *instant_transaction*
@@ -2287,7 +2287,7 @@ stRender();
 // = Active balance (credit agent qrishoki) + WD belum selesai + WD Success, hari ini 00:00 WIB s/d sekarang.
 // WD dijumlah per baris pakai Amount (udah termasuk Downline Fee) — endpoint /total qrishoki nggak ngitung fee.
 let sbData = null, sbJalan = false, sbT = 0, sbErr = '';
-const sbFmt = (v, sep) => Math.round(Number(v)||0).toString().replace(/\B(?=(\d{3})+(?!\d))/g, sep || '.');
+const sbFmt = (v, sep) => Math.round(Number(v)||0).toString().replace(/\B(?=(\d{3})+(?!\d))/g, sep || ',');   // v2.42.1: pakai koma (sama kayak yang disalin)
 function sbWeb(){
   let manual = ''; try{ manual = GM_getValue('wdm_sb_web', '') || ''; }catch(e){}
   return manual ? {nama:manual, manual:true} : {nama:namaWebBO(), manual:false};
