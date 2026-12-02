@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.39.1
-// @description  Dashboard auto confirm / reject WD per gateway & nominal + Refund Bridge + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di Withdraw Report qrishoki (Active balance + WD Pending + WD Success hari ini). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO
+// @version      2.40.0
+// @description  Dashboard auto confirm / reject WD per gateway & nominal + Refund Bridge + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO
 // @author       You
 // @include      *instant_transaction*
 // @include      *instanttransaction*
@@ -293,8 +293,8 @@ tr.wdm-bahaya > td{background:#fee2e2 !important}`;
 
   tick();
   const iv = setInterval(tick, 1000);
-  sbTick();
-  const ivSb = setInterval(sbTick, 1000);
+  // v2.40.0: panel Settlement berjalan pindah ke dashboard WD Manager di tab BO (nggak ditampilin di tab qrishoki lagi)
+  const ivSb = 0; void sbTick;
   // v2.33.0: bisa dicopot (ganti versi tanpa reload)
   return { stop(){ clearInterval(iv); clearInterval(ivSb); try{ badge && badge.remove(); }catch(e){} try{ sbEl && sbEl.remove(); }catch(e){} try{ css.remove(); }catch(e){} } };
 }
@@ -1472,6 +1472,8 @@ css.textContent = `
 #wdm-root .st-c .ln b{color:#fff;font-size:15px;font-variant-numeric:tabular-nums}
 #wdm-root .st-c.tot .ln b{color:#fbbf24}
 #wdm-root .st-c .ln.kc b{font-size:12px;color:#cfcbef;font-weight:600}
+#wdm-root .sb-wrap{display:grid;grid-template-columns:1.4fr 1fr 1fr 1fr;gap:10px}
+@media (max-width:1200px){#wdm-root .sb-wrap{grid-template-columns:repeat(2,minmax(0,1fr))}}
 #wdm-root .st-bar{display:flex;align-items:center;gap:10px;margin-top:12px;flex-wrap:wrap}
 @media (max-width:1200px){#wdm-root .st-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 #wdm-fab{position:fixed;left:16px;bottom:16px;z-index:2147483000;display:none;align-items:center;gap:8px;padding:10px 16px;border-radius:999px;border:1px solid #6d28d9;background:#1a1640;color:#fff;font:600 13px "Segoe UI",sans-serif;cursor:pointer;box-shadow:0 4px 16px rgba(0,0,0,.4)}
@@ -1761,6 +1763,20 @@ root.innerHTML=`
   </section>
 
   <section class="view" data-view="settle">
+    <div class="pnl am" style="margin-bottom:12px">
+      <div class="ph"><div><h3>⚡ Settlement berjalan</h3><small>Active balance qrishoki + WD <b>Pending</b> + WD <b>Success</b> (Amount, udah termasuk Downline Fee) · WD hari ini 00:00 WIB – sekarang · update tiap 10 detik selama menu ini kebuka</small></div><span class="grow"></span>
+        <button class="btn sm ghost" type="button" id="sb-ref">⟳ Update</button>
+        <button class="btn sm" type="button" id="sb-copy" disabled>⧉ Salin WEB + nominal</button>
+      </div>
+      <div class="sb-wrap">
+        <div class="st-c tot"><h4>Settlement berjalan</h4><small id="sb-web-l">WEB: <b id="sb-web" title="Klik buat ganti" style="color:#fff;cursor:pointer;border-bottom:1px dashed #a16207">-</b></small>
+          <div class="ln"><span></span><b id="sb-total" style="font-size:24px">-</b></div></div>
+        <div class="st-c"><h4>Active balance</h4><small>credit agent qrishoki</small><div class="ln"><span></span><b id="sb-bal">-</b></div></div>
+        <div class="st-c"><h4>WD Pending</h4><small id="sb-pend-s">-</small><div class="ln"><span></span><b id="sb-pend">-</b></div></div>
+        <div class="st-c"><h4>WD Success</h4><small id="sb-suc-s">-</small><div class="ln"><span></span><b id="sb-suc">-</b></div></div>
+      </div>
+      <div class="am-st" id="sb-st" style="margin:8px 0 0"></div>
+    </div>
     <div class="pnl am">
       <div class="ph"><div><h3>🧾 Settlement Qrishoki</h3><small>Deposit <b>Success</b> dari Deposit Report qrishoki, dihitung per sesi dari <b>Paid Date</b> (jam member selesai bayar, WIB) · S1 00:00–05:59 · S2 06:00–17:59 · S3 18:00–23:59</small></div><span class="grow"></span>
         <button class="btn sm ghost" type="button" id="st-prev" title="Hari sebelumnya">‹</button>
@@ -2252,6 +2268,74 @@ const stLoop = setInterval(() => {
 }, 60000);
 stRender();
 
+// ===== SETTLEMENT BERJALAN (v2.40.0, di BO) =====
+// = Active balance (credit agent qrishoki) + WD belum selesai + WD Success, hari ini 00:00 WIB s/d sekarang.
+// WD dijumlah per baris pakai Amount (udah termasuk Downline Fee) — endpoint /total qrishoki nggak ngitung fee.
+let sbData = null, sbJalan = false, sbT = 0, sbErr = '';
+const sbFmt = (v, sep) => Math.round(Number(v)||0).toString().replace(/\B(?=(\d{3})+(?!\d))/g, sep || '.');
+function sbWeb(){
+  let manual = ''; try{ manual = GM_getValue('wdm_sb_web', '') || ''; }catch(e){}
+  return manual ? {nama:manual, manual:true} : {nama:namaWebBO(), manual:false};
+}
+async function sbTot(st, range){
+  let amt = 0, n = 0, fee = 0; const seen = new Set();
+  for(let page = 1; page <= 20; page++){
+    const x = await gmJson(QH_API + '?' + new URLSearchParams({page:String(page), limit:'1000', 'filter[status]':st, 'filter[transaction_date]':range}));
+    if(!x || !Array.isArray(x.data)) throw new Error('format WD report qrishoki berubah');
+    x.data.forEach(r => {
+      if(String(r.status||'').toLowerCase() !== st.toLowerCase()) return;
+      const id = (r.transaction_id && (r.transaction_id.name || r.transaction_id)) || r.whitelabel_transaction_id; if(id){ const k = String(id); if(seen.has(k)) return; seen.add(k); }
+      const fe = Number(r.fee_amount)||0, a = Number(r.amount); amt += isFinite(a) && a ? a : (Number(r.total_downline_amount)||0) + fe; fee += fe; n++;
+    });
+    if(!(x.links && x.links.next) || x.data.length < 1000) break;
+  }
+  return [amt, n, fee];
+}
+async function sbAmbil(){
+  if(sbJalan || appStop) return; sbJalan = true; $('#sb-st').style.color = ''; if(!sbData) $('#sb-st').textContent = 'Ngambil data qrishoki…';
+  try{
+    const range = qhIsoWIB(0, true) + ',' + new Date().toISOString();
+    const [me, suc, ...pend] = await Promise.all([gmJson(QH_HOST + '/api/employee/auth/me'), sbTot('Success', range), ...QH_STAT_LIST.map(st => sbTot(st, range))]);
+    const bal = me && me.data && me.data.agent ? Number(me.data.agent.credit) : NaN;
+    if(!isFinite(bal)) throw new Error('active balance qrishoki nggak kebaca');
+    const p = pend.reduce((a, x) => [a[0] + x[0], a[1] + x[1], a[2] + x[2]], [0,0,0]);
+    sbData = {bal, pend:p, suc, t:Date.now(), rinci:QH_STAT_LIST.map((st,i) => [st, pend[i][1]]).filter(x => x[1])}; sbErr = '';
+  }catch(e){ sbErr = e.message || 'error'; }
+  finally{ sbJalan = false; sbT = Date.now(); if(!appStop) sbRender(); }
+}
+function sbRender(){
+  const d = sbData, w = sbWeb();
+  if(!$('#sb-web-l').querySelector('input')) $('#sb-web').textContent = (w.nama || '⚠ belum kebaca, klik buat isi') + (w.manual ? ' (manual)' : '');
+  $('#sb-copy').disabled = !d;
+  if(d){
+    $('#sb-total').textContent = 'Rp ' + sbFmt(d.bal + d.pend[0] + d.suc[0]);
+    $('#sb-bal').textContent = 'Rp ' + sbFmt(d.bal);
+    $('#sb-pend').textContent = 'Rp ' + sbFmt(d.pend[0]); $('#sb-pend-s').textContent = d.pend[1] + ' trx · fee ' + sbFmt(d.pend[2]) + (d.rinci.length ? ' · ' + d.rinci.map(x => x[0] + ' ' + x[1]).join(', ') : '');
+    $('#sb-suc').textContent = 'Rp ' + sbFmt(d.suc[0]); $('#sb-suc-s').textContent = d.suc[1] + ' trx · fee ' + sbFmt(d.suc[2]);
+  }
+  const st = $('#sb-st');
+  if(sbErr){ st.style.color = '#f87171'; st.textContent = '⚠ ' + sbErr + ' (login qrishoki di Chrome ini)' + (d ? ' · angka terakhir ' + stJamWIB(d.t) + ' WIB' : ''); }
+  else if(d){ st.style.color = ''; st.textContent = '✓ update ' + new Date(d.t + 7*3600e3).toISOString().slice(11,19) + ' WIB'; }
+}
+$('#sb-ref').addEventListener('click', () => sbAmbil());
+$('#sb-copy').addEventListener('click', () => {
+  if(!sbData) return;
+  const t = (sbWeb().nama || 'WEB') + '\n' + sbFmt(sbData.bal + sbData.pend[0] + sbData.suc[0], ',');
+  salin(t); toast('Disalin: ' + t.replace('\n', ' · '));
+});
+$('#sb-web-l').addEventListener('click', e => {
+  if(!e.target.closest('#sb-web')) return;
+  const w = sbWeb(), b = $('#sb-web');
+  const i = document.createElement('input'); i.className = 'txt'; i.style.cssText = 'width:150px;display:inline-block;text-transform:uppercase;padding:3px 6px';
+  i.value = w.manual ? w.nama : ''; i.placeholder = w.nama || 'nama web';
+  b.replaceWith(i); i.focus();
+  const selesai = simpan => { if(simpan){ try{ GM_setValue('wdm_sb_web', i.value.trim().toUpperCase()); }catch(x){} } i.replaceWith(b); sbRender(); };
+  i.addEventListener('keydown', k => { if(k.key === 'Enter') selesai(true); else if(k.key === 'Escape') selesai(false); });
+  i.addEventListener('blur', () => { if(i.isConnected) selesai(false); });
+  i.title = 'Enter = simpan · kosong = otomatis dari banner BO';
+});
+const sbLoop = setInterval(() => { if(!appStop && stMenuBuka() && Date.now() - sbT > 10000) sbAmbil(); }, 1000);
+
 // ===== NAVIGASI =====
 function bukaView(v){
   root.querySelectorAll('.view').forEach(s=>s.classList.toggle('act', s.dataset.view===v));
@@ -2259,6 +2343,7 @@ function bukaView(v){
   root.querySelectorAll('.tab').forEach(t=>t.classList.toggle('act', t.dataset.go===v));
   if(v==='adjust'){ setTimeout(()=>{ const q=$('#adj-paste'); if(q && !ADJ_ROWS.length) q.focus(); }, 50); }
   if(v==='account'){ setTimeout(()=>{ const q=$('#am-q-user'); if(q && !am.id) q.focus(); }, 50); amIsiAgent(); }
+  if(v==='settle'){ sbRender(); if(Date.now() - sbT > 3000) sbAmbil(); }
   if(v==='settle' && !stHasil && !stJalan) stHitung();
   if(v==='settle' && stHasil && stHasil.tgl === stHariWIB(0) && !stJalan) stHitung();   // hari ini: update tiap menu dibuka
 }
@@ -3454,9 +3539,9 @@ async function boStatus(idRaw, segar){
   return x;
 }
 // v2.39.1: nama web dari banner kiri atas BO (mis. MEGA338) -> dipakai panel Settlement berjalan di tab qrishoki
-let namaWebC = {v:'', t:0};
+var namaWebC;
 function namaWebBO(){
-  if(Date.now() - namaWebC.t < 30000) return namaWebC.v;
+  if(namaWebC && Date.now() - namaWebC.t < 30000) return namaWebC.v;
   const ambil = el => { if(!el) return ''; const im = el.matches && el.matches('img') ? el : el.querySelector && el.querySelector('img');
     return [(el.innerText || el.textContent || ''), im && (im.alt || im.title), el.title, el.getAttribute && el.getAttribute('aria-label')].filter(Boolean).join(' '); };
   const token = t => { const m = String(t||'').toUpperCase().match(/\b[A-Z][A-Z0-9]*\d[A-Z0-9]*\b|\b[A-Z]{4,}\d*\b/g) || []; return m.find(x => /[A-Z]/.test(x) && /\d/.test(x)) || ''; };
@@ -4815,7 +4900,7 @@ env.stop = ()=>{
   if(appStop) return;
   appStop = true;
   runId++; scriptActive=false; isRunning=false;
-  clearTimeout(timer); clearInterval(tickNext); clearTimeout(toastT); clearTimeout(rtT); rtObs.disconnect(); clearInterval(qhLoop); clearInterval(stLoop); clearInterval(boLoop); clearInterval(susLoop); clearInterval(bulkLoop);
+  clearTimeout(timer); clearInterval(tickNext); clearTimeout(toastT); clearTimeout(rtT); rtObs.disconnect(); clearInterval(qhLoop); clearInterval(stLoop); clearInterval(sbLoop); clearInterval(boLoop); clearInterval(susLoop); clearInterval(bulkLoop);
   try{ if(feedLst!=null && typeof GM_removeValueChangeListener==='function') GM_removeValueChangeListener(feedLst); }catch(e){}
   try{ if(am.frame) am.frame.remove(); }catch(e){}
   try{ csBuang(); }catch(e){}
