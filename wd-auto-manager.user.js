@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.51.1
+// @version      2.52.0
 // @description  Dashboard auto confirm / reject WD per gateway (jenis bank / e-wallet dibaca dari BO per web) & nominal + Refund Bridge + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal) + Balance Mutation Report qrishoki (Settlement hari ini, Gross / Nett bisa di-copy) + Selisih Deposit (qrishoki Success per paid date vs BO Transaction New Record Credit Confirm, keluarin ID + nominal + TID yang selisih) + Selisih Withdraw (qrishoki Withdraw Report Success, Total Amount vs BO Debit Confirm yang diproses Payment Gateway). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO
 // @author       You
 // @include      *instant_transaction*
@@ -4144,12 +4144,25 @@ async function slTarikQH(p, trxRange, out){
       if(!/^success$/i.test(String(x.status||''))) continue;
       const g = Number(x.amount)||0, fee = Number(x.fee_amount)||0, td = Number(x.total_downline_amount);
       out.push({user:String(x.member_id||'').trim(), amt:Math.round(g), ref:String(x.transaction_id||'').trim().toLowerCase(),
-        tid:qhTid(x.whitelabel_transaction_id), d:p.d, g, fee, net: isFinite(td) && x.total_downline_amount != null ? td : g - fee});
+        tid:qhTid(x.whitelabel_transaction_id), asli:slTidQH(x.whitelabel_transaction_id), d:p.d, g, fee, net: isFinite(td) && x.total_downline_amount != null ? td : g - fee});
     }
     if(!(j.links && j.links.next) || j.data.length < 1000) return;
   }
   throw new Error('qrishoki: 1 jam lebih dari 30.000 transaksi');
 }
+// v2.52.0: parser baris Transaction New Record buat UG & GIGA
+//   UG  : TID angka (…/depositform/119481899), member_details/123, Credit ada data-sort
+//   GIGA: TID huruf+angka (…/t_depositform/…), member_details/JGGIGAC…, amount_font tanpa data-sort, Bank Details kepecah di <div>
+const slTidAsli = seg => ((seg.match(/form\/[^"']*["'][^>]*>\s*([A-Za-z0-9]{5,})\s*<\/a>/) || seg.match(/>\s*(\d{5,})\s*<\/a>/) || [])[1] || '');
+const slTidDari = seg => normTid(slTidAsli(seg));
+const slTidQH = v => String(v||'').trim().split('-',1)[0].trim().split(/\s+/)[0];      // TID asli (huruf besar/kecil dijaga: pencarian TID di BO GIGA peka huruf)
+const slUserDari = seg => { const m = seg.match(/member_details\/[^"'>]*["'][^>]*>([\s\S]*?)<\/a>/); return m ? m[1].replace(/<[^>]+>/g,' ').trim().split(/\s+/).pop() : ''; };
+const slAmtDari = seg => [...seg.matchAll(/class="amount_font[^"]*"[^>]*>([^<]*)</g)].map(x => Math.round(parseFloat(x[1].replace(/,/g,'').trim())||0));   // [Debit, Credit]
+const slBankDari = seg => { const m = seg.match(/Admin Deposit Transfer\s*-\s*(?:<[^>]+>\s*)*([^<]+?)\s*</i); return m ? ('admin deposit transfer - ' + m[1]).replace(/\s+/g,' ').trim().toLowerCase() : ''; };
+const slFundDari = seg => { const m = seg.match(/<td align="center">\s*([^<]+?)\s*<\/td>/); if(m) return m[1].trim();
+  const c = seg.split(/<td\b/).slice(1); return c[7] ? c[7].slice(c[7].indexOf('>')+1, c[7].indexOf('</td>')).replace(/<[^>]+>/g,' ').replace(/\s+/g,' ').trim() : ''; };
+// isi kolom cari: UG form_option + <kolom>, GIGA search_criteria + search_field
+const slCari = (k, v, jenis, nilai) => (k==='form_option' || k==='search_criteria') ? jenis : (k===jenis || k==='search_field') ? nilai : v;
 async function slFormBO(){
   if(slForm) return slForm;
   const r = await fetch(TRX_PAGE.form, {credentials:'include'});
@@ -4157,7 +4170,7 @@ async function slFormBO(){
   const f = new DOMParser().parseFromString(await r.text(), 'text/html').getElementById('searchForm');
   if(!f) throw new Error('form Transaction New Record nggak ketemu');
   const opsi = n => [...((f.querySelector(`[name="${n}"]`)||{}).options||[])];
-  const fm = opsi('fund_methods[]').filter(o => /^(0|8)$/.test(o.value) || /^(bank|ewallet)\d+$/.test(o.value) || (/^pg_/.test(o.value) && /qrishoki/i.test(o.text))).map(o => o.value);
+  const fm = opsi('fund_methods[]').filter(o => /^all (bank|e-?wallet)$/i.test(o.text.trim()) || /^(bank|ewallet)\d+$/.test(o.value) || /^(bank|e-wallet) \//i.test(o.value) || (/^pg_/.test(o.value) && /qrishoki/i.test(o.text))).map(o => o.value);
   const debit = opsi('recordType').find(o => /debit/i.test(o.text)), fmAll = opsi('fund_methods[]').find(o => /^all$/i.test(o.text.trim()) || o.value === 'all');
   const credit = opsi('recordType').find(o => /credit/i.test(o.text)), confirm = opsi('status').find(o => /^confirm/i.test(o.text.trim()));
   if(!fm.length) throw new Error('pilihan Bank / E-Wallet di BO nggak kebaca');
@@ -4181,14 +4194,10 @@ function slBacaBO(s, d, out){
   let m; while((m = re.exec(s))) pos.push(m.index);
   for(let k=0; k<pos.length; k++){
     const seg = s.slice(pos[k], k+1 < pos.length ? pos[k+1] : s.length);
-    const tid = (seg.match(/>\s*(\d{5,})\s*<\/a>/)||[])[1]; if(!tid) continue;
-    const bd = seg.match(/<td class="text-center">\s*<div>([\s\S]*?)<\/div>/);      // kolom Bank Details
-    if(!bd || bd[1].replace(/<[^>]+>/g,' ').replace(/\s+/g,' ').trim().toLowerCase() !== SL_BANK) continue;
-    const um = seg.match(/member_details\/\d+[^>]*>([\s\S]*?)<\/a>/);
-    const user = um ? um[1].replace(/<[^>]+>/g,' ').trim().split(/\s+/).pop() : '';
-    const cr = seg.match(/class="amount_font"[^>]*data-sort="([\d.]+)"/);   // kolom Credit
-    const amts = cr ? [Math.round(parseFloat(cr[1])||0)] : [...seg.matchAll(/class="amount_font"[^>]*>\s*([\d.,]+)\s*</g)].map(x => Math.round(parseFloat(x[1].replace(/,/g,''))||0));
-    out.push({user, amt: amts.length ? Math.max(...amts) : 0, ref:((seg.match(SL_UUID)||[])[0]||'').toLowerCase(), tid:normTid(tid), d});
+    const asli = slTidAsli(seg), tid = normTid(asli); if(!tid) continue;
+    if(slBankDari(seg) !== SL_BANK) continue;                                       // kolom Bank Details
+    const a = slAmtDari(seg);
+    out.push({user: slUserDari(seg), amt: a.length > 1 ? a[1] : (a[0]||0), ref:((seg.match(SL_UUID)||[])[0]||'').toLowerCase(), tid, asli, d});
   }
 }
 async function slTarikBO(p, out){
@@ -4293,9 +4302,9 @@ function slRender(){
       <div class="ln kc"><span>Nominal beda</span><b>${r.beda.length}</b></div></div>`;
   if(!nS){ h.innerHTML = r.jalan ? '' : `<div class="sl-ok">✓ Nggak ada selisih — ${formatRibuan(r.qhN)} transaksi qrishoki cocok semua sama BO.</div>`; return; }
   const baris = [];
-  r.qhSaja.forEach(q => baris.push(['<span class="k" style="color:#f87171">Qrishoki ada · BO nggak</span>', q.user, q.amt, q.tid, q.ref]));
-  r.boSaja.forEach(b => baris.push(['<span class="k" style="color:#fbbf24">BO ada · qrishoki nggak</span>', b.user, b.amt, b.tid, b.ref]));
-  r.beda.forEach(({q,b}) => baris.push([`<span class="k" style="color:#60a5fa">Nominal beda · BO ${stRp(b.amt)}</span>`, q.user, q.amt, q.tid || b.tid, q.ref || b.ref]));
+  r.qhSaja.forEach(q => baris.push(['<span class="k" style="color:#f87171">Qrishoki ada · BO nggak</span>', q.user, q.amt, q.asli || q.tid, q.ref]));
+  r.boSaja.forEach(b => baris.push(['<span class="k" style="color:#fbbf24">BO ada · qrishoki nggak</span>', b.user, b.amt, b.asli || b.tid, b.ref]));
+  r.beda.forEach(({q,b}) => baris.push([`<span class="k" style="color:#60a5fa">Nominal beda · BO ${stRp(b.amt)}</span>`, q.user, q.amt, b.asli || q.asli || q.tid, q.ref || b.ref]));
   h.innerHTML = `<div class="st-bar"><span class="hint" style="margin:0">${nS} transaksi selisih. Salin = ID · Nominal · TID (tab, langsung paste ke sheet).</span><span class="grow"></span><button class="btn sm" type="button" id="sl-copy">⧉ Salin selisih</button></div>
     <div class="am-box"><table class="sl-tb"><thead><tr><th>#</th><th>Keterangan</th><th>ID Member</th><th style="text-align:right">Nominal</th><th>TID</th><th>Ref No</th></tr></thead><tbody>`
     + baris.map((x,i) => `<tr><td>${i+1}</td><td>${x[0]}</td><td class="m">${slEsc(x[1])}</td><td class="n">${stRp(x[2])}</td><td class="m">${slEsc(x[3]||'-')}</td><td class="m" style="font-size:11px;color:#9a96c0">${slEsc(x[4]||'-')}</td></tr>`).join('')
@@ -4305,7 +4314,6 @@ function slRender(){
 async function slHitung(){
   const tgl = $('#sl-tgl').value, st = $('#sl-st');
   if(!/^\d{4}-\d{2}-\d{2}$/.test(tgl)) return;
-  if(BO_GIGA){ st.style.color = '#f87171'; st.textContent = '⚠ Selisih Deposit baru bisa di BO UG (Transaction New Record /transaction).'; return; }
   const id = ++slRun, aktif = () => !appStop && id === slRun, t0 = Date.now();
   const awalBulan = tgl.slice(0,8) + '01';
   const trxRange = new Date(stAwalJam(stGeser(awalBulan, -1), 0)).toISOString() + ',' + new Date(stAwalJam(tgl, 24) - 1).toISOString();
@@ -4365,7 +4373,7 @@ async function slwTarikQH(p, out){
     for(const x of j.data){
       if(!/^success$/i.test(String(x.status||''))) continue;
       const td = Number(x.total_downline_amount);
-      out.push({user:String(x.account_name||'').trim(), amt: Math.round(isFinite(td) && x.total_downline_amount != null ? td : (Number(x.amount)||0) - (Number(x.fee_amount)||0)), tid:qhTid(x.whitelabel_transaction_id)});
+      out.push({user:String(x.account_name||'').trim(), amt: Math.round(isFinite(td) && x.total_downline_amount != null ? td : (Number(x.amount)||0) - (Number(x.fee_amount)||0)), tid:qhTid(x.whitelabel_transaction_id), asli:slTidQH(x.whitelabel_transaction_id)});
     }
     if(!(j.links && j.links.next) || j.data.length < 1000) return;
   }
@@ -4380,10 +4388,8 @@ function slwBacaBO(s, out){
   for(let k=0; k<pos.length; k++){
     const seg = s.slice(pos[k], k+1 < pos.length ? pos[k+1] : s.length);
     if(!SLW_JAM2.test(seg)) continue;                                                   // cuma yang ada "-:" di jam
-    const tid = (seg.match(/>\s*(\d{5,})\s*<\/a>/)||[])[1]; if(!tid) continue;
-    const um = seg.match(/member_details\/\d+[^>]*>([\s\S]*?)<\/a>/);
-    const db = seg.match(/class="amount_font"[^>]*>\s*([\d.,]+)\s*</);                  // kolom Debit (amount_font pertama)
-    out.push({user: um ? um[1].replace(/<[^>]+>/g,' ').trim().split(/\s+/).pop() : '', amt: db ? Math.round(parseFloat(db[1].replace(/,/g,''))||0) : 0, tid:normTid(tid)});
+    const asli = slTidAsli(seg), tid = normTid(asli); if(!tid) continue;
+    out.push({user: slUserDari(seg), amt: slAmtDari(seg)[0] || 0, tid, asli});                // kolom Debit
   }
 }
 async function slwTarikBO(p, out){
@@ -4413,8 +4419,7 @@ async function slwCariID(q, tgl){
   F.pairs.forEach(([k,v]) => {
     if(k==='_token') v = csrf() || v;
     else if(k==='daterange') v = stGeser(tgl, -1) + ' 00:00:00 - ' + stGeser(tgl, 1) + ' 23:59:59';
-    else if(k==='form_option') v = 'transaction_id';
-    else if(k==='transaction_id') v = q.tid;
+    else v = slCari(k, v, 'transaction_id', q.asli || q.tid);
     body.append(k, v);
   });
   body.append('promo_data', '');
@@ -4422,12 +4427,12 @@ async function slwCariID(q, tgl){
   cekRes(r);
   const t = await r.text(), i = t.indexOf('<tbody'); if(i < 0) return;
   const seg = t.slice(i);
-  const um = seg.match(/member_details\/\d+[^>]*>([\s\S]*?)<\/a>/);
-  if(um) q.id = um[1].replace(/<[^>]+>/g,' ').trim().split(/\s+/).pop();
-  if(!um && !/member_details/.test(seg)){ q.boSt = 'nggak ada di BO'; return; }
+  const u = slUserDari(seg);
+  if(u) q.id = u;
+  if(!u && !/member_details/.test(seg)){ q.boSt = 'nggak ada di BO'; return; }
   const st = seg.replace(/<!--[\s\S]*?-->/g,'').match(/>\s*(Confirmed|Rejected|Cancelled|In Progress|Pending|Processing)\s*</i);
-  const fm = seg.match(/<td align="center">\s*([^<]+?)\s*<\/td>/);
-  q.boSt = [st && st[1], fm && fm[1], SLW_JAM2.test(seg) ? '' : 'tanpa -:'].filter(Boolean).join(' · ') || 'ada di BO';
+  const fm = slFundDari(seg);
+  q.boSt = [st && st[1], fm, SLW_JAM2.test(seg) ? '' : 'tanpa -:'].filter(Boolean).join(' · ') || 'ada di BO';
 }
 // v2.50.0: selisih yang udah DITARIK nggak ditampilin. Per username dicari di BO (status ALL, semua jenis, tanggal -1 s/d +1):
 // ada Adjustment · Debit · Confirmed · nominal sama -> dianggap beres (v2.51.1: notes nggak dicek lagi).
@@ -4436,8 +4441,7 @@ async function slwTrxUser(user, tgl){
   F.pairs.forEach(([k,v]) => {
     if(k==='_token') v = csrf() || v;
     else if(k==='daterange') v = stGeser(tgl, -1) + ' 00:00:00 - ' + stGeser(tgl, 1) + ' 23:59:59';
-    else if(k==='form_option') v = 'user_name';
-    else if(k==='user_name') v = user;
+    else v = slCari(k, v, 'user_name', user);
     body.append(k, v);                                                      // recordType & status tetap ALL (default form)
   });
   body.append('fund_methods[]', F.fmAll);
@@ -4452,14 +4456,12 @@ async function slwTrxUser(user, tgl){
   return pos.map((p, k) => {
     const seg = t.slice(p, k+1 < pos.length ? pos[k+1] : t.length);
     const tr = seg.lastIndexOf('</tr>'), last = seg.lastIndexOf('<td', tr > 0 ? tr : seg.length);
-    const db = seg.match(/class="amount_font"[^>]*>\s*([\d.,]+)\s*</);
-    const um = seg.match(/member_details\/\d+[^>]*>([\s\S]*?)<\/a>/);
     return {
-      tid: normTid((seg.match(/>\s*(\d{5,})\s*<\/a>/)||[])[1] || ''),
-      user: um ? txt(um[1]).split(' ').pop() : '',
-      fund: txt((seg.match(/<td align="center">([\s\S]*?)<\/td>/)||[])[1] || ''),
+      tid: slTidDari(seg),
+      user: slUserDari(seg),
+      fund: slFundDari(seg),
       status: ((seg.match(/>\s*(Confirmed|Rejected|Cancelled|In Progress|Pending|Processing)\s*</i)||[])[1] || ''),
-      debit: db ? Math.round(parseFloat(db[1].replace(/,/g,''))||0) : 0,
+      debit: slAmtDari(seg)[0] || 0,
       notes: last >= 0 ? txt(seg.slice(last, tr > 0 ? tr : seg.length)) : ''
     };
   });
@@ -4517,9 +4519,9 @@ function slwRender(){
   if(!nS){ h.innerHTML = `<div class="sl-ok">✓ Nggak ada selisih — ${formatRibuan(r.qhN)} WD qrishoki cocok semua sama BO${r.beres && r.beres.length ? ' (sisanya udah ditarik)' : ''}.</div>` + infoBeres; return; }
   const baris = [];
   // [keterangan, ID member, nominal, TID, nama rekening]
-  r.qhSaja.forEach(q => baris.push([`<span class="k" style="color:#f87171">Qrishoki ada · BO nggak</span>${q.boSt ? `<br><small style="color:#9a96c0">BO: ${slEsc(q.boSt)}</small>` : ''}`, q.id || '', q.amt, q.tid, q.user]));
-  r.boSaja.forEach(b => baris.push(['<span class="k" style="color:#fbbf24">BO ada · qrishoki nggak</span>', b.user, b.amt, b.tid, '']));
-  r.beda.forEach(({q,b}) => baris.push([`<span class="k" style="color:#60a5fa">Nominal beda · BO ${stRp(b.amt)}</span>`, b.user, q.amt, q.tid, q.user]));
+  r.qhSaja.forEach(q => baris.push([`<span class="k" style="color:#f87171">Qrishoki ada · BO nggak</span>${q.boSt ? `<br><small style="color:#9a96c0">BO: ${slEsc(q.boSt)}</small>` : ''}`, q.id || '', q.amt, q.asli || q.tid, q.user]));
+  r.boSaja.forEach(b => baris.push(['<span class="k" style="color:#fbbf24">BO ada · qrishoki nggak</span>', b.user, b.amt, b.asli || b.tid, '']));
+  r.beda.forEach(({q,b}) => baris.push([`<span class="k" style="color:#60a5fa">Nominal beda · BO ${stRp(b.amt)}</span>`, b.user, q.amt, b.asli || q.asli || q.tid, q.user]));
   h.innerHTML = `<div class="st-bar"><span class="hint" style="margin:0">${nS} WD selisih · dicocokin <b>TID qrishoki ↔ TID BO</b>. Salin = TID · Nominal · ID (tab, langsung paste ke sheet).</span><span class="grow"></span><button class="btn sm" type="button" id="slw-copy">⧉ Salin selisih</button></div>
     <div class="am-box"><table class="sl-tb"><thead><tr><th>#</th><th>Keterangan</th><th>TID</th><th style="text-align:right">Nominal</th><th>ID Member</th><th>Nama rekening</th></tr></thead><tbody>`
     + baris.map((x,i) => `<tr><td>${i+1}</td><td>${x[0]}</td><td class="m">${slEsc(x[3]||'-')}</td><td class="n">${stRp(x[2])}</td><td class="m">${slEsc(x[1]||'-')}</td><td class="m" style="font-size:11px;color:#9a96c0">${slEsc(x[4]||'-')}</td></tr>`).join('')
@@ -4546,7 +4548,6 @@ $('#slw-grid').addEventListener('click', e => {
 async function slwHitung(){
   const tgl = $('#slw-tgl').value, st = $('#slw-st');
   if(!/^\d{4}-\d{2}-\d{2}$/.test(tgl)) return;
-  if(BO_GIGA){ st.style.color = '#f87171'; st.textContent = '⚠ Selisih Withdraw baru bisa di BO UG (Transaction New Record /transaction).'; return; }
   const id = ++slwRun, aktif = () => !appStop && id === slwRun, t0 = Date.now();
   const pot = slPotong(tgl), qh = [], bo = [];
   let nQ = 0, nB = 0, gagal = '';
