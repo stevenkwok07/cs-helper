@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.38.2
+// @version      2.38.3
 // @description  Dashboard auto confirm / reject WD per gateway & nominal + Refund Bridge + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO
 // @author       You
 // @include      *instant_transaction*
@@ -2081,6 +2081,10 @@ function stRender(){
   $('#st-copy').disabled = !r || !!r.jalan;
 }
 // tarik semua jam transaksi yang belum ada di simpanan. diam = jalan di belakang (nggak nyentuh tampilan)
+// v2.38.3: SEMUA jam yang pernah ditarik disimpan. Buka menu = angka simpanan langsung tampil (detik pertama),
+// lalu cuma jam yang belum final (< 90 menit lalu) yang ditarik ulang di belakang.
+const stIsi = e => e && e.d ? e.d : e;                                  // format lama: langsung map
+const stFinal = e => !!e && (!e.d || e.f);
 async function stHitung(opsi){
   const diam = !!(opsi && opsi.diam), tgl = (opsi && opsi.tgl) || $('#st-tgl').value;
   if(!/^\d{4}-\d{2}-\d{2}$/.test(tgl)) return;
@@ -2088,34 +2092,43 @@ async function stHitung(opsi){
   const aktif = () => !appStop && (diam || id === stRun);
   if(!diam) stJalan = true;
   const t0 = Date.now(), now = Date.now(), cache = stCacheBaca(), potong = {}, tarik = [], simpan = {};
-  stJamTrx(tgl, now).forEach(([t,h]) => { const k = stKunci(t,h); if(cache[k]) potong[k] = cache[k]; else tarik.push([t,h]); });
-  const dariCache = Object.keys(potong).length;
+  let tLama = 0, adaSimpanan = 0;
+  stJamTrx(tgl, now).forEach(([t,h]) => {
+    const k = stKunci(t,h), e = cache[k];
+    if(e){ potong[k] = stIsi(e); adaSimpanan++; if(e.t) tLama = tLama ? Math.min(tLama, e.t) : e.t; }
+    if(!stFinal(e)) tarik.push([t,h]);
+  });
   let selesai = 0, gagal = '';
   const st = $('#st-st');
   const tampil = () => {
     if(diam || !aktif()) return;
-    stHasil = stRingkas(tgl, potong, now); stHasil.jalan = selesai < tarik.length; stRender();
-    if(stHasil.jalan){ st.style.color = ''; st.textContent = 'Update data ' + tgl + '… ' + selesai + '/' + tarik.length + ' jam' + (dariCache ? ' · ' + dariCache + ' jam dari simpanan' : ''); }
+    stHasil = stRingkas(tgl, potong, now); stHasil.jalan = selesai < tarik.length && adaSimpanan < tarik.length; stRender();
+    if(selesai < tarik.length){
+      st.style.color = '';
+      st.textContent = adaSimpanan
+        ? '↻ Angka dari simpanan' + (tLama ? ' (data ' + stJamWIB(tLama) + ' WIB)' : '') + ' · memperbarui ' + (tarik.length - selesai) + ' jam terakhir…'
+        : 'Narik data ' + tgl + ' pertama kali… ' + selesai + '/' + tarik.length + ' jam (berikutnya langsung muncul)';
+    }
   };
   tampil();
-  await paralel(tarik, 8, async ([t,h]) => {
+  await paralel(tarik, 10, async ([t,h]) => {
     if(!aktif() || gagal) return;
     try{
       const x = await stTarikJam(t, h);
       if(!aktif()) return;
-      potong[stKunci(t,h)] = x;
-      if(stAwalJam(t, h) + 3600e3 + 90*60e3 < Date.now()) simpan[stKunci(t,h)] = x;
+      const k = stKunci(t,h); potong[k] = x;
+      simpan[k] = {d:x, t:Date.now(), f: stAwalJam(t, h) + 3600e3 + 90*60e3 < Date.now()};
     }catch(e){ gagal = e.message || 'error'; }
     selesai++; tampil();
   });
   if(Object.keys(simpan).length) stCacheSimpan(simpan);
   if(diam || !aktif()) return;
   stJalan = false;
-  if(gagal){ st.style.color = '#f87171'; st.textContent = '⚠ Gagal: ' + gagal + ' (login qrishoki di Chrome ini, lalu Hitung lagi)' + (stHasil ? ' · angka di bawah belum lengkap' : ''); if(stHasil){ stHasil.jalan = true; stRender(); } return; }
+  if(gagal){ st.style.color = '#f87171'; st.textContent = '⚠ Gagal update: ' + gagal + ' (login qrishoki di Chrome ini, lalu Hitung lagi)' + (stHasil && stHasil.tot.n ? ' · angka di bawah dari simpanan, mungkin belum terbaru' : ''); return; }
   selesai = tarik.length; tampil();
   const r = stHasil; st.style.color = '';
-  st.textContent = '✓ ' + tgl + ' · ' + formatRibuan(r.tot.n) + ' transaksi · ' + ((Date.now()-t0)/1000).toFixed(1) + ' detik · ' + tarik.length + ' jam ditarik baru, ' + dariCache + ' dari simpanan'
-    + (r.lengkap ? '' : ' · hari ini, data s/d ' + stJamWIB(now) + ' WIB (update otomatis tiap 1 menit selama menu ini kebuka)');
+  st.textContent = '✓ ' + tgl + ' · ' + formatRibuan(r.tot.n) + ' transaksi · update ' + stJamWIB(Date.now()) + ' WIB' + (tarik.length ? ' (' + tarik.length + ' jam ditarik, ' + ((Date.now()-t0)/1000).toFixed(1) + ' dtk)' : ' (semua dari simpanan)')
+    + (r.lengkap ? '' : ' · hari ini: update otomatis tiap 1 menit');
 }
 function stSetTgl(t){ $('#st-tgl').value = t; }
 $('#st-tgl').value = stHariWIB(1);
@@ -2135,7 +2148,6 @@ $('#st-copy').addEventListener('click', () => {
 // v2.38.2: begitu halaman BO kebuka, data kemarin & hari ini disiapin di belakang -> buka menu Settlement langsung muncul.
 // Tiap 1 menit: kalau menu Settlement lagi kebuka & tanggalnya hari ini -> update di layar; kalau nggak -> cuma isi simpanan (tiap 10 menit).
 const stMenuBuka = () => !root.classList.contains('hide') && !!root.querySelector('.view.act[data-view="settle"]');
-let stBgN = 0;
 setTimeout(async () => {
   if(appStop) return;
   try{ await stHitung({diam:true, tgl:stHariWIB(1)}); await stHitung({diam:true, tgl:stHariWIB(0)}); }catch(e){}
@@ -2144,7 +2156,7 @@ setTimeout(async () => {
 const stLoop = setInterval(() => {
   if(appStop || stJalan) return;
   if(stMenuBuka() && $('#st-tgl').value === stHariWIB(0)) stHitung();
-  else if(++stBgN % 10 === 0) stHitung({diam:true, tgl:stHariWIB(0)}).catch(()=>{});
+  else stHitung({diam:true, tgl:stHariWIB(0)}).catch(()=>{});   // jam terakhir hari ini selalu segar di simpanan
 }, 60000);
 stRender();
 
