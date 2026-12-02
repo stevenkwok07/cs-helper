@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.46.0
-// @description  Dashboard auto confirm / reject WD per gateway (jenis bank / e-wallet dibaca dari BO per web) & nominal + Refund Bridge + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal) + Balance Mutation Report qrishoki (Settlement hari ini, Gross / Nett bisa di-copy). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO
+// @version      2.47.0
+// @description  Dashboard auto confirm / reject WD per gateway (jenis bank / e-wallet dibaca dari BO per web) & nominal + Refund Bridge + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal) + Balance Mutation Report qrishoki (Settlement hari ini, Gross / Nett bisa di-copy) + Selisih Deposit (qrishoki Success per paid date vs BO Transaction New Record Credit Confirm, keluarin ID + nominal + TID yang selisih). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO
 // @author       You
 // @include      *instant_transaction*
 // @include      *instanttransaction*
@@ -1550,6 +1550,11 @@ css.textContent = `
 #wdm-root .sb-wrap{display:grid;grid-template-columns:1.4fr 1fr 1fr 1fr 1fr;gap:10px}
 #wdm-root .st-c .ln .sb-cp{width:26px;height:26px;font-size:13px;flex:none}
 @media (max-width:1200px){#wdm-root .sb-wrap{grid-template-columns:repeat(2,minmax(0,1fr))}}
+#wdm-root .sl-tb td,#wdm-root .sl-tb th{padding:7px 10px;font-size:12px;border-bottom:1px solid #221e45;text-align:left}
+#wdm-root .sl-tb td.n{text-align:right;font-variant-numeric:tabular-nums;color:#fff;font-weight:700;white-space:nowrap}
+#wdm-root .sl-tb td.m{font-family:Consolas,monospace;color:#cfcbef;white-space:nowrap}
+#wdm-root .sl-tb .k{font-size:11px;font-weight:700;white-space:nowrap}
+#wdm-root .sl-ok{margin-top:12px;padding:14px;border:1px solid #166534;border-radius:12px;background:#052e16;color:#4ade80;font-weight:700}
 #wdm-root .st-bar{display:flex;align-items:center;gap:10px;margin-top:12px;flex-wrap:wrap}
 @media (max-width:1200px){#wdm-root .st-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 #wdm-fab{position:fixed;left:16px;bottom:16px;z-index:2147483000;display:none;align-items:center;gap:8px;padding:10px 16px;border-radius:999px;border:1px solid #6d28d9;background:#1a1640;color:#fff;font:600 13px "Segoe UI",sans-serif;cursor:pointer;box-shadow:0 4px 16px rgba(0,0,0,.4)}
@@ -1572,6 +1577,7 @@ root.innerHTML=`
   <div class="nav" data-v="account"><i>👥</i>Account Management</div>
   <div class="nav" data-v="adjust"><i>💸</i>Adjust Dep / WD</div>
   <div class="nav" data-v="settle"><i>🧾</i>Settlement Qrishoki</div>
+  <div class="nav" data-v="selisih"><i>⚖</i>Selisih Deposit</div>
   <div class="nav" data-v="log"><i>◷</i>Riwayat / Log</div>
   <div class="nav" data-v="settings"><i>⚙</i>Pengaturan</div>
   <div class="nav" data-v="reasons"><i>☰</i>Alasan Reject</div>
@@ -1596,6 +1602,7 @@ root.innerHTML=`
     <div class="tab" data-go="account">👥 Account</div>
     <div class="tab" data-go="adjust">💸 Adjust</div>
     <div class="tab" data-go="settle">🧾 Settlement</div>
+    <div class="tab" data-go="selisih">⚖ Selisih</div>
     <div class="tab" data-go="log">◷ Log</div>
     <div class="tab" data-go="reasons">☰ Alasan Reject</div>
     <div class="tab" data-go="settings">⋯ Lainnya</div>
@@ -1883,6 +1890,22 @@ root.innerHTML=`
         <span class="grow"></span>
         <button class="btn sm" type="button" id="st-copy" disabled>⧉ Salin 8 kolom</button>
       </div>
+    </div>
+  </section>
+
+  <section class="view" data-view="selisih">
+    <div class="pnl am">
+      <div class="ph"><div><h3>⚖️ Selisih Deposit</h3><small>Qrishoki Deposit Report <b>Success</b> (Transaction Date bulan ini · <b>Paid Date</b> = tanggal dipilih) vs BO <b>Transaction New Record</b> (Credit · Confirm · Show Promotion OFF · semua Bank + E-Wallet + QRISHOKI) · dicocokin per TID / Ref No, sisanya ID + nominal</small></div><span class="grow"></span>
+        <button class="btn sm ghost" type="button" id="sl-prev" title="Hari sebelumnya">‹</button>
+        <input class="txt" type="date" id="sl-tgl" style="width:150px">
+        <button class="btn sm ghost" type="button" id="sl-next" title="Hari berikutnya">›</button>
+        <button class="btn sm ghost" type="button" id="sl-today">Hari ini</button>
+        <button class="btn sm ghost" type="button" id="sl-yday">Kemarin</button>
+        <button class="btn sm" type="button" id="sl-go">⚖ Cek Selisih</button>
+      </div>
+      <div class="am-st" id="sl-st"></div>
+      <div class="st-grid" id="sl-grid"></div>
+      <div id="sl-hasil"></div>
     </div>
   </section>
 
@@ -2578,6 +2601,7 @@ function bukaView(v){
   if(v==='settle'){ sbRender(); if(Date.now() - sbT > 1500) sbAmbil(); }
   if(v==='settle' && !stHasil && !stJalan) stHitung();
   if(v==='settle' && stHasil && stHasil.tgl === stHariWIB(0) && !stJalan) stHitung();   // hari ini: update tiap menu dibuka
+  if(v==='selisih'){ const t=$('#sl-tgl'); if(t && !t.value) t.value=stHariWIB(1); }
 }
 root.querySelectorAll('.nav').forEach(n=>n.addEventListener('click',()=>bukaView(n.dataset.v)));
 root.querySelectorAll('.tab').forEach(t=>t.addEventListener('click',()=>bukaView(t.dataset.go)));
@@ -4076,6 +4100,190 @@ const susLoop=setInterval(async ()=>{
     }
   } finally { susJalan=false; }
 }, 10000);
+
+// ==========================================================
+// ⚖️ SELISIH DEPOSIT (v2.47.0)
+// Qrishoki : /api/employee/reports/deposits · Success · transaction_date = awal bulan s/d tanggal · paid_date = tanggal dipilih (WIB)
+// BO (UG)  : Transaction New Record (/transaction_ajax) · Credit · Confirm · Show Promotion OFF · ALL Bank + ALL E-Wallet + QRISHOKI + semua bank/e-wallet
+// Biar cepat & nggak ngelag: dua-duanya ditarik per jam (24 potong) barengan, HTML BO dibaca pakai regex (nggak di-parse jadi DOM),
+// yang ditampilin cuma jumlah + total + baris yang selisih. Tambah 15 menit sebelum & sesudah tanggal biar transaksi tengah malam nggak dikira selisih.
+// Cocok: TID (whitelabel_transaction_id qrishoki = Transaction ID BO) -> Ref No (transaction_id qrishoki) -> ID member + nominal.
+const SL_MARGIN = 15*60e3, SL_PAR_QH = 8, SL_PAR_BO = 8;
+const SL_UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+let slRun = 0, slHasil = null, slForm = null;
+const slWIB = t => new Date(t + 7*3600e3).toISOString().slice(0,19).replace('T',' ');
+// potongan waktu [mulai, akhir) + dalam (= masuk tanggal dipilih)
+function slPotong(tgl){
+  const a = stAwalJam(tgl, 0), out = [{a:a-SL_MARGIN, z:a, d:false}];
+  for(let h=0; h<24; h++) out.push({a:a+h*3600e3, z:a+(h+1)*3600e3, d:true});
+  out.push({a:a+864e5, z:a+864e5+SL_MARGIN, d:false});
+  return out.filter(p => p.a <= Date.now());
+}
+async function slTarikQH(p, trxRange, out){
+  for(let page=1; page<=30; page++){
+    const q = new URLSearchParams({page:String(page), limit:'1000', 'filter[status]':'Success', 'filter[transaction_date]':trxRange,
+      'filter[paid_date]': new Date(p.a).toISOString() + ',' + new Date(p.z-1).toISOString()});
+    const j = await gmJson(ST_API + '?' + q.toString(), 40000);
+    if(!j || !Array.isArray(j.data)) throw new Error('format Deposit Report qrishoki berubah');
+    for(const x of j.data){
+      if(!/^success$/i.test(String(x.status||''))) continue;
+      out.push({user:String(x.member_id||'').trim(), amt:Math.round(Number(x.amount)||0), ref:String(x.transaction_id||'').trim().toLowerCase(),
+        tid:qhTid(x.whitelabel_transaction_id), d:p.d});
+    }
+    if(!(j.links && j.links.next) || j.data.length < 1000) return;
+  }
+  throw new Error('qrishoki: 1 jam lebih dari 30.000 transaksi');
+}
+async function slFormBO(){
+  if(slForm) return slForm;
+  const r = await fetch(TRX_PAGE.form, {credentials:'include'});
+  cekRes(r);
+  const f = new DOMParser().parseFromString(await r.text(), 'text/html').getElementById('searchForm');
+  if(!f) throw new Error('form Transaction New Record nggak ketemu');
+  const opsi = n => [...((f.querySelector(`[name="${n}"]`)||{}).options||[])];
+  const fm = opsi('fund_methods[]').filter(o => /^(0|8)$/.test(o.value) || /^(bank|ewallet)\d+$/.test(o.value) || (/^pg_/.test(o.value) && /qrishoki/i.test(o.text))).map(o => o.value);
+  const credit = opsi('recordType').find(o => /credit/i.test(o.text)), confirm = opsi('status').find(o => /^confirm/i.test(o.text.trim()));
+  if(!fm.length) throw new Error('pilihan Bank / E-Wallet di BO nggak kebaca');
+  if(!credit || !confirm) throw new Error('filter Credit / Confirm di BO nggak kebaca');
+  const pairs = [];
+  [...f.elements].forEach(el => {
+    if(!el.name || el.disabled || el.multiple) return;
+    const t = (el.type||'').toLowerCase();
+    if(/^(submit|button|file|checkbox|radio)$/.test(t)) return;          // Show Promotion & Show Subsidi = OFF
+    pairs.push([el.name, el.tagName==='SELECT' ? (([...el.options].find(o=>o.selected)||el.options[0]||{}).value||'') : (el.value||'')]);
+  });
+  slForm = {pairs, fm, credit:credit.value, confirm:confirm.value};
+  return slForm;
+}
+// baca HTML hasil BO tanpa DOMParser (sehari bisa 60 MB)
+function slBacaBO(s, d, out){
+  const i = s.indexOf('<tbody'); if(i < 0) return;
+  let z = s.indexOf('<tfoot', i); if(z < 0) z = s.lastIndexOf('</tbody>'); // footer "Total" jangan ikut kebaca
+  s = s.slice(i, z > i ? z : s.length);
+  const re = /<tr[^>]*>\s*<td[^>]*>\s*\d+\s*<\/td>/g, pos = [];
+  let m; while((m = re.exec(s))) pos.push(m.index);
+  for(let k=0; k<pos.length; k++){
+    const seg = s.slice(pos[k], k+1 < pos.length ? pos[k+1] : s.length);
+    const tid = (seg.match(/>\s*(\d{5,})\s*<\/a>/)||[])[1]; if(!tid) continue;
+    const um = seg.match(/member_details\/\d+[^>]*>([\s\S]*?)<\/a>/);
+    const user = um ? um[1].replace(/<[^>]+>/g,' ').trim().split(/\s+/).pop() : '';
+    const cr = seg.match(/class="amount_font"[^>]*data-sort="([\d.]+)"/);   // kolom Credit
+    const amts = cr ? [Math.round(parseFloat(cr[1])||0)] : [...seg.matchAll(/class="amount_font"[^>]*>\s*([\d.,]+)\s*</g)].map(x => Math.round(parseFloat(x[1].replace(/,/g,''))||0));
+    out.push({user, amt: amts.length ? Math.max(...amts) : 0, ref:((seg.match(SL_UUID)||[])[0]||'').toLowerCase(), tid:normTid(tid), d});
+  }
+}
+async function slTarikBO(p, out){
+  const F = await slFormBO(), body = new URLSearchParams();
+  F.pairs.forEach(([k,v]) => {
+    if(k==='_token') v = csrf() || v;
+    else if(k==='daterange') v = slWIB(p.a) + ' - ' + slWIB(p.z - 1000);
+    else if(k==='recordType') v = F.credit;
+    else if(k==='status') v = F.confirm;
+    else if(k==='form_option') v = 'Search';
+    body.append(k, v);
+  });
+  F.fm.forEach(v => body.append('fund_methods[]', v));
+  body.append('promo_data', '');
+  let r, e0;
+  for(let n=0; n<2; n++){
+    try{ r = await fetch(TRX_PAGE.ajax, {method:'POST', credentials:'include', headers:HDR_POST, body:body.toString()}); cekRes(r); break; }
+    catch(e){ e0 = e; r = null; if(/sesi BO habis/.test(e.message)) break; await sleep(800); }
+  }
+  if(!r) throw e0;
+  slBacaBO(await r.text(), p.d, out);
+}
+function slCocok(qh, bo){
+  const byTid = new Map(), byRef = new Map(), byUA = new Map(), pakai = new Set();
+  bo.forEach(b => {
+    if(b.tid && !byTid.has(b.tid)) byTid.set(b.tid, b);
+    if(b.ref && !byRef.has(b.ref)) byRef.set(b.ref, b);
+    const k = b.user.toLowerCase() + '|' + b.amt; (byUA.get(k) || byUA.set(k, []).get(k)).push(b);
+  });
+  const beda = [], qhSaja = [], sisa = [];
+  qh.forEach(q => {
+    let b = (q.tid && byTid.get(q.tid)) || (q.ref && byRef.get(q.ref));
+    if(b && pakai.has(b)) b = null;
+    if(!b){ sisa.push(q); return; }
+    pakai.add(b);
+    if(b.amt !== q.amt && (q.d || b.d)) beda.push({q, b});
+  });
+  sisa.forEach(q => {
+    const b = (byUA.get(q.user.toLowerCase() + '|' + q.amt) || []).find(x => !pakai.has(x));
+    if(b){ pakai.add(b); return; }
+    if(q.d) qhSaja.push(q);
+  });
+  return {qhSaja, boSaja: bo.filter(b => b.d && !pakai.has(b)), beda};
+}
+const slEsc = s => String(s==null?'':s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+function slRender(){
+  const r = slHasil, g = $('#sl-grid'), h = $('#sl-hasil'); if(!g || !h) return;
+  const kartu = (judul, sub, n, tot) => `<div class="st-c"><h4>${judul}</h4><small>${sub}</small>
+    <div class="ln"><span>Transaksi</span><b>${n==null?'-':formatRibuan(n)||'0'}</b></div>
+    <div class="ln"><span>Total</span><b>${tot==null?'-':stRp(tot)}</b></div></div>`;
+  if(!r){ g.innerHTML = ''; h.innerHTML = ''; return; }
+  const nS = r.qhSaja.length + r.boSaja.length + r.beda.length;
+  g.innerHTML = kartu('Qrishoki', 'Deposit Report · Success · paid ' + r.tgl, r.qhN, r.qhT)
+    + kartu('BO', 'Transaction New Record · Credit · Confirm', r.boN, r.boT)
+    + `<div class="st-c tot"><h4>Selisih</h4><small>Qrishoki − BO</small>
+      <div class="ln"><span>Transaksi</span><b>${formatRibuan(nS)||'0'}</b></div>
+      <div class="ln"><span>Total</span><b>${r.qhT-r.boT<0?'-':''}${stRp(Math.abs(r.qhT-r.boT))}</b></div></div>`
+    + `<div class="st-c"><h4>Rincian</h4><small>baris yang beda</small>
+      <div class="ln kc"><span>Qrishoki ada, BO nggak</span><b>${r.qhSaja.length}</b></div>
+      <div class="ln kc"><span>BO ada, qrishoki nggak</span><b>${r.boSaja.length}</b></div>
+      <div class="ln kc"><span>Nominal beda</span><b>${r.beda.length}</b></div></div>`;
+  if(!nS){ h.innerHTML = r.jalan ? '' : `<div class="sl-ok">✓ Nggak ada selisih — ${formatRibuan(r.qhN)} transaksi qrishoki cocok semua sama BO.</div>`; return; }
+  const baris = [];
+  r.qhSaja.forEach(q => baris.push(['<span class="k" style="color:#f87171">Qrishoki ada · BO nggak</span>', q.user, q.amt, q.tid, q.ref]));
+  r.boSaja.forEach(b => baris.push(['<span class="k" style="color:#fbbf24">BO ada · qrishoki nggak</span>', b.user, b.amt, b.tid, b.ref]));
+  r.beda.forEach(({q,b}) => baris.push([`<span class="k" style="color:#60a5fa">Nominal beda · BO ${stRp(b.amt)}</span>`, q.user, q.amt, q.tid || b.tid, q.ref || b.ref]));
+  h.innerHTML = `<div class="st-bar"><span class="hint" style="margin:0">${nS} transaksi selisih. Salin = ID · Nominal · TID (tab, langsung paste ke sheet).</span><span class="grow"></span><button class="btn sm" type="button" id="sl-copy">⧉ Salin selisih</button></div>
+    <div class="am-box"><table class="sl-tb"><thead><tr><th>#</th><th>Keterangan</th><th>ID Member</th><th style="text-align:right">Nominal</th><th>TID</th><th>Ref No</th></tr></thead><tbody>`
+    + baris.map((x,i) => `<tr><td>${i+1}</td><td>${x[0]}</td><td class="m">${slEsc(x[1])}</td><td class="n">${stRp(x[2])}</td><td class="m">${slEsc(x[3]||'-')}</td><td class="m" style="font-size:11px;color:#9a96c0">${slEsc(x[4]||'-')}</td></tr>`).join('')
+    + '</tbody></table></div>';
+  r.salin = baris.map(x => [x[1], x[2], x[3]||''].join('\t')).join('\n');
+}
+async function slHitung(){
+  const tgl = $('#sl-tgl').value, st = $('#sl-st');
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(tgl)) return;
+  if(BO_GIGA){ st.style.color = '#f87171'; st.textContent = '⚠ Selisih Deposit baru bisa di BO UG (Transaction New Record /transaction).'; return; }
+  const id = ++slRun, aktif = () => !appStop && id === slRun, t0 = Date.now();
+  const awalBulan = tgl.slice(0,8) + '01';
+  const trxRange = new Date(stAwalJam(stGeser(awalBulan, -1), 0)).toISOString() + ',' + new Date(stAwalJam(tgl, 24) + SL_MARGIN - 1).toISOString();
+  const pot = slPotong(tgl), qh = [], bo = [];
+  let nQ = 0, nB = 0, gagal = '';
+  slHasil = null; slRender();
+  $('#sl-go').disabled = true;
+  st.style.color = '';
+  const prog = () => { if(aktif()) st.textContent = `⏳ ${tgl} · qrishoki ${nQ}/${pot.length} jam (${formatRibuan(qh.length)||0} trx) · BO ${nB}/${pot.length} jam (${formatRibuan(bo.length)||0} trx)…`; };
+  prog();
+  try{ await slFormBO(); }catch(e){ gagal = 'BO: ' + e.message; }
+  if(!gagal) await Promise.all([
+    paralel(pot, SL_PAR_QH, async p => { if(!aktif() || gagal) return; try{ await slTarikQH(p, trxRange, qh); }catch(e){ gagal = gagal || 'qrishoki: ' + e.message; } nQ++; prog(); }),
+    paralel(pot, SL_PAR_BO, async p => { if(!aktif() || gagal) return; try{ await slTarikBO(p, bo); }catch(e){ gagal = gagal || 'BO: ' + e.message; } nB++; prog(); })
+  ]);
+  if(!aktif()) return;
+  $('#sl-go').disabled = false;
+  if(gagal){ st.style.color = '#f87171'; st.textContent = '⚠ Gagal: ' + gagal + (/qrishoki/.test(gagal) ? ' (login qrishoki di Chrome ini)' : '') + ' — klik Cek Selisih lagi'; return; }
+  // dobel (potongan nempel) dibuang
+  const unik = l => { const s = new Set(); return l.filter(x => { const k = x.tid || x.ref || (x.user + '|' + x.amt + '|' + Math.random()); if(s.has(k)) return false; s.add(k); return true; }); };
+  const Q = unik(qh), B = unik(bo);
+  const c = slCocok(Q, B), qd = Q.filter(x => x.d), bd = B.filter(x => x.d);
+  slHasil = Object.assign({tgl, qhN:qd.length, qhT:qd.reduce((a,x)=>a+x.amt,0), boN:bd.length, boT:bd.reduce((a,x)=>a+x.amt,0)}, c);
+  slRender();
+  st.textContent = `✓ ${tgl} · selesai ${((Date.now()-t0)/1000).toFixed(1)} dtk · ${slWIB(Date.now()).slice(11,16)} WIB` + (stAwalJam(tgl, 24) > Date.now() ? ' · hari ini (masih berjalan)' : '');
+}
+$('#sl-tgl').value = stHariWIB(1);
+const slSet = t => { if(t > stHariWIB(0)) t = stHariWIB(0); $('#sl-tgl').value = t; slHitung(); };
+$('#sl-prev').addEventListener('click', () => slSet(stGeser($('#sl-tgl').value || stHariWIB(1), -1)));
+$('#sl-next').addEventListener('click', () => slSet(stGeser($('#sl-tgl').value || stHariWIB(1), 1)));
+$('#sl-today').addEventListener('click', () => slSet(stHariWIB(0)));
+$('#sl-yday').addEventListener('click', () => slSet(stHariWIB(1)));
+$('#sl-tgl').addEventListener('change', () => slSet($('#sl-tgl').value));
+$('#sl-go').addEventListener('click', () => slHitung());
+$('#sl-hasil').addEventListener('click', e => {
+  if(!e.target.closest('#sl-copy') || !slHasil || !slHasil.salin) return;
+  salin(slHasil.salin); toast((slHasil.salin.split('\n').length) + ' baris selisih disalin');
+});
 
 // ==========================================================
 // 💸 ADJUST DEPOSIT / WITHDRAWAL (v2.17.0)
