@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.53.0
+// @version      2.53.1
 // @description  Dashboard auto confirm / reject WD per gateway (jenis bank / e-wallet dibaca dari BO per web) & nominal + Refund Bridge + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal) + Balance Mutation Report qrishoki (Settlement hari ini, Gross / Nett bisa di-copy) + Selisih Deposit (qrishoki Success per paid date vs BO Transaction New Record Credit Confirm, keluarin ID + nominal + TID yang selisih) + Selisih Withdraw (qrishoki Withdraw Report Success, Total Amount vs BO Debit Confirm yang diproses Payment Gateway) + Coin Log (BO Credit Logs per hari 01:00:00 – 00:59:59 besoknya, download Excel + salin saldo akhir). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO
 // @author       You
 // @include      *instant_transaction*
@@ -4705,7 +4705,7 @@ function clXlsx(r){
     ? `<c r="${kol(i)}${n}"${st ? ' s="' + st + '"' : ''}><v>${v}</v></c>`
     : `<c r="${kol(i)}${n}" t="inlineStr"${st ? ' s="' + st + '"' : ''}><is><t>${x(v)}</t></is></c>`);
   const baris = [['#', 'Date & Time', 'Transaction Id', 'Transaction Type', 'Debit', 'Credit', 'Balance', 'Credited By']];
-  r.rows.forEach((o, i) => baris.push([i + 1, o.t, o.tid, o.tipe, o.deb || '', o.kre || '', o.bal, o.by]));
+  r.rows.slice().reverse().forEach((o, i) => baris.push([i + 1, o.t, o.tid, o.tipe, o.deb || '', o.kre || '', o.bal, o.by]));   // v2.53.1: urut waktu pertama (01:00:00) -> terakhir (00:59:59)
   baris.push(['', '', '', 'Total:', r.rows.reduce((s, o) => s + o.deb, 0), r.rows.reduce((s, o) => s + o.kre, 0), '', '']);
   const xml = baris.map((b, j) => `<row r="${j + 1}">` + b.map((v, i) => sel(v, i, j + 1, j === 0 ? 1 : (i >= 4 && i <= 6 && typeof v === 'number' ? 2 : 0))).join('') + '</row>').join('');
   const sheet = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols><col min="1" max="1" width="7" customWidth="1"/><col min="2" max="2" width="20" customWidth="1"/><col min="3" max="3" width="22" customWidth="1"/><col min="4" max="4" width="28" customWidth="1"/><col min="5" max="7" width="18" customWidth="1"/><col min="8" max="8" width="22" customWidth="1"/></cols><sheetData>${xml}</sheetData></worksheet>`;
