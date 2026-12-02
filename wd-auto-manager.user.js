@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.50.0
+// @version      2.51.0
 // @description  Dashboard auto confirm / reject WD per gateway (jenis bank / e-wallet dibaca dari BO per web) & nominal + Refund Bridge + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal) + Balance Mutation Report qrishoki (Settlement hari ini, Gross / Nett bisa di-copy) + Selisih Deposit (qrishoki Success per paid date vs BO Transaction New Record Credit Confirm, keluarin ID + nominal + TID yang selisih) + Selisih Withdraw (qrishoki Withdraw Report Success, Total Amount vs BO Debit Confirm yang diproses Payment Gateway). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO
 // @author       You
 // @include      *instant_transaction*
@@ -4502,7 +4502,9 @@ function slwRender(){
     <div class="ln"><span>Transaksi</span><b>${formatRibuan(n)||'0'}</b></div>
     <div class="ln"><span>Total</span><b>${stRp(tot)}</b></div></div>`;
   const nS = r.qhSaja.length + r.boSaja.length + r.beda.length;
-  g.innerHTML = kartu('Qrishoki', 'Withdraw Report · Success · Total Amount · ' + r.tgl, r.qhN, r.qhT)
+  g.innerHTML = kartu('Qrishoki', 'Withdraw Report · Success · Total Amount · ' + r.tgl, r.qhN, r.qhT).replace(/<\/div>$/, `
+    <div class="ln kc"><span>Fee (Rp ${formatRibuan(SLW_FEE)} × ${formatRibuan(r.qhN)||0})</span><b>${stRp(SLW_FEE * r.qhN)}</b></div>
+    <div style="display:flex;gap:6px;margin-top:10px"><input class="txt" id="slw-cs" placeholder="CS" title="Nama CS (kolom CS)" style="width:90px;padding:4px 8px" value="${slEsc(slwCS())}"><button class="btn sm" type="button" id="slw-sheet" style="flex:1">⧉ Copy ke sheet</button></div></div>`)
     + kartu('BO', 'Debit · Confirm · ada tanda -: (Payment Gateway)', r.boN, r.boT)
     + `<div class="st-c tot"><h4>Selisih</h4><small>Qrishoki − BO</small>
       <div class="ln"><span>Transaksi</span><b>${formatRibuan(nS)||'0'}</b></div>
@@ -4525,6 +4527,23 @@ function slwRender(){
     + '</tbody></table></div>' + infoBeres;
   r.salin = baris.map(x => [x[3]||'', x[2], x[1]||''].join('\t')).join('\n');
 }
+// v2.51.0: Copy ke sheet (2 baris): Total Amount WD qrishoki + FEE (Rp 1.200 × jumlah WD). Kolom DATE · FROM · NOMINAL · TO · CS · NOTE
+const SLW_FEE = 1200, SLW_BLN_EN = ['JAN','FEB','MAR','APR','MAY','JUN','JUL','AUG','SEP','OCT','NOV','DEC'];
+const slwCS = () => { try{ return localStorage.getItem('wdm_slw_cs') || 'PENDI'; }catch(e){ return 'PENDI'; } };
+function slwBarisSheet(r, cs){
+  const [, m, d] = r.tgl.split('-').map(Number), tglKirim = slTglID(stGeser(r.tgl, 1));
+  const note = 'COCOKIN SALDO WD TANGGAL ' + d + ' ' + SLW_BLN_EN[m-1];
+  return [
+    [tglKirim, 'FEE', formatRibuan(Math.round(r.qhT)) || '0', 'WD QRISHOKI', cs, note].join('\t'),
+    [tglKirim, 'FEE', formatRibuan(SLW_FEE * r.qhN) || '0', 'FEE', cs, note].join('\t')
+  ].join('\n');
+}
+$('#slw-grid').addEventListener('click', e => {
+  if(!e.target.closest('#slw-sheet') || !slwHasil) return;
+  const cs = ($('#slw-cs') && $('#slw-cs').value.trim().toUpperCase()) || slwCS();
+  try{ localStorage.setItem('wdm_slw_cs', cs); }catch(x){}
+  salin(slwBarisSheet(slwHasil, cs)); toast('2 baris WD qrishoki ' + slTglID(slwHasil.tgl) + ' disalin');
+});
 async function slwHitung(){
   const tgl = $('#slw-tgl').value, st = $('#slw-st');
   if(!/^\d{4}-\d{2}-\d{2}$/.test(tgl)) return;
