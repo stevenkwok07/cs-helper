@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.57.2
+// @version      2.57.3
 // @description  Dashboard auto confirm / reject WD per gateway (jenis bank / e-wallet dibaca dari BO per web) & nominal + Refund Bridge + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal) + Balance Mutation Report qrishoki (Settlement hari ini, Gross / Nett bisa di-copy) + Selisih Deposit (qrishoki Success per paid date vs BO Transaction New Record Credit Confirm, keluarin ID + nominal + TID yang selisih) + Selisih Withdraw (qrishoki Withdraw Report Success, Total Amount vs BO Debit Confirm yang diproses Payment Gateway) + Cek Buku (Google Sheet semua tab sesuai rumus coin buku vs BO Transaction Summary per fund method + Withdraw + Promotion + Rebate, Credit Log ber-ID vs UP / CUT CREDIT, cek ID + nominal kalau nggak pas) + Coin Log (BO Credit Logs per hari 01:00:00 – 00:59:59 besoknya, download Excel + salin saldo akhir). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO
 // @author       You
 // @include      *instant_transaction*
@@ -4970,7 +4970,9 @@ function bkBaca(wb, tgl){
   if(!rg.length) rg = Object.keys(T).filter(n => /^(COIN HISTORY|WITHDRAW|DANA|SL WD BOT BCA|WITHDRAW BOT|JMPAY|EWALLET|PULSA)$/.test(n)).map(n => ({tab:n, c1:6, c2:Math.max(6, (T[n][3]||[]).length - 2), r1:4, r2:1051}));
   let rgA = bkRange(rA1, 'COIN HISTORY').filter(x => x.c1 === 0);
   if(!rgA.length) rgA = rg.map(x => ({tab:x.tab, c1:0, c2:0, r1:x.r1, r2:x.r2}));
-  const kol = {}, upcut = [], info = {rumusA3:rA3, tab:[...new Set(rg.map(x => x.tab))]}, tot = {A:0, bank:0};
+  const kol = {}, upcut = [], info = {rumusA3:rA3, tab:[...new Set(rg.map(x => x.tab))]}, tot = {A:0, bank:0}, cum = {A:0, bank:0, awal:''}, batas = stGeser(tgl, -16);
+  // v2.57.3: kumulatif awal periode buku s/d tanggal ini (adjustment yang nyebrang hari jadi impas)
+  const kumul = (dt, k, v) => { if(!dt || dt > tgl || dt < batas) return; cum[k] += v; if(!cum.awal || dt < cum.awal) cum.awal = dt; };
   let promo = null, rebate = null;
   for(const g of rg){
     const rows = T[g.tab]; if(!rows) continue;
@@ -4988,14 +4990,16 @@ function bkBaca(wb, tgl){
       label[c] = {kunci:bkKunci(L), akun:String(r3[c]||'').trim()};
     }
     for(let i = g.r1; i <= Math.min(g.r2, rows.length - 1); i++){
-      const r = rows[i]; if(!r || bkTgl(r[cD]) !== tgl) continue;
+      const r = rows[i]; if(!r) continue;
+      const dt = bkTgl(r[cD]); if(!dt) continue;
+      if(dt !== tgl){ for(let c = g.c1; c <= g.c2; c++){ const v = Math.round(bkAngka(r[c])); if(v) kumul(dt, 'bank', v); } continue; }
       const user = String(r[cU] == null ? '' : r[cU]).trim();
       const nama = cNama >= 0 ? String(r[cNama]||'').trim() : String(r.filter(v => String(v).trim()).slice(-1)[0] || '').trim();
       const jam = cT >= 0 ? (typeof r[cT] === 'number' ? new Date(Math.round((r[cT] % 1) * 864e5)).toISOString().slice(11,19) : String(r[cT]||'').trim()) : '';
       const base = {tab:g.tab, row:i+1, user, jam, cs:cC >= 0 ? String(r[cC]||'').trim() : '', nama};
       for(let c = g.c1; c <= g.c2; c++){
         const v = Math.round(bkAngka(r[c])); if(!v) continue;
-        tot.bank += v;
+        tot.bank += v; kumul(tgl, 'bank', v);
         const L = label[c], x = kol[L.kunci] || (kol[L.kunci] = {kunci:L.kunci, dep:0, wd:0, buku:[], luar:[], akun:new Set(), tab:new Set()});
         x.tab.add(g.tab); if(L.akun) x.akun.add(L.akun);
         const it = Object.assign({amt:Math.abs(v), akun:L.akun}, base);
@@ -5009,8 +5013,10 @@ function bkBaca(wb, tgl){
     const rows = T[g.tab]; if(!rows) continue;
     const H = (rows[Math.max(0, g.r1 - 1)] || []).map(bkUp), cD = H.indexOf('DATE') >= 0 ? H.indexOf('DATE') : 1, cU = H.indexOf('USER ID') >= 0 ? H.indexOf('USER ID') : 4;
     for(let i = g.r1; i <= Math.min(g.r2, rows.length - 1); i++){
-      const r = rows[i]; if(!r || bkTgl(r[cD]) !== tgl) continue;
-      const v = Math.round(bkAngka(r[0])); if(!v) continue;
+      const r = rows[i]; if(!r) continue;
+      const dt = bkTgl(r[cD]), v = Math.round(bkAngka(r[0])); if(!dt || !v) continue;
+      kumul(dt, 'A', v);
+      if(dt !== tgl) continue;
       tot.A += v;
       // UP / CUT yang langsung dipotong kolom bank di baris yang sama (mis. ESPAY DEBIT 10.000) = efek coin 0 -> bukan credit log
       const kolBank = rg.filter(x => x.tab === g.tab).reduce((s, x) => { for(let c = x.c1; c <= x.c2; c++) s += Math.round(bkAngka(r[c])); return s; }, 0);
@@ -5023,11 +5029,11 @@ function bkBaca(wb, tgl){
     }
   }
   Object.values(kol).forEach(x => { x.akun = [...x.akun].join(' / '); x.tab = [...x.tab].join(', '); });
-  return {kol, upcut, promo, rebate, info, tot};
+  return {kol, upcut, promo, rebate, info, tot, cum};
 }
 // BO Transaction Summary (Confirm) -> {fm:[{label,kunci,n,dep,wd}], tot:{dep,wd,adjDep,adjWd,promo,cancel,rebate}}
 const BK_SUM = BO_GIGA ? {form:'/transactions/transaction', ajax:'/transactions/transaction_ajax'} : null;
-async function bkSummary(tgl){
+async function bkSummary(tgl, dari){
   if(!BK_SUM) throw new Error('Transaction Summary baru support BO GIGA');
   const r0 = await fetch(BK_SUM.form, {credentials:'include'}); cekRes(r0);
   const d0 = new DOMParser().parseFromString(await r0.text(), 'text/html');
@@ -5040,7 +5046,7 @@ async function bkSummary(tgl){
     if((t === 'checkbox' || t === 'radio') && !el.checked) return;
     let v = el.tagName === 'SELECT' ? (([...el.options].find(o => o.selected) || el.options[0] || {}).value || '') : (el.value || '');
     if(el.name === '_token') v = csrf() || v;
-    else if(el.name === 'daterange') v = tgl + ' 00:00:00 - ' + tgl + ' 23:59:59';
+    else if(el.name === 'daterange') v = (dari || tgl) + ' 00:00:00 - ' + tgl + ' 23:59:59';
     else if(el.name === 'status'){ const o = [...el.options].find(o => /^confirm/i.test(o.text.trim())); if(o) v = o.value; }
     if(!body.has(el.name)) body.append(el.name, v);   // form punya _token dobel
   });
@@ -5142,7 +5148,10 @@ function bkRender(){
     [['BO Commission Rebate', clRp(r.rebate.bo)], ['Buku', r.rebate.ada ? stRp(r.rebate.buku) : '<span style="color:#f87171">nggak ada barisnya</span>'], ['Selisih (Buku − BO)', sgn(Math.round(r.rebate.buku - r.rebate.bo)), 1]], r.rebate.pas);
   if(r.coinH) html += kartu('Coin harian', 'rumus coin buku (UP / CUT − kolom bank) tanggal ini vs BO Transaction Summary',
     [['Buku (coin ±)', sgn(Math.round(r.coinH.buku))], ['BO (coin ±)', sgn(Math.round(r.coinH.bo))], ['Selisih (Buku − BO)', sgn(Math.round(r.coinH.selisih)), 1],
-     ['UP / CUT lain buku', sgn(r.coinH.adjBuku), 1], ['Adj Deposit BO', sgn(Math.round(r.coinH.adjBO)), 1]].concat(r.coinH.lain ? [['Winlose / Reff / Bonus Credit BO', stRp(r.coinH.lain), 1]] : []), r.coinH.pas);
+     ['UP / CUT lain buku', sgn(r.coinH.adjBuku), 1], ['Adj Deposit BO', sgn(Math.round(r.coinH.adjBO)), 1]].concat(r.coinH.lain ? [['Winlose / Reff / Bonus Credit BO', stRp(r.coinH.lain), 1]] : [])
+     .concat(r.coinH.cum ? [['Kumulatif ' + r.coinH.cum.awal.slice(5) + ' s/d ' + r.tgl.slice(5) + ' (Buku − BO)', sgn(Math.round(r.coinH.cum.selisih))]] : []), r.coinH.pas,
+    r.coinH.cum && r.coinH.pas ? `<div class="hint" style="margin:6px 0 0">Harian beda ${sgn(Math.round(r.coinH.selisih))}, tapi kumulatif PAS → ada adjustment / refund yang dicatat beda tanggal di buku vs BO (mis. tarik kemarin, refund hari ini). Aman.</div>`
+    : r.coinH.cumErr ? `<div class="hint" style="margin:6px 0 0;color:#f87171">Kumulatif gagal dicek: ${slEsc(r.coinH.cumErr)}</div>` : '');
   if(r.coin) html += kartu('Coin (Credit Log ber-ID)', 'BO Credit Logs ' + slEsc(clAwal(r.tgl).slice(5)) + ' – ' + slEsc(clAkhir(r.tgl).slice(5)) + ' · tipe di luar Deposit / WD / Promotion / Reach To / Rebate / Adjustment',
     [['Credit Log ber-ID', `${formatRibuan(r.coin.cl.length)||0} trx`], ['Tipe nggak dikenal', `${r.coin.aneh.length}`, 1]], !r.coin.aneh.length);
   else if(r.coinErr) html += `<div class="st-c tot"><h4>Coin (Credit Log)</h4><small style="color:#f87171">⚠ ${slEsc(r.coinErr)}</small></div>`;
@@ -5207,11 +5216,21 @@ async function bkHitung(){
     r.rebate = {ada:!!B.rebate, buku:B.rebate ? Math.abs(B.rebate.amt) : 0, bo:T.rebate}; r.rebate.pas = Math.abs(r.rebate.buku - r.rebate.bo) < 1;
     // v2.57.2 COIN HARIAN (rumus coin buku dipersempit ke 1 tanggal): buku = ΣUP/CUT − Σkolom bank/PG, BO = dari Transaction Summary
     //   BO coin keluar = Deposit + Adj Deposit + (Promotion − Cancel) + Commission Rebate + Winlose Rebate + Reff Comm + Bonus Credit, coin masuk = Withdraw + Adj Withdraw
-    const bukuD = B.tot.A - B.tot.bank;
-    const boD = -(T.dep + T.adjDep + T.promo - T.cancel + T.rebate + T.winlose + T.reff + T.bonus) + T.wd + T.adjWd;
+    const bukuD = B.tot.A - B.tot.bank, boDari = X => -(X.dep + X.adjDep + X.promo - X.cancel + X.rebate + X.winlose + X.reff + X.bonus) + X.wd + X.adjWd;
+    const boD = boDari(T);
     const adjBuku = B.upcut.reduce((s, x) => s + x.amt, 0);
     r.coinH = {buku:bukuD, bo:boD, selisih:bukuD - boD, adjBuku, adjBO:-(T.adjDep), lain:T.winlose + T.reff + T.bonus, upcut:B.upcut};
-    r.coinH.pas = Math.abs(r.coinH.selisih) < 1;
+    r.coinH.harian = Math.abs(r.coinH.selisih) < 1;
+    r.coinH.pas = r.coinH.harian;
+    // kumulatif: awal periode buku s/d tanggal ini (1 request Transaction Summary lagi) -> adjustment / refund yang dicatat beda hari jadi impas
+    if(!r.coinH.harian && B.cum.awal && B.cum.awal < tgl){
+      st.textContent = '⏳ Coin harian beda — cek kumulatif ' + B.cum.awal + ' s/d ' + tgl + '…';
+      try{
+        const S2 = await bkSummary(tgl, B.cum.awal);
+        r.coinH.cum = {awal:B.cum.awal, buku:B.cum.A - B.cum.bank, bo:boDari(S2.tot)}; r.coinH.cum.selisih = r.coinH.cum.buku - r.coinH.cum.bo;
+        r.coinH.pas = Math.abs(r.coinH.cum.selisih) < 1;
+      }catch(e){ r.coinH.cumErr = e.message; }
+    }
     if(!r.promo.bo && !r.promo.ada) r.promo = null;
     if(!r.rebate.bo && !r.rebate.ada) r.rebate = null;
     bkHasil = r; bkRender();
