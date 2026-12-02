@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.43.0
-// @description  Dashboard auto confirm / reject WD per gateway & nominal + Refund Bridge + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO
+// @version      2.44.0
+// @description  Dashboard auto confirm / reject WD per gateway (jenis bank / e-wallet dibaca dari BO per web) & nominal + Refund Bridge + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO
 // @author       You
 // @include      *instant_transaction*
 // @include      *instanttransaction*
@@ -360,7 +360,9 @@ const BRIDGE_TOKEN = 'Steven';
 const KEY_DONE = 'wdm_done_bo';   // sama dengan script bridge lama, jadi riwayat reject refund kebawa
 
 // ===== GATEWAY =====
-const BANKS = [
+// v2.44.0: daftar ini cuma CADANGAN + sumber alias. Daftar asli dibaca dari dropdown filter Bank (#bank_id)
+// di halaman Instant Transaction, jadi jenis bank / e-wallet ngikutin web masing-masing (UG, GIGA, dst).
+const BANKS_DEF = [
   {k:'BCA',a:['bca']},
   {k:'BNI',a:['bni']},
   {k:'MANDIRI',a:['mandiri']},
@@ -370,15 +372,62 @@ const BANKS = [
   {k:'SUPERBANK',a:['superbank','super bank']},
   {k:'BANK NEO',a:['bank neo','neo commerce','neo']},
   {k:'BANK JAGO',a:['bank jago','jago']},
-  {k:'CIMB NIAGA',a:['cimb niaga','niaga']}
+  {k:'CIMB NIAGA',a:['cimb niaga','niaga','cimb']}
 ];
-const EWALLETS = [
+const EWALLETS_DEF = [
   {k:'OVO',a:['ovo']},
   {k:'DANA',a:['dana']},
   {k:'LINKAJA',a:['linkaja','link aja']},
   {k:'GOPAY',a:['gopay','go pay']}
 ];
-const ALL_OPTS = [...BANKS, ...EWALLETS];
+const KEY_GWBO = 'wdm_gw_bo_' + location.host;
+let BANKS = BANKS_DEF.slice(), EWALLETS = EWALLETS_DEF.slice(), GW_SRC = 'cadangan';
+let ALL_OPTS = [...BANKS, ...EWALLETS];
+// Baca #bank_id. Format UG: "88"=BCA, "51_e"=OVO, "49_p"=pulsa, "61_pg"=PG. Format GIGA: "Bank / BCA", "E-wallet / DANA", "Pulsa / XL".
+// Diambil: Bank & E-Wallet. Dibuang: Pulsa, Payment Gateway, yang ada QRIS, dan bank yang namanya sama dengan PG (mis. NETZPAY).
+function bacaGwBO(doc){
+  const sel=(doc||document).querySelector('select#bank_id, select[name="bank_id[]"]');
+  if(!sel) return null;
+  const bank=[], ew=[], pg=new Set();
+  [...sel.options].forEach(o=>{
+    const v=String(o.value||'').trim(), t=String(o.text||'').trim().toUpperCase().replace(/\s+/g,' ');
+    if(!t) return;
+    let jenis=null, m;
+    if(/^\d+_pg$/i.test(v)){ pg.add(t.replace(/^PG\s+/,'')); return; }
+    if(/^\d+$/.test(v)) jenis='b';
+    else if(/^\d+_e$/i.test(v)) jenis='e';
+    else if((m=v.match(/^(bank|e-?wallet)\s*\/\s*(.+)$/i))) jenis=/^bank/i.test(m[1])?'b':'e';
+    if(!jenis || /QRIS/.test(t)) return;
+    (jenis==='b'?bank:ew).push(t);
+  });
+  const b=bank.filter(t=>!pg.has(t)), e=ew;
+  if(!b.length && !e.length) return null;
+  return {b:[...new Set(b)], e:[...new Set(e)]};
+}
+function pasangGw(d){
+  const semua=[...BANKS_DEF, ...EWALLETS_DEF];
+  const jadi=nama=>{
+    const n=norm(nama);
+    const lama=semua.find(o=>o.k===nama || o.a.some(a=>n.includes(' '+a+' ')));
+    const a=[nama.toLowerCase().replace(/[^a-z0-9]+/g,' ').trim()];
+    if(lama) lama.a.forEach(x=>{ if(!a.includes(x)) a.push(x); });
+    return {k:nama, a};
+  };
+  BANKS=d.b.map(jadi); EWALLETS=d.e.map(jadi);
+  ALL_OPTS=[...BANKS, ...EWALLETS];
+}
+(function initGw(){
+  let d=bacaGwBO();
+  if(d){ GW_SRC='BO'; try{ localStorage.setItem(KEY_GWBO, JSON.stringify({t:Date.now(), ...d})); }catch(e){} }
+  else { try{ const c=JSON.parse(localStorage.getItem(KEY_GWBO)||'null'); if(c && (c.b||[]).length+(c.e||[]).length){ d={b:c.b||[], e:c.e||[]}; GW_SRC='simpanan'; } }catch(e){} }
+  if(d) pasangGw(d);
+})();
+// Cocokin teks Fund Method: alias paling panjang dicek dulu (biar "cimb niaga" menang dari "niaga", "bank neo" dari "neo")
+function matchGwList(n){
+  let best=null, len=0;
+  ALL_OPTS.forEach(o=>o.a.forEach(a=>{ if(a.length>len && n.includes(' '+a+' ')){ best=o; len=a.length; } }));
+  return best;
+}
 
 // ===== DAFTAR ALASAN REJECT =====
 // v2.19.0: alasan reject SELALU diambil dari form reject BO situs yang lagi dipakai (per domain).
@@ -505,8 +554,7 @@ function kolom(table){
 }
 function norm(t){ return ' '+String(t).toLowerCase().replace(/[^a-z0-9]+/g,' ').trim()+' '; }
 function matchGw(teks){
-  const n=norm(teks);
-  const o=ALL_OPTS.find(o=>o.a.some(a=>n.includes(' '+a+' ')));
+  const o=matchGwList(norm(teks));
   return o?o.k:null;
 }
 function getNominal(tr, td){
@@ -1564,7 +1612,7 @@ root.innerHTML=`
       <div class="pnl g">
         <div class="ph"><div><h3>Approval Gateway Configuration</h3><small>Konfigurasi otomatis konfirmasi (Auto Confirm) transaksi WD</small></div><span class="tag g">✓ Automatic Approval Criteria</span></div>
         <div class="cols">
-          <div><div class="lbl">Pilih Gateway (Auto Confirm)</div><div class="gwbox" id="w-gw-c"></div><div class="hint">Hilangkan centang = gateway pindah ke Blokir (Auto Reject).</div></div>
+          <div><div class="lbl">Pilih Gateway (Auto Confirm)</div><div class="gwbox" id="w-gw-c"></div><div class="hint">Hilangkan centang = gateway pindah ke Blokir (Auto Reject). <span id="w-gw-src"></span></div></div>
           <div>
             <div class="lbl">Batas Nominal Otomatis</div>
             <div class="hint" style="margin:0 0 4px">Minimum Threshold</div>
@@ -1902,6 +1950,10 @@ function renderGw(){
   };
   $('#w-gw-c').innerHTML=box('confirm');
   $('#w-gw-r').innerHTML=box('reject');
+  const src=$('#w-gw-src');
+  if(src) src.textContent = GW_SRC==='BO' ? `Daftar bank / e-wallet dari BO web ini (${ALL_OPTS.length}).`
+    : GW_SRC==='simpanan' ? `Daftar bank / e-wallet dari simpanan BO web ini (${ALL_OPTS.length}).`
+    : '⚠ Filter Bank BO nggak kebaca — pakai daftar cadangan.';
 }
 function onGwChange(e){
   const t=e.target; if(!t.dataset.gw || t.checked) return;
