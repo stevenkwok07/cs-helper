@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.40.1
+// @version      2.41.0
 // @description  Dashboard auto confirm / reject WD per gateway & nominal + Refund Bridge + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO
 // @author       You
 // @include      *instant_transaction*
@@ -1766,7 +1766,7 @@ root.innerHTML=`
 
   <section class="view" data-view="settle">
     <div class="pnl am" style="margin-bottom:12px">
-      <div class="ph"><div><h3>⚡ Settlement berjalan</h3><small>Active balance qrishoki + WD <b>Pending</b> + WD <b>Success</b> (Amount, udah termasuk Downline Fee) · WD hari ini 00:00 WIB – sekarang · update tiap 10 detik selama menu ini kebuka</small></div><span class="grow"></span>
+      <div class="ph"><div><h3>⚡ Settlement berjalan</h3><small>Active balance qrishoki + WD <b>Pending</b> + WD <b>Success</b> (Amount, udah termasuk Downline Fee) · WD hari ini 00:00 WIB – sekarang · live (±2 detik) selama menu ini kebuka</small></div><span class="grow"></span>
         <button class="btn sm ghost" type="button" id="sb-ref">⟳ Update</button>
         <button class="btn sm ghost" type="button" id="sb-copy2" style="display:none">⧉ Salin lagi</button>
         <button class="btn sm" type="button" id="sb-copy" disabled>⧉ Salin WEB + nominal</button>
@@ -2281,29 +2281,60 @@ function sbWeb(){
   let manual = ''; try{ manual = GM_getValue('wdm_sb_web', '') || ''; }catch(e){}
   return manual ? {nama:manual, manual:true} : {nama:namaWebBO(), manual:false};
 }
-async function sbTot(st, range){
-  let amt = 0, n = 0, fee = 0; const seen = new Set();
-  for(let page = 1; page <= 20; page++){
-    const x = await gmJson(QH_API + '?' + new URLSearchParams({page:String(page), limit:'1000', 'filter[status]':st, 'filter[transaction_date]':range}));
-    if(!x || !Array.isArray(x.data)) throw new Error('format WD report qrishoki berubah');
-    x.data.forEach(r => {
-      if(String(r.status||'').toLowerCase() !== st.toLowerCase()) return;
-      const id = (r.transaction_id && (r.transaction_id.name || r.transaction_id)) || r.whitelabel_transaction_id; if(id){ const k = String(id); if(seen.has(k)) return; seen.add(k); }
-      const fe = Number(r.fee_amount)||0, a = Number(r.amount); amt += isFinite(a) && a ? a : (Number(r.total_downline_amount)||0) + fe; fee += fe; n++;
-    });
-    if(!(x.links && x.links.next) || x.data.length < 1000) break;
-  }
-  return [amt, n, fee];
+// v2.41.0 hampir real-time: data WD disimpan per transaksi (SBM). Tiap ±2 dtk: saldo + 100 WD terbaru hari ini (cepat),
+// tiap 30 dtk: tarik penuh Success + status belum selesai (biar yang ketinggalan ikut kebenerin).
+const SB_FAST_MS = 2000, SB_FULL_MS = 30000;
+let SBM = new Map(), sbHari = '', sbTFull = 0, sbBal = NaN, sbTBal = 0;
+const sbId = r => String((r.transaction_id && (r.transaction_id.name || r.transaction_id)) || r.whitelabel_transaction_id || '');
+const sbAmt = r => { const fe = Number(r.fee_amount)||0, a = Number(r.amount); return [isFinite(a) && a ? a : (Number(r.total_downline_amount)||0) + fe, fe]; };
+const sbLacak = st => /^success$/i.test(st) || QH_STAT_LIST.some(x => x.toLowerCase() === String(st).toLowerCase());
+function sbMasuk(m, r){
+  const id = sbId(r); if(!id) return;
+  const st = String(r.status||'');
+  if(!sbLacak(st)){ m.delete(id); return; }
+  const [a, fe] = sbAmt(r); m.set(id, [st, a, fe]);
 }
-async function sbAmbil(){
+async function sbList(q, maks){
+  const out = [], lim = q.limit || 1000;
+  for(let page = 1; page <= maks; page++){
+    const x = await gmJson(QH_API + '?' + new URLSearchParams(Object.assign({page:String(page), limit:String(lim)}, q.f)));
+    if(!x || !Array.isArray(x.data)) throw new Error('format WD report qrishoki berubah');
+    out.push(...x.data);
+    if(!(x.links && x.links.next) || x.data.length < lim) break;
+  }
+  return out;
+}
+const sbRange = () => qhIsoWIB(0, true) + ',' + new Date().toISOString();
+async function sbSaldo(){
+  const me = await gmJson(QH_HOST + '/api/employee/auth/me');
+  const bal = me && me.data && me.data.agent ? Number(me.data.agent.credit) : NaN;
+  if(!isFinite(bal)) throw new Error('active balance qrishoki nggak kebaca');
+  sbBal = bal; sbTBal = Date.now();
+}
+async function sbFull(){
+  const range = sbRange(), hari = stHariWIB(0);
+  const hasil = await Promise.all([sbSaldo(), ...['Success', ...QH_STAT_LIST].map(st => sbList({f:{'filter[status]':st, 'filter[transaction_date]':range}}, 20))]);
+  const m = new Map(); hasil.slice(1).flat().forEach(r => sbMasuk(m, r));
+  SBM = m; sbHari = hari; sbTFull = Date.now();
+}
+async function sbFast(){
+  if(sbHari !== stHariWIB(0)) return sbFull();   // ganti hari -> mulai dari nol
+  const [, rows] = await Promise.all([sbSaldo(), sbList({limit:100, f:{'filter[transaction_date]':sbRange()}}, 1)]);
+  rows.forEach(r => sbMasuk(SBM, r));
+}
+function sbHitung(){
+  const suc = [0,0,0], pend = [0,0,0], rinci = {};
+  SBM.forEach(([st, a, fe]) => {
+    const t = /^success$/i.test(st) ? suc : pend; t[0] += a; t[1]++; t[2] += fe;
+    if(t === pend) rinci[st] = (rinci[st]||0) + 1;
+  });
+  return {bal:sbBal, pend, suc, t:sbTBal || Date.now(), rinci:Object.entries(rinci)};
+}
+async function sbAmbil(penuh){
   if(sbJalan || appStop) return; sbJalan = true; $('#sb-st').style.color = ''; if(!sbData) $('#sb-st').textContent = 'Ngambil data qrishoki…';
   try{
-    const range = qhIsoWIB(0, true) + ',' + new Date().toISOString();
-    const [me, suc, ...pend] = await Promise.all([gmJson(QH_HOST + '/api/employee/auth/me'), sbTot('Success', range), ...QH_STAT_LIST.map(st => sbTot(st, range))]);
-    const bal = me && me.data && me.data.agent ? Number(me.data.agent.credit) : NaN;
-    if(!isFinite(bal)) throw new Error('active balance qrishoki nggak kebaca');
-    const p = pend.reduce((a, x) => [a[0] + x[0], a[1] + x[1], a[2] + x[2]], [0,0,0]);
-    sbData = {bal, pend:p, suc, t:Date.now(), rinci:QH_STAT_LIST.map((st,i) => [st, pend[i][1]]).filter(x => x[1])}; sbErr = '';
+    if(penuh || !sbTFull || Date.now() - sbTFull > SB_FULL_MS) await sbFull(); else await sbFast();
+    sbData = sbHitung(); sbErr = '';
   }catch(e){ sbErr = e.message || 'error'; }
   finally{ sbJalan = false; sbT = Date.now(); if(!appStop) sbRender(); }
 }
@@ -2319,7 +2350,7 @@ function sbRender(){
   }
   const st = $('#sb-st');
   if(sbErr){ st.style.color = '#f87171'; st.textContent = '⚠ ' + sbErr + ' (login qrishoki di Chrome ini)' + (d ? ' · angka terakhir ' + stJamWIB(d.t) + ' WIB' : ''); }
-  else if(d){ st.style.color = ''; st.textContent = '✓ update ' + new Date(d.t + 7*3600e3).toISOString().slice(11,19) + ' WIB'; }
+  else if(d){ st.style.color = ''; st.textContent = '● live · update ' + new Date(d.t + 7*3600e3).toISOString().slice(11,19) + ' WIB · tiap ±2 dtk (cek penuh tiap 30 dtk)'; }
 }
 $('#sb-ref').addEventListener('click', () => sbAmbil());
 // v2.40.1: Salin = Auto Confirm & Auto Reject DIMATIIN dulu (saldo qrishoki nggak jalan), nunggu proses yang lagi jalan selesai,
@@ -2357,7 +2388,7 @@ $('#sb-copy').addEventListener('click', async () => {
     for(let i = 0; i < 120 && isRunning && !appStop; i++) await new Promise(r => setTimeout(r, 250));
     b.textContent = '⏳ Ambil angka terbaru…';
     while(sbJalan && !appStop) await new Promise(r => setTimeout(r, 200));
-    sbT = 0; await sbAmbil();
+    sbT = 0; await sbAmbil(true);   // tarik penuh biar angka yang disalin pasti lengkap
     if(sbErr || !sbData) throw new Error(sbErr || 'data belum ada');
     sbTeks = (sbWeb().nama || 'WEB') + '\n' + sbFmt(sbData.bal + sbData.pend[0] + sbData.suc[0], ',');
     await salin(sbTeks); toast('Disalin: ' + sbTeks.replace('\n', ' · '));
@@ -2378,7 +2409,7 @@ $('#sb-web-l').addEventListener('click', e => {
   i.addEventListener('blur', () => { if(i.isConnected) selesai(false); });
   i.title = 'Enter = simpan · kosong = otomatis dari banner BO';
 });
-const sbLoop = setInterval(() => { if(!appStop && stMenuBuka() && Date.now() - sbT > 10000) sbAmbil(); }, 1000);
+const sbLoop = setInterval(() => { if(!appStop && !sbSibuk && stMenuBuka() && Date.now() - sbT > SB_FAST_MS - 500) sbAmbil(); }, 500);
 
 // ===== NAVIGASI =====
 function bukaView(v){
@@ -2387,7 +2418,7 @@ function bukaView(v){
   root.querySelectorAll('.tab').forEach(t=>t.classList.toggle('act', t.dataset.go===v));
   if(v==='adjust'){ setTimeout(()=>{ const q=$('#adj-paste'); if(q && !ADJ_ROWS.length) q.focus(); }, 50); }
   if(v==='account'){ setTimeout(()=>{ const q=$('#am-q-user'); if(q && !am.id) q.focus(); }, 50); amIsiAgent(); }
-  if(v==='settle'){ sbRender(); if(Date.now() - sbT > 3000) sbAmbil(); }
+  if(v==='settle'){ sbRender(); if(Date.now() - sbT > 1500) sbAmbil(); }
   if(v==='settle' && !stHasil && !stJalan) stHitung();
   if(v==='settle' && stHasil && stHasil.tgl === stHariWIB(0) && !stJalan) stHitung();   // hari ini: update tiap menu dibuka
 }
