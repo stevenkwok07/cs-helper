@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.51.0
+// @version      2.51.1
 // @description  Dashboard auto confirm / reject WD per gateway (jenis bank / e-wallet dibaca dari BO per web) & nominal + Refund Bridge + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal) + Balance Mutation Report qrishoki (Settlement hari ini, Gross / Nett bisa di-copy) + Selisih Deposit (qrishoki Success per paid date vs BO Transaction New Record Credit Confirm, keluarin ID + nominal + TID yang selisih) + Selisih Withdraw (qrishoki Withdraw Report Success, Total Amount vs BO Debit Confirm yang diproses Payment Gateway). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO
 // @author       You
 // @include      *instant_transaction*
@@ -4430,8 +4430,7 @@ async function slwCariID(q, tgl){
   q.boSt = [st && st[1], fm && fm[1], SLW_JAM2.test(seg) ? '' : 'tanpa -:'].filter(Boolean).join(' · ') || 'ada di BO';
 }
 // v2.50.0: selisih yang udah DITARIK nggak ditampilin. Per username dicari di BO (status ALL, semua jenis, tanggal -1 s/d +1):
-// ada Adjustment · Debit · Confirmed · Notes ada "reject" / "pending" (mis. "WD SUKSES DI REJECT", "QRISHOKI WD PENDING") · nominal sama -> dianggap beres.
-const SLW_NOTE_TARIK = /reject|pending/i;
+// ada Adjustment · Debit · Confirmed · nominal sama -> dianggap beres (v2.51.1: notes nggak dicek lagi).
 async function slwTrxUser(user, tgl){
   const F = await slFormBO(), body = new URLSearchParams();
   F.pairs.forEach(([k,v]) => {
@@ -4472,11 +4471,11 @@ async function slwCekTarik(c, tgl, st){
   const rows = new Map(); let n = 0;
   await paralel(users.slice(0, 150), 4, async u => {
     try{ rows.set(u, (await slwTrxUser(u, tgl)).filter(r => r.user.toLowerCase() === u)); }catch(e){}
-    n++; if(st) st.textContent = `⏳ ${tgl} · cek tarik (Adjustment notes reject / pending) ${n}/${users.length} username…`;
+    n++; if(st) st.textContent = `⏳ ${tgl} · cek tarik (Adjustment) ${n}/${users.length} username…`;
   });
   const dipakai = new Set(), beres = [];
   daftar.forEach(d => {
-    const adj = (rows.get(d.user.toLowerCase()) || []).find(r => !dipakai.has(r.tid) && /adjust/i.test(r.fund) && /^confirm/i.test(r.status) && r.debit === d.x.amt && SLW_NOTE_TARIK.test(r.notes));
+    const adj = (rows.get(d.user.toLowerCase()) || []).find(r => !dipakai.has(r.tid) && /adjust/i.test(r.fund) && /^confirm/i.test(r.status) && r.debit === d.x.amt);
     if(!adj) return;
     dipakai.add(adj.tid); d.x.tarik = adj; beres.push(d.x);
   });
@@ -4513,7 +4512,7 @@ function slwRender(){
       <div class="ln kc"><span>Qrishoki ada, BO nggak</span><b>${r.qhSaja.length}</b></div>
       <div class="ln kc"><span>BO ada, qrishoki nggak</span><b>${r.boSaja.length}</b></div>
       <div class="ln kc"><span>Nominal beda</span><b>${r.beda.length}</b></div></div>`;
-  const infoBeres = r.beres && r.beres.length ? `<div class="hint" style="margin:10px 0 0">🔕 ${r.beres.length} selisih nggak ditampilin karena udah <b>ditarik</b> (Adjustment Debit Confirmed, notes reject / pending, nominal sama): `
+  const infoBeres = r.beres && r.beres.length ? `<div class="hint" style="margin:10px 0 0">🔕 ${r.beres.length} selisih nggak ditampilin karena udah <b>ditarik</b> (Adjustment Debit Confirmed, nominal sama): `
     + r.beres.map(x => `<span title="${slEsc(x.tarik.notes)} · TID tarik ${slEsc(x.tarik.tid)}">${slEsc(x.id || x.user)} Rp ${stRp(x.amt)} (${slEsc(x.tarik.notes)})</span>`).join(' · ') + '</div>' : '';
   if(!nS){ h.innerHTML = `<div class="sl-ok">✓ Nggak ada selisih — ${formatRibuan(r.qhN)} WD qrishoki cocok semua sama BO${r.beres && r.beres.length ? ' (sisanya udah ditarik)' : ''}.</div>` + infoBeres; return; }
   const baris = [];
