@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.63.0
+// @version      2.63.1
 // @description  Dashboard auto confirm / reject WD per gateway (jenis bank / e-wallet dibaca dari BO per web) & nominal + Refund Bridge + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal) + Balance Mutation Report qrishoki (Settlement hari ini, Gross / Nett bisa di-copy) + Selisih Deposit (qrishoki Success per paid date vs BO Transaction New Record Credit Confirm, keluarin ID + nominal + TID yang selisih) + Selisih Withdraw (qrishoki Withdraw Report Success, Total Amount vs BO Debit Confirm yang diproses Payment Gateway) + Cek Buku (COIN buku per tanggal = rumus COIN HISTORY!A3 s/d tanggal itu vs saldo akhir Coin Log 01:00:00 – 00:59:59 besoknya, cek utama + Google Sheet semua tab sesuai rumus coin buku vs BO Transaction Summary per fund method + Withdraw + Promotion + Rebate, Credit Log ber-ID vs UP / CUT CREDIT, cek ID + nominal kalau nggak pas) + Coin Log (BO Credit Logs per hari 01:00:00 – 00:59:59 besoknya, download Excel + salin saldo akhir). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO
 // @author       You
 // @include      *instant_transaction*
@@ -4907,17 +4907,24 @@ const bkXml = s => String(s).replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/
 const bkKol = ref => { let n = 0; for(const ch of String(ref).replace(/[\d$]+/g,'')) n = n * 26 + ch.charCodeAt(0) - 64; return n - 1; };
 // semua tab: {tabs:{NAMA: rows[][]}, rumus:{NAMA:{A3:'…'}}} · angka tetap angka (tanggal = serial Excel)
 async function bkWorkbook(buf){
-  const f = await bkUnzip(buf, nm => /^xl\/(workbook\.xml|_rels\/workbook\.xml\.rels|sharedStrings\.xml|worksheets\/[^/]+\.xml)$/.test(nm));
+  const f = await bkUnzip(buf, nm => /^xl\/(workbook\.xml|_rels\/workbook\.xml\.rels|sharedStrings\.xml|worksheets\/[^/]+\.xml|worksheets\/_rels\/[^/]+\.rels|comments[^/]*\.xml)$/.test(nm));
   const ss = [...(f['xl/sharedStrings.xml'] || '').matchAll(/<si>([\s\S]*?)<\/si>/g)].map(m => bkXml([...m[1].matchAll(/<t[^>]*>([\s\S]*?)<\/t>/g)].map(x => x[1]).join('')));
   const rel = {};
   for(const m of (f['xl/_rels/workbook.xml.rels'] || '').matchAll(/<Relationship\b[^>]*>/g)){
     const id = (m[0].match(/Id="([^"]+)"/)||[])[1], tg = (m[0].match(/Target="([^"]+)"/)||[])[1];
     if(id && tg) rel[id] = 'xl/' + tg.replace(/^\/?xl\//,'').replace(/^\//,'');
   }
-  const tabs = {}, rumus = {};
+  const tabs = {}, rumus = {}, note = {};
   for(const m of (f['xl/workbook.xml'] || '').matchAll(/<sheet\b[^>]*>/g)){
-    const nama = bkXml((m[0].match(/name="([^"]*)"/)||[])[1]||'').trim().toUpperCase(), xml = f[rel[(m[0].match(/r:id="([^"]+)"/)||[])[1]]];
+    const nama = bkXml((m[0].match(/name="([^"]*)"/)||[])[1]||'').trim().toUpperCase(), path = rel[(m[0].match(/r:id="([^"]+)"/)||[])[1]], xml = f[path];
     if(!xml || /^(LOGIN|AKUN|NOMOR)/.test(nama)) continue;                       // tab login / akun nggak dibaca
+    // v2.63.1: note / comment sel (mis. catatan top up di COIN HISTORY!E1)
+    const srel = f[String(path).replace(/([^/]+)$/, '_rels/$1.rels')] || '';
+    for(const cm of srel.matchAll(/Target="([^"]*comments[^"]*)"/g)){
+      const cx = f['xl/' + cm[1].replace(/^(\.\.\/|\/?xl\/)/, '')] || '';
+      for(const c of cx.matchAll(/<comment\b[^>]*ref="([A-Z]+\d+)"[^>]*>([\s\S]*?)<\/comment>/g))
+        (note[nama] || (note[nama] = {}))[c[1]] = bkXml([...c[2].matchAll(/<t[^>]*>([\s\S]*?)<\/t>/g)].map(x => x[1]).join(''));
+    }
     const rows = [], fr = {};
     for(const rm of xml.matchAll(/<row\b[^>]*?r="(\d+)"[^>]*?(?:\/>|>([\s\S]*?)<\/row>)/g)){
       const r = []; rows[+rm[1]-1] = r; if(!rm[2]) continue;
@@ -4937,7 +4944,7 @@ async function bkWorkbook(buf){
     for(let i = 0; i < rows.length; i++){ rows[i] = rows[i] || []; for(let k = 0; k < rows[i].length; k++) if(rows[i][k] === undefined) rows[i][k] = ''; }
     tabs[nama] = rows; rumus[nama] = fr;
   }
-  return {tabs, rumus};
+  return {tabs, rumus, note};
 }
 // ===
 // ---- v2.58.0 AKUN ROBOT (Service Account Google) — buat profile Chrome yang nggak login Google ----
@@ -4980,7 +4987,13 @@ async function bkWorkbookSA(sid, sa){
   const coin = cari('COIN HISTORY'); if(!coin) throw new Error('tab COIN HISTORY nggak ada di buku');
   const fx = await bkGm({method:'GET', url:api + '/values/' + encodeURIComponent(q(coin) + '!A1:A3') + '?valueRenderOption=FORMULA', headers:H});
   const kolA = (fx.values || []).map(r => String(r[0] || '').replace(/^=/, ''));
-  const rumus = {'COIN HISTORY':{A1:kolA[0] || '', A3:kolA[2] || ''}};
+  const rumus = {'COIN HISTORY':{A1:kolA[0] || '', A3:kolA[2] || ''}}, note = {'COIN HISTORY':{}};
+  try{   // v2.63.1: note sel baris 1 COIN HISTORY (catatan top up di E1)
+    const nt = await bkGm({method:'GET', headers:H, url:api + '?ranges=' + encodeURIComponent(q(coin) + '!A1:Z1') + '&fields=' + encodeURIComponent('sheets.data.rowData.values.note')});
+    (((((nt.sheets || [])[0] || {}).data || [])[0] || {}).rowData || []).forEach((rw, i) => (rw.values || []).forEach((v, c) => {
+      if(v && v.note){ let col = '', n = c + 1; while(n){ col = String.fromCharCode(65 + (n - 1) % 26) + col; n = Math.floor((n - 1) / 26); } note['COIN HISTORY'][col + (i + 1)] = v.note; }
+    }));
+  }catch(e){}
   // tab yang dibaca = yang disebut rumus A1 / A3 (+ COIN HISTORY); rumus kosong -> tab standar
   let tab = [...new Set([...bkRange(rumus['COIN HISTORY'].A3, 'COIN HISTORY'), ...bkRange(rumus['COIN HISTORY'].A1, 'COIN HISTORY')].map(x => x.tab).concat('COIN HISTORY'))];
   if(tab.length < 2) tab = ['COIN HISTORY','WITHDRAW','DANA','SL WD BOT BCA','WITHDRAW BOT','JMPAY','EWALLET','PULSA'];
@@ -4988,7 +5001,7 @@ async function bkWorkbookSA(sid, sa){
   const v = await bkGm({method:'GET', headers:H, url:api + '/values:batchGet?valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=SERIAL_NUMBER&' + tab.map(n => 'ranges=' + encodeURIComponent(q(n))).join('&')});
   const tabs = {};
   (v.valueRanges || []).forEach((x, i) => { tabs[tab[i].trim().toUpperCase()] = (x.values || []).map(r => r.map(c => c == null ? '' : c)); });
-  return {tabs, rumus};
+  return {tabs, rumus, note};
 }
 // rumus "G5:Q1052,WITHDRAW!G5:T1052,'SL WD BOT BCA'!G5:V1052" -> [{tab, c1, c2, r1, r2}]
 function bkRange(fx, tabSendiri){
@@ -5097,18 +5110,33 @@ function bkBaca(wb, tgl){
     }
   }
   Object.values(kol).forEach(x => { x.akun = [...x.akun].join(' / '); x.tab = [...x.tab].join(', '); });
-  return {kol, upcut, promo, rebate, info, tot, cum, coin:bkCoinBuku(coin, rA3, cum.semua, tgl)};
+  return {kol, upcut, promo, rebate, info, tot, cum, coin:bkCoinBuku(coin, rA3, cum.semua, tgl, (wb.note || {})['COIN HISTORY'] || {})};
 }
 // v2.63.0 COIN BUKU per tanggal = rumus COIN HISTORY!A3 (E1 + A1 − SUM(kolom bank)) tapi cuma baris s/d tanggal itu.
 // Sel di depan tanda '-' pertama selain A1 (biasanya E1 = coin awal periode) = coin awal. Nggak kebaca -> pakai E1.
-function bkCoinBuku(coin, rA3, semua, tgl){
+// v2.63.1: note di sel coin awal (E1) = catatan TOP UP yang udah dijumlahin ke E1, mis. "01/12 - 200JT / JUL".
+// Coin awal per tanggal = E1 − top up yang tanggalnya SESUDAH tanggal itu (top up tanggal itu ikut, Coin Log juga naik di tanggal itu).
+function bkTopUp(teks, tgl){
+  const out = [], th = +tgl.slice(0, 4), bl = +tgl.slice(5, 7);
+  for(const m of String(teks || '').matchAll(/(\d{1,2})\s*[\/.]\s*(\d{1,2})(?:[\/.](\d{2,4}))?\s*[-–:=]?\s*(?:rp\.?\s*)?(\d[\d.,]*)\s*(jt|juta|m|miliar|rb|ribu|k)?\b([^\n]*)/gi)){
+    const b = +m[2]; if(b < 1 || b > 12 || +m[1] < 1 || +m[1] > 31) continue;
+    let y = m[3] ? +m[3] : th; if(y < 100) y += 2000; if(!m[3] && b - bl > 6) y--; if(!m[3] && bl - b > 6) y++;
+    const u = (m[5] || '').toLowerCase(), x = u ? parseFloat(m[4].replace(',', '.')) : bkAngka(m[4]);
+    const amt = Math.round(x * (/^(jt|juta)$/.test(u) ? 1e6 : /^(m|miliar)$/.test(u) ? 1e9 : /^(rb|ribu|k)$/.test(u) ? 1e3 : 1));
+    if(amt) out.push({tgl:y + '-' + String(b).padStart(2, '0') + '-' + String(+m[1]).padStart(2, '0'), amt, ket:m[6].replace(/^[\s\/·-]+/, '').trim()});
+  }
+  return out;
+}
+function bkCoinBuku(coin, rA3, semua, tgl, note){
   const pre = String(rA3 || '').replace(/^=/, '').split('-')[0], sel = ref => { const m = ref.match(/^([A-Z]+)(\d+)$/); return m ? bkAngka((coin[+m[2]-1] || [])[bkKol(m[1])]) : 0; };
   const refs = [...pre.replace(/\$/g, '').matchAll(/(^|[^A-Z0-9:!'])([A-Z]{1,3}\d+)(?![\d:(])/g)].map(m => m[2]).filter(x => x !== 'A1');
-  const awalRef = refs.length ? refs.join(' + ') : 'E1', awal = (refs.length ? refs : ['E1']).reduce((s, x) => s + sel(x), 0);
+  const awalList = refs.length ? refs : ['E1'], awalRef = awalList.join(' + '), awal = awalList.reduce((s, x) => s + sel(x), 0);
+  const topup = awalList.flatMap(x => bkTopUp((note || {})[x], tgl)), awalDi = z => awal - topup.reduce((s, t) => t.tgl > z ? s + t.amt : s, 0);
   const tglList = Object.keys(semua).filter(d => semua[d].A || semua[d].bank).sort();
   const sd = z => tglList.reduce((s, d) => d <= z ? s + semua[d].A - semua[d].bank : s, 0);
   const h = semua[tgl] || {A:0, bank:0};
-  return {awal, awalRef, akhir:awal + sd(tgl), kmrn:awal + sd(stGeser(tgl, -1)), gerak:h.A - h.bank,
+  return {awal, awalRef, topup, awalTgl:awalDi(tgl), topupHari:topup.reduce((s, t) => t.tgl === tgl ? s + t.amt : s, 0),
+    akhir:awalDi(tgl) + sd(tgl), kmrn:awalDi(stGeser(tgl, -1)) + sd(stGeser(tgl, -1)), gerak:h.A - h.bank,
     a3:bkAngka((coin[2] || [])[0]), a3Hitung:awal + sd('9999-12-31'), mulai:tglList[0] || '', sampai:tglList[tglList.length - 1] || ''};
 }
 // BO Transaction Summary (Confirm) -> {fm:[{label,kunci,n,dep,wd}], tot:{dep,wd,adjDep,adjWd,promo,cancel,rebate}}
@@ -5235,11 +5263,14 @@ function bkRender(){
       if(!cb.pas) info.push(Math.abs(cb.baru) <= BK_TOL
         ? `Selisih ${clRp(cb.selisih)} udah ada dari sebelum ${slEsc(r.tgl)} (bawaan hari sebelumnya) — gerak coin tanggal ini sendiri PAS. Cek tanggal sebelumnya.`
         : `Selisih baru muncul di ${slEsc(r.tgl)}: <b>${clRp(cb.baru)}</b> → cek UP / CUT CREDIT buku & Credit Log tipe nggak dikenal di bawah.`);
+      if(k.topup.length) info.push('Top up di note ' + slEsc(k.awalRef) + ': ' + k.topup.map(t => slEsc(t.tgl.slice(5)) + ' ' + clRp(t.amt) + (t.ket ? ' (' + slEsc(t.ket) + ')' : '')).join(' · '));
       if(k.a3 && Math.abs(k.a3 - k.a3Hitung) > BK_TOL) info.push(`ℹ A3 buku ${clRp(k.a3)} ≠ hitungan script ${clRp(k.a3Hitung)} — ada baris tanpa tanggal yang kebaca di A3 (nggak kehitung per tanggal).`);
       html += kartu('🪙 COIN Buku vs Coin Log', subCb,
         [['Coin buku akhir ' + slEsc(r.tgl.slice(5)), clRp(k.akhir)], ['Coin Log saldo akhir', `${clRp(cb.log.akhir)} <small style="color:#9a96c0">(${slEsc(cb.log.tAkhir.slice(5))})</small>`],
          ['Selisih (Buku − Coin Log)', sgn(Math.round(cb.selisih)), 1], ['Selisih awal hari (kemarin)', sgn(Math.round(cb.selisihAwal)), 1], ['Selisih baru tanggal ini', sgn(Math.round(cb.baru)), 1],
-         ['Gerak coin buku', sgn(Math.round(k.gerak)), 1], ['Gerak Coin Log (Credit − Debit)', sgn(Math.round(cb.gerakLog)), 1]],
+         ['Coin awal (' + slEsc(k.awalRef) + ' − top up sesudah ' + slEsc(r.tgl.slice(5)) + ')', clRp(k.awalTgl), 1]]
+         .concat(k.topup.length ? [['Top up tanggal ini (note ' + slEsc(k.awalRef) + ')', sgn(k.topupHari), 1]] : [])
+         .concat([['Gerak coin buku' + (k.topupHari ? ' + top up' : ''), sgn(Math.round(k.gerak + k.topupHari)), 1], ['Gerak Coin Log (saldo akhir − awal)', sgn(Math.round(cb.gerakLog)), 1]]),
         cb.pas, info.length ? `<div class="hint" style="margin:6px 0 0">${info.join('<br>')}</div>` : '');
     }
   }
@@ -5371,7 +5402,7 @@ async function bkHitung(){
         cb.selisih = k.akhir - s.akhir;                       // Buku − Coin Log (akhir hari)
         cb.selisihAwal = k.kmrn - s.awal;                     // Buku kemarin − saldo awal Coin Log (akhir hari sebelumnya)
         cb.baru = cb.selisih - cb.selisihAwal;                // selisih yang muncul DI tanggal ini
-        cb.gerakLog = s.kre - s.deb;
+        cb.gerakLog = s.akhir - s.awal;                      // termasuk top up (nggak ada barisnya di Credit Logs)
         cb.pas = Math.abs(cb.selisih) <= BK_TOL;
       }
     }
