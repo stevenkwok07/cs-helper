@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.54.2
+// @version      2.55.0
 // @description  Dashboard auto confirm / reject WD per gateway (jenis bank / e-wallet dibaca dari BO per web) & nominal + Refund Bridge + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal) + Balance Mutation Report qrishoki (Settlement hari ini, Gross / Nett bisa di-copy) + Selisih Deposit (qrishoki Success per paid date vs BO Transaction New Record Credit Confirm, keluarin ID + nominal + TID yang selisih) + Selisih Withdraw (qrishoki Withdraw Report Success, Total Amount vs BO Debit Confirm yang diproses Payment Gateway) + Coin Log (BO Credit Logs per hari 01:00:00 – 00:59:59 besoknya, download Excel + salin saldo akhir). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO
 // @author       You
 // @include      *instant_transaction*
@@ -2327,13 +2327,14 @@ const stRp = v => formatRibuan(Math.round(v)) || '0';
 function stRender(){
   const g = $('#st-grid'); if(!g) return;
   const r = stHasil;
-  const kartu = (judul, sub, x, tot) => `<div class="st-c${tot?' tot':''}"><h4>${judul}</h4><small>${sub}</small>
+  const kartu = (judul, sub, x, tot, dl) => `<div class="st-c${tot?' tot':''}"><h4>${judul}</h4><small>${sub}</small>
     <div class="ln"><span>Kotor</span><b>${x?stRp(x.k):'-'}</b></div>
     <div class="ln"><span>Bersih</span><b>${x?stRp(x.b):'-'}</b></div>
     <div class="ln kc"><span>Fee</span><b>${x?stRp(x.k-x.b):'-'}</b></div>
-    <div class="ln kc"><span>Transaksi</span><b>${x?formatRibuan(x.n)||'0':'-'}</b></div></div>`;
-  g.innerHTML = ST_SESI.map(([s,,,jam]) => kartu('Sesi '+s.slice(1), jam + (r && r.sesi[s].ket ? ' · ' + r.sesi[s].ket : ''), r && r.sesi[s])).join('')
-    + kartu('Total', r ? r.tgl + (r.lengkap ? '' : ' · hari ini (berjalan)') : '', r && r.tot, true);
+    <div class="ln kc"><span>Transaksi</span><b>${x?formatRibuan(x.n)||'0':'-'}</b></div>
+    ${x && x.n ? `<button class="btn sm ghost" type="button" data-stdl="${dl}" style="width:100%;margin-top:10px" title="Download semua transaksi ${dl==='all'?'3 sesi (1 sheet per sesi)':'sesi ini'} ke Excel">⬇ Excel ${dl==='all'?'semua sesi':'sesi ' + dl.slice(1)}</button>` : ''}</div>`;
+  g.innerHTML = ST_SESI.map(([s,,,jam]) => kartu('Sesi '+s.slice(1), jam + (r && r.sesi[s].ket ? ' · ' + r.sesi[s].ket : ''), r && r.sesi[s], false, s)).join('')
+    + kartu('Total', r ? r.tgl + (r.lengkap ? '' : ' · hari ini (berjalan)') : '', r && r.tot, true, 'all');
   $('#st-copy').disabled = !r || !!r.jalan;
 }
 // tarik semua jam transaksi yang belum ada di simpanan. diam = jalan di belakang (nggak nyentuh tampilan)
@@ -2386,6 +2387,56 @@ async function stHitung(opsi){
   st.textContent = '✓ ' + tgl + ' · ' + formatRibuan(r.tot.n) + ' transaksi · update ' + stJamWIB(Date.now()) + ' WIB' + (tarik.length ? ' (' + tarik.length + ' jam ditarik, ' + ((Date.now()-t0)/1000).toFixed(1) + ' dtk)' : ' (semua dari simpanan)')
     + (r.lengkap ? '' : ' · hari ini: update otomatis tiap 1 menit');
 }
+// v2.55.0: Download Excel per sesi — narik ulang detail transaksi (jam transaksi sama kayak hitungan kartu), dikelompokkan per Paid Date
+let stDetJalan = false;
+async function stTarikDetJam(tgl, h, out, seen){
+  const a = stAwalJam(tgl, h), range = new Date(a).toISOString() + ',' + new Date(a + 3600e3 - 1).toISOString();
+  for(let page = 1; page <= 30; page++){
+    const q = new URLSearchParams({page:String(page), limit:'1000', 'filter[status]':'Success', 'filter[transaction_date]':range});
+    const j = await gmJson(ST_API + '?' + q.toString(), 40000);
+    if(!j || !Array.isArray(j.data)) throw new Error('format Deposit Report qrishoki berubah');
+    j.data.forEach(x => {
+      if(!/^success$/i.test(String(x.status||''))) return;
+      const id = x.transaction_id || x.whitelabel_transaction_id; if(id){ if(seen.has(id)) return; seen.add(id); }
+      const pd = String(x.paid_date || x.finished_at || x.transaction_date || '');
+      if(!/^\d{4}-\d{2}-\d{2} \d{2}/.test(pd)) return;
+      out.push({pd, td:String(x.transaction_date||''), ref:String(x.transaction_id||''), tid:String(x.whitelabel_transaction_id||''), user:String(x.member_id||''),
+        k:Number(x.amount)||0, b:Number(x.total_downline_amount)||0, rrn:String(x.rrn||''), pm:String(x.payment_method||''), stl:String(x.settlement_at||x.settled_at||'')});
+    });
+    if(!(j.links && j.links.next) || j.data.length < 1000) return;
+  }
+  throw new Error('jam '+h+':00 kebanyakan transaksi (>30 halaman)');
+}
+async function stUnduh(pilih){
+  const tgl = $('#st-tgl').value; if(!/^\d{4}-\d{2}-\d{2}$/.test(tgl) || stDetJalan) return;
+  stDetJalan = true;
+  const st = $('#st-st'), lama = st.textContent, jamList = stJamTrx(tgl, Date.now()), rows = [], seen = new Set();
+  let n = 0, gagal = '';
+  st.style.color = ''; st.textContent = `⏳ Narik detail transaksi ${tgl} buat Excel… 0/${jamList.length} jam`;
+  try{
+    await paralel(jamList, 8, async ([t,h]) => {
+      if(appStop || gagal) return;
+      try{ await stTarikDetJam(t, h, rows, seen); }catch(e){ gagal = e.message || 'error'; }
+      n++; if(!gagal) st.textContent = `⏳ Narik detail transaksi ${tgl} buat Excel… ${n}/${jamList.length} jam (${formatRibuan(rows.length)||0} trx)`;
+    });
+    if(appStop) return;
+    if(gagal){ st.style.color = '#f87171'; st.textContent = '⚠ Gagal download: ' + gagal + ' (login qrishoki di Chrome ini)'; return; }
+    const hari = rows.filter(r => r.pd.slice(0,10) === tgl).sort((a,b) => a.pd < b.pd ? -1 : a.pd > b.pd ? 1 : 0);
+    const sesiDari = r => { const h = +r.pd.slice(11,13); return h < 6 ? 'S1' : h < 18 ? 'S2' : 'S3'; };
+    const kolom = ['#', 'Paid Date', 'Transaction Date', 'Sesi', 'Member ID', 'Whitelabel TID (TID BO)', 'Transaction ID qrishoki', 'Kotor (Amount)', 'Fee', 'Bersih (Total Downline)', 'RRN', 'Payment Method', 'Settlement'];
+    const sheet = (nama, list) => {
+      const baris = list.map((r, i) => [i + 1, r.pd, r.td, 'Sesi ' + sesiDari(r).slice(1), r.user, r.tid, r.ref, r.k, Math.round((r.k - r.b) * 100) / 100, r.b, r.rrn, r.pm, r.stl]);
+      baris.push(['', '', '', '', '', '', 'Total:', list.reduce((a,r)=>a+r.k,0), Math.round(list.reduce((a,r)=>a+r.k-r.b,0)*100)/100, list.reduce((a,r)=>a+r.b,0), '', '', '']);
+      return { nama, kolom, lebar:[7, 20, 20, 8, 18, 24, 40, 16, 12, 18, 16, 14, 20], uang:[7, 8, 9], baris };
+    };
+    const sesiList = pilih === 'all' ? ST_SESI.map(x => x[0]) : [pilih];
+    const sheets = sesiList.map(s => { const z = ST_SESI.find(x => x[0] === s); return sheet('Sesi ' + s.slice(1) + ' (' + z[3].replace(/:/g,'.').replace(/\s/g,'') + ')', hari.filter(r => sesiDari(r) === s)); });
+    xlsxUnduh(xlsxBuat(sheets), 'settlement-qrishoki_' + tgl + '_' + (pilih === 'all' ? 'semua-sesi' : 'sesi' + pilih.slice(1)) + '.xlsx');
+    const jml = sheets.reduce((a, sh) => a + sh.baris.length - 1, 0);
+    st.textContent = lama; toast(`⬇ Excel ${pilih === 'all' ? 'semua sesi' : 'sesi ' + pilih.slice(1)} · ${formatRibuan(jml)||0} transaksi`);
+  } finally { stDetJalan = false; }
+}
+$('#st-grid').addEventListener('click', e => { const b = e.target.closest('[data-stdl]'); if(b) stUnduh(b.dataset.stdl); });
 function stSetTgl(t){ $('#st-tgl').value = t; }
 $('#st-tgl').value = stHariWIB(1);
 $('#st-prev').addEventListener('click', () => { stSetTgl(stGeser($('#st-tgl').value || stHariWIB(1), -1)); stHitung(); });
@@ -4713,26 +4764,44 @@ function clZip(files){
   e.setUint32(0, 0x06054b50, true); e.setUint16(8, files.length, true); e.setUint16(10, files.length, true); e.setUint32(12, cLen, true); e.setUint32(16, off, true);
   return new Blob([...parts, ...cent, e.buffer], { type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
 }
-function clXlsx(r){
+// v2.55.0: pembuat .xlsx umum (bisa banyak sheet). sheets = [{nama, kolom:[judul], lebar:[..], baris:[[..]], uang:[index kolom angka uang]}]
+function xlsxBuat(sheets){
   const x = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-  const kol = i => String.fromCharCode(65 + i);
+  const kol = i => (i >= 26 ? String.fromCharCode(64 + Math.floor(i / 26)) : '') + String.fromCharCode(65 + i % 26);
   const sel = (v, i, n, st) => v === '' || v == null ? '' : (typeof v === 'number'
     ? `<c r="${kol(i)}${n}"${st ? ' s="' + st + '"' : ''}><v>${v}</v></c>`
     : `<c r="${kol(i)}${n}" t="inlineStr"${st ? ' s="' + st + '"' : ''}><is><t>${x(v)}</t></is></c>`);
-  const baris = [['#', 'Date & Time', 'Transaction Id', 'Transaction Type', 'Debit', 'Credit', 'Balance', 'Credited By']];
-  r.rows.slice().reverse().forEach((o, i) => baris.push([i + 1, o.t, o.tid, o.tipe, o.deb || '', o.kre || '', o.bal, o.by]));   // v2.53.1: urut waktu pertama (01:00:00) -> terakhir (00:59:59)
-  baris.push(['', '', '', 'Total:', r.rows.reduce((s, o) => s + o.deb, 0), r.rows.reduce((s, o) => s + o.kre, 0), '', '']);
-  const xml = baris.map((b, j) => `<row r="${j + 1}">` + b.map((v, i) => sel(v, i, j + 1, j === 0 ? 1 : (i >= 4 && i <= 6 && typeof v === 'number' ? 2 : 0))).join('') + '</row>').join('');
-  const sheet = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols><col min="1" max="1" width="7" customWidth="1"/><col min="2" max="2" width="20" customWidth="1"/><col min="3" max="3" width="22" customWidth="1"/><col min="4" max="4" width="28" customWidth="1"/><col min="5" max="7" width="18" customWidth="1"/><col min="8" max="8" width="22" customWidth="1"/></cols><sheetData>${xml}</sheetData></worksheet>`;
+  const sheetXml = sh => {
+    const uang = new Set(sh.uang || []), semua = [sh.kolom, ...sh.baris];
+    const xml = semua.map((b, j) => `<row r="${j + 1}">` + b.map((v, i) => sel(v, i, j + 1, j === 0 ? 1 : (uang.has(i) && typeof v === 'number' ? 2 : 0))).join('') + '</row>').join('');
+    const cols = (sh.lebar || []).map((w, i) => `<col min="${i+1}" max="${i+1}" width="${w}" customWidth="1"/>`).join('');
+    return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>${cols ? '<cols>' + cols + '</cols>' : ''}<sheetData>${xml}</sheetData></worksheet>`;
+  };
   const styles = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="1"><numFmt numFmtId="164" formatCode="#,##0.00"/></numFmts><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="3"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/><xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs></styleSheet>`;
+  const ns = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
   return clZip([
-    ['[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>'],
-    ['_rels/.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>'],
-    ['xl/workbook.xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Coin Log" sheetId="1" r:id="rId1"/></sheets></workbook>'],
-    ['xl/_rels/workbook.xml.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>'],
+    ['[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+      + sheets.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i+1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('')
+      + '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>'],
+    ['_rels/.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="' + ns + '/officeDocument" Target="xl/workbook.xml"/></Relationships>'],
+    ['xl/workbook.xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="' + ns + '"><sheets>'
+      + sheets.map((sh, i) => `<sheet name="${x(String(sh.nama).replace(/[\\\/?*\[\]:]/g, ' ').slice(0, 31))}" sheetId="${i+1}" r:id="rId${i+1}"/>`).join('') + '</sheets></workbook>'],
+    ['xl/_rels/workbook.xml.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+      + sheets.map((_, i) => `<Relationship Id="rId${i+1}" Type="${ns}/worksheet" Target="worksheets/sheet${i+1}.xml"/>`).join('')
+      + `<Relationship Id="rId${sheets.length+1}" Type="${ns}/styles" Target="styles.xml"/></Relationships>`],
     ['xl/styles.xml', styles],
-    ['xl/worksheets/sheet1.xml', sheet]
+    ...sheets.map((sh, i) => [`xl/worksheets/sheet${i+1}.xml`, sheetXml(sh)])
   ]);
+}
+function xlsxUnduh(blob, nama){
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = nama;
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+}
+function clXlsx(r){
+  const baris = r.rows.slice().reverse().map((o, i) => [i + 1, o.t, o.tid, o.tipe, o.deb || '', o.kre || '', o.bal, o.by]);   // v2.53.1: urut waktu pertama (01:00:00) -> terakhir (00:59:59)
+  baris.push(['', '', '', 'Total:', r.rows.reduce((s, o) => s + o.deb, 0), r.rows.reduce((s, o) => s + o.kre, 0), '', '']);
+  return xlsxBuat([{ nama:'Coin Log', kolom:['#', 'Date & Time', 'Transaction Id', 'Transaction Type', 'Debit', 'Credit', 'Balance', 'Credited By'],
+    lebar:[7, 20, 22, 28, 18, 18, 18, 22], uang:[4, 5, 6], baris }]);
 }
 $('#cl-tgl').value = stHariWIB(1);
 const clSet = t => { if(t > stHariWIB(0)) t = stHariWIB(0); $('#cl-tgl').value = t; clHitung(); };
@@ -4744,11 +4813,7 @@ $('#cl-go').addEventListener('click', () => clHitung());
 $('#cl-hasil').addEventListener('click', e => {
   if(!clHasil || !clHasil.rows.length) return;
   if(e.target.closest('#cl-copy')){ const v = clRp(clHasil.rows[0].bal); salin(v); toast('Saldo akhir ' + clHasil.z + ' disalin: ' + v); }
-  if(e.target.closest('#cl-xlsx')){
-    const a = document.createElement('a'); a.href = URL.createObjectURL(clXlsx(clHasil));
-    a.download = 'coin-log_' + location.host.split('.')[0] + '_' + clHasil.tgl + '.xlsx';
-    document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 30000);
-  }
+  if(e.target.closest('#cl-xlsx')) xlsxUnduh(clXlsx(clHasil), 'coin-log_' + location.host.split('.')[0] + '_' + clHasil.tgl + '.xlsx');
 });
 
 // ==========================================================
