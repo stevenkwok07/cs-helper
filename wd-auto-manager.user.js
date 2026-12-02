@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.38.3
-// @description  Dashboard auto confirm / reject WD per gateway & nominal + Refund Bridge + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO
+// @version      2.39.0
+// @description  Dashboard auto confirm / reject WD per gateway & nominal + Refund Bridge + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di Withdraw Report qrishoki (Active balance + WD Pending + WD Success hari ini). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO
 // @author       You
 // @include      *instant_transaction*
 // @include      *instanttransaction*
@@ -201,10 +201,67 @@ tr.wdm-bahaya > td{background:#fee2e2 !important}`;
       GM_setValue(K_BOREQ, {t:now, map:req});
     }catch(e){}
   }
+  // ===== v2.39.0: SETTLEMENT BERJALAN (cuma di halaman Withdraw Report qrishoki) =====
+  // = Active balance (credit agent) + amount WD belum selesai (Pending/Waiting/Scheduled/Draft/Pre-Processing/Processing) + amount WD Success.
+  // WD dihitung hari ini 00:00 WIB s/d sekarang (endpoint total qrishoki). Update tiap 10 detik.
+  const SB_PENDING = QH_STAT_LIST;
+  let sbEl = null, sbT = 0, sbJalan = false, sbData = null, sbErr = '';
+  const sbRp = v => 'Rp ' + Math.round(Number(v)||0).toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  const sbJam = t => new Date(t + 7*3600e3).toISOString().slice(11,19);
+  const sbHal = () => /\/reports\/withdraw(s)?\/?$/i.test(location.pathname);
+  async function sbAmbil(){
+    if(sbJalan) return; sbJalan = true;
+    try{
+      const h = {headers:{'Accept':'application/json', 'X-Requested-With':'XMLHttpRequest'}, credentials:'include'};
+      const j = async u => { const r = await f(u, h); if(r.status === 401 || r.status === 419) throw new Error('belum login qrishoki'); if(!r.ok) throw new Error('qrishoki HTTP ' + r.status); return r.json(); };
+      const range = qhIsoWIB(0, true) + ',' + new Date().toISOString();
+      const tot = async st => { const x = await j(QH_API + '/total?' + new URLSearchParams({'filter[status]':st, 'filter[transaction_date]':range})); const d = x && x.data && x.data[0]; if(!d) throw new Error('format total WD berubah'); return [Number(d.total_amount)||0, Number(d.total_row)||0]; };
+      const [me, suc, ...pend] = await Promise.all([j(QH_HOST + '/api/employee/auth/me'), tot('Success'), ...SB_PENDING.map(tot)]);
+      const bal = me && me.data && me.data.agent ? Number(me.data.agent.credit) : NaN;
+      if(!isFinite(bal)) throw new Error('active balance nggak kebaca');
+      const p = pend.reduce((a, x) => [a[0] + x[0], a[1] + x[1]], [0,0]);
+      sbData = {bal, pend:p, suc, t:Date.now(), rinci:SB_PENDING.map((st,i) => [st, pend[i]]).filter(x => x[1][1])}; sbErr = '';
+    }catch(e){ sbErr = e.message || 'error'; }
+    finally{ sbJalan = false; sbT = Date.now(); sbRender(); }
+  }
+  function sbRender(){
+    if(!sbHal()){ if(sbEl){ sbEl.remove(); sbEl = null; } return; }
+    if(!sbEl && document.body){
+      sbEl = document.createElement('div'); sbEl.id = 'wdm-sb';
+      sbEl.style.cssText = 'position:fixed;right:12px;bottom:52px;z-index:2147483000;width:310px;background:#1a1640;color:#e9e7ff;border:1px solid #6d28d9;border-radius:14px;padding:12px 14px;font:13px system-ui,sans-serif;box-shadow:0 8px 24px rgba(0,0,0,.4)';
+      sbEl.addEventListener('click', e => {
+        const b = e.target.closest('[data-sb]'); if(!b) return;
+        if(b.dataset.sb === 'min'){ sbEl.dataset.min = sbEl.dataset.min ? '' : '1'; sbRender(); }
+        else if(b.dataset.sb === 'copy' && sbData){ const v = String(Math.round(sbData.bal + sbData.pend[0] + sbData.suc[0])); (navigator.clipboard ? navigator.clipboard.writeText(v) : Promise.reject()).then(() => { b.textContent = '✓ Disalin'; setTimeout(() => sbRender(), 1200); }).catch(() => {}); }
+        else if(b.dataset.sb === 'ref'){ sbAmbil(); }
+      });
+      document.body.appendChild(sbEl);
+    }
+    if(!sbEl) return;
+    const d = sbData, total = d ? d.bal + d.pend[0] + d.suc[0] : 0;
+    const baris = (l, v, sub) => `<div style="display:flex;justify-content:space-between;gap:8px;margin-top:6px"><span style="color:#a9a5d1">${l}${sub ? ' <small style="color:#7d79a8">' + sub + '</small>' : ''}</span><b style="color:#fff;font-variant-numeric:tabular-nums">${v}</b></div>`;
+    const kepala = `<div style="display:flex;align-items:center;gap:6px"><b style="color:#fff;font-size:13px">🧾 Settlement berjalan</b><span style="flex:1"></span>
+      <button data-sb="ref" title="Update sekarang" style="background:none;border:0;color:#a78bfa;cursor:pointer;font-size:14px">⟳</button>
+      <button data-sb="min" title="Kecilkan / besarkan" style="background:none;border:0;color:#a78bfa;cursor:pointer;font-size:14px">${sbEl.dataset.min ? '▢' : '—'}</button></div>`;
+    if(sbEl.dataset.min){ sbEl.innerHTML = kepala + (d ? `<div style="font-size:18px;font-weight:800;color:#fbbf24;margin-top:4px;font-variant-numeric:tabular-nums">${sbRp(total)}</div>` : ''); return; }
+    sbEl.innerHTML = kepala
+      + (d ? `<div style="font-size:22px;font-weight:800;color:#fbbf24;margin:6px 0 2px;font-variant-numeric:tabular-nums">${sbRp(total)}</div>
+        <div style="font-size:11px;color:#7d79a8">Active balance + WD Pending + WD Success · WD hari ini 00:00 – sekarang</div>
+        ${baris('Active balance', sbRp(d.bal))}
+        ${baris('WD Pending', sbRp(d.pend[0]), d.pend[1] + ' trx' + (d.rinci.length ? ' · ' + d.rinci.map(x => x[0] + ' ' + x[1][1]).join(', ') : ''))}
+        ${baris('WD Success', sbRp(d.suc[0]), d.suc[1] + ' trx')}
+        <div style="display:flex;align-items:center;gap:8px;margin-top:10px"><small style="color:${sbErr ? '#f87171' : '#7d79a8'};flex:1">${sbErr ? '⚠ ' + sbErr + ' · angka terakhir ' + sbJam(d.t) : 'update ' + sbJam(d.t) + ' WIB · tiap 10 dtk'}</small>
+        <button data-sb="copy" style="border:0;border-radius:8px;padding:6px 10px;background:#7c3aed;color:#fff;font-weight:700;cursor:pointer;font-size:12px">⧉ Salin total</button></div>`
+      : `<div style="margin-top:8px;color:${sbErr ? '#f87171' : '#a9a5d1'}">${sbErr ? '⚠ ' + sbErr : 'Ngambil data…'}</div>`);
+  }
+  const sbTick = () => { if(!sbHal()){ sbRender(); return; } if(!sbEl) sbRender(); if(Date.now() - sbT > 10000) sbAmbil(); };
+
   tick();
   const iv = setInterval(tick, 1000);
+  sbTick();
+  const ivSb = setInterval(sbTick, 1000);
   // v2.33.0: bisa dicopot (ganti versi tanpa reload)
-  return { stop(){ clearInterval(iv); try{ badge && badge.remove(); }catch(e){} try{ css.remove(); }catch(e){} } };
+  return { stop(){ clearInterval(iv); clearInterval(ivSb); try{ badge && badge.remove(); }catch(e){} try{ sbEl && sbEl.remove(); }catch(e){} try{ css.remove(); }catch(e){} } };
 }
 
 // ===== UPDATE TANPA REFRESH (v2.22.0) =====
