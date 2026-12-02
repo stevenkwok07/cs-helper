@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.42.3
+// @version      2.43.0
 // @description  Dashboard auto confirm / reject WD per gateway & nominal + Refund Bridge + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO
 // @author       You
 // @include      *instant_transaction*
@@ -1135,7 +1135,19 @@ async function ambilSport(link){
     const m = s.match(new RegExp('\\b' + n + '\\s*=\\s*["\'`]([^"\'`]*)["\'`]'));
     return m ? m[1] : (u.searchParams.get(n) || u.searchParams.get(n.replace(/^_/,'')) || '');
   };
-  const body = new URLSearchParams({
+  // v2.43.0: BO UG (/player_report/<id>) beda format sama GIGA (player_report_new_v2):
+  //   variabel: var date = `...`, date_end, game, currency, turnover, request_time; form: game_selection, rows, search_option, win_lose_status, sort_by
+  //   ID agent member (mis. D88ABAAMJF6) ada di judul popup (h5.card-title), bukan di _player_agent_id
+  const ug = !/\b_filter_date_start\s*=/.test(s) && /\bvar\s+date\s*=/.test(s);
+  const vUG = n => { const m = s.match(new RegExp('\\bvar\\s+' + n + '\\s*=\\s*["\'`]?([^"\'`;\\n]*)["\'`]?')); return m ? m[1].trim() : ''; };
+  const pilihan = n => { const e = page.querySelector('select[name="' + n + '"]'); if(!e) return ''; const o = e.querySelector('option[selected]') || e.querySelector('option'); return o ? (o.getAttribute('value') || '') : ''; };
+  const agentUG = () => { const h = [...page.querySelectorAll('h5.card-title, .card-title, h4, h5')].map(e => e.textContent.trim()).find(t => /^[A-Za-z0-9]{6,20}$/.test(t) && /[A-Za-z]/.test(t) && /\d/.test(t)); return h || ''; };
+  const body = ug ? new URLSearchParams({
+    _token: csrf(), date: vUG('date'), date_end: vUG('date_end'), game: vUG('game'), value: '',
+    currency: vUG('currency'), turnover: vUG('turnover'), request_time: vUG('request_time'),
+    provider: pilihan('game_selection'), rows: pilihan('rows'), search_option: pilihan('search_option'),
+    win_lose_status: pilihan('win_lose_status'), page: ((page.querySelector('input[name="page_number"]') || {}).value) || '1', sort_by: pilihan('sort_by')
+  }) : new URLSearchParams({
     _token: csrf(),
     filter_date_start: v('_filter_date_start'), filter_date_end: v('_filter_date_end'),
     player_agent_id: v('_player_agent_id'), category: v('_category'), provider: v('_provider'),
@@ -1154,7 +1166,7 @@ async function ambilSport(link){
     if(!c.length) return;
     if(/game provider/i.test(c[0])) { hSum = c.map(x => x.toLowerCase()); return; }
     if(c[0] === '#' && /information/i.test(c[1] || '')) { hTik = c.map(x => x.toLowerCase()); return; }
-    if(hSum && !hTik && !sum) { sum = c; return; }
+    if(hSum && !sum && c[0] !== '#' && !/^\d+$/.test(c[0])) { sum = c; return; }   // baris ringkasan (UG: bisa muncul setelah header tiket)
     if(hTik && /^\d+$/.test(c[0])){
       const i = (re, def) => { const k = hTik.findIndex(t => re.test(t)); return k >= 0 ? k : def; };
       const info = c[i(/information/,1)] || '';
@@ -1172,7 +1184,7 @@ async function ambilSport(link){
   const status = {};
   list.forEach(x => { status[x.status] = (status[x.status] || 0) + 1; });
   return {
-    agent: v('_player_agent_id'),
+    agent: (ug ? agentUG() : v('_player_agent_id')) || v('_player_agent_id'),
     jenis: [...new Set(list.map(x => x.jenis).filter(Boolean))],
     tiket: sum ? angka(sum[iS(/total wager/,1)]) : list.length,
     to: sum ? angka(sum[iS(/total turnover/,2)]) : null,
