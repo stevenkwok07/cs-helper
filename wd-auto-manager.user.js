@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.47.0
+// @version      2.47.1
 // @description  Dashboard auto confirm / reject WD per gateway (jenis bank / e-wallet dibaca dari BO per web) & nominal + Refund Bridge + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal) + Balance Mutation Report qrishoki (Settlement hari ini, Gross / Nett bisa di-copy) + Selisih Deposit (qrishoki Success per paid date vs BO Transaction New Record Credit Confirm, keluarin ID + nominal + TID yang selisih). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO
 // @author       You
 // @include      *instant_transaction*
@@ -4106,17 +4106,16 @@ const susLoop=setInterval(async ()=>{
 // Qrishoki : /api/employee/reports/deposits · Success · transaction_date = awal bulan s/d tanggal · paid_date = tanggal dipilih (WIB)
 // BO (UG)  : Transaction New Record (/transaction_ajax) · Credit · Confirm · Show Promotion OFF · ALL Bank + ALL E-Wallet + QRISHOKI + semua bank/e-wallet
 // Biar cepat & nggak ngelag: dua-duanya ditarik per jam (24 potong) barengan, HTML BO dibaca pakai regex (nggak di-parse jadi DOM),
-// yang ditampilin cuma jumlah + total + baris yang selisih. Tambah 15 menit sebelum & sesudah tanggal biar transaksi tengah malam nggak dikira selisih.
+// yang ditampilin cuma jumlah + total + baris yang selisih. Rentang full tanggal itu aja (00:00:00 – 23:59:59 WIB), 24 potong per jam.
 // Cocok: TID (whitelabel_transaction_id qrishoki = Transaction ID BO) -> Ref No (transaction_id qrishoki) -> ID member + nominal.
-const SL_MARGIN = 15*60e3, SL_PAR_QH = 8, SL_PAR_BO = 8;
+const SL_PAR_QH = 8, SL_PAR_BO = 8;
 const SL_UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
 let slRun = 0, slHasil = null, slForm = null;
 const slWIB = t => new Date(t + 7*3600e3).toISOString().slice(0,19).replace('T',' ');
 // potongan waktu [mulai, akhir) + dalam (= masuk tanggal dipilih)
 function slPotong(tgl){
-  const a = stAwalJam(tgl, 0), out = [{a:a-SL_MARGIN, z:a, d:false}];
-  for(let h=0; h<24; h++) out.push({a:a+h*3600e3, z:a+(h+1)*3600e3, d:true});
-  out.push({a:a+864e5, z:a+864e5+SL_MARGIN, d:false});
+  const a = stAwalJam(tgl, 0), out = [];
+  for(let h=0; h<24; h++) out.push({a:a+h*3600e3, z:a+(h+1)*3600e3, d:true});   // full 00:00:00 – 23:59:59 tanggal itu aja
   return out.filter(p => p.a <= Date.now());
 }
 async function slTarikQH(p, trxRange, out){
@@ -4248,7 +4247,7 @@ async function slHitung(){
   if(BO_GIGA){ st.style.color = '#f87171'; st.textContent = '⚠ Selisih Deposit baru bisa di BO UG (Transaction New Record /transaction).'; return; }
   const id = ++slRun, aktif = () => !appStop && id === slRun, t0 = Date.now();
   const awalBulan = tgl.slice(0,8) + '01';
-  const trxRange = new Date(stAwalJam(stGeser(awalBulan, -1), 0)).toISOString() + ',' + new Date(stAwalJam(tgl, 24) + SL_MARGIN - 1).toISOString();
+  const trxRange = new Date(stAwalJam(stGeser(awalBulan, -1), 0)).toISOString() + ',' + new Date(stAwalJam(tgl, 24) - 1).toISOString();
   const pot = slPotong(tgl), qh = [], bo = [];
   let nQ = 0, nB = 0, gagal = '';
   slHasil = null; slRender();
