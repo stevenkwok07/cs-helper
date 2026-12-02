@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Loader)
 // @namespace    http://tampermonkey.net/
-// @version      1.1.0
+// @version      1.2.0
 // @description  Loader kecil WD Auto Manager. Kode lengkapnya diambil dari GitHub (stevenkwok07/cs-helper → wd-auto-manager.user.js), disimpan di browser, lalu dijalankan. Update: tombol ⬆ Update di dashboard (tanpa refresh) atau otomatis waktu halaman dibuka lagi.
 // @author       You
 // @include      *instant_transaction*
@@ -17,6 +17,8 @@
 // @connect      linkpembayaran.online
 // @connect      docs.google.com
 // @connect      googleusercontent.com
+// @connect      oauth2.googleapis.com
+// @connect      sheets.googleapis.com
 // @connect      raw.githubusercontent.com
 // @connect      api.github.com
 // @updateURL    https://raw.githubusercontent.com/stevenkwok07/cs-helper/main/wd-auto-manager.loader.user.js

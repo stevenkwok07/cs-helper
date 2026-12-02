@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.57.4
+// @version      2.58.0
 // @description  Dashboard auto confirm / reject WD per gateway (jenis bank / e-wallet dibaca dari BO per web) & nominal + Refund Bridge + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal) + Balance Mutation Report qrishoki (Settlement hari ini, Gross / Nett bisa di-copy) + Selisih Deposit (qrishoki Success per paid date vs BO Transaction New Record Credit Confirm, keluarin ID + nominal + TID yang selisih) + Selisih Withdraw (qrishoki Withdraw Report Success, Total Amount vs BO Debit Confirm yang diproses Payment Gateway) + Cek Buku (Google Sheet semua tab sesuai rumus coin buku vs BO Transaction Summary per fund method + Withdraw + Promotion + Rebate, Credit Log ber-ID vs UP / CUT CREDIT, cek ID + nominal kalau nggak pas) + Coin Log (BO Credit Logs per hari 01:00:00 – 00:59:59 besoknya, download Excel + salin saldo akhir). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO
 // @author       You
 // @include      *instant_transaction*
@@ -19,6 +19,8 @@
 // @connect      linkpembayaran.online
 // @connect      docs.google.com
 // @connect      googleusercontent.com
+// @connect      oauth2.googleapis.com
+// @connect      sheets.googleapis.com
 // @updateURL    https://raw.githubusercontent.com/stevenkwok07/cs-helper/main/wd-auto-manager.user.js
 // @downloadURL  https://raw.githubusercontent.com/stevenkwok07/cs-helper/main/wd-auto-manager.user.js
 // ==/UserScript==
@@ -1944,7 +1946,12 @@ root.innerHTML=`
         <button class="btn sm ghost" type="button" id="bk-yday">Kemarin</button>
         <button class="btn sm" type="button" id="bk-go">📒 Cek Buku</button>
       </div>
-      <div style="display:flex;gap:8px;align-items:center;margin:0 0 8px"><input class="txt" id="bk-link" placeholder="Link Google Sheet buku web ini (https://docs.google.com/spreadsheets/d/…)" style="flex:1"><button class="btn sm ghost" type="button" id="bk-save">💾 Simpan link</button></div>
+      <div style="display:flex;gap:8px;align-items:center;margin:0 0 8px"><input class="txt" id="bk-link" placeholder="Link Google Sheet buku web ini (https://docs.google.com/spreadsheets/d/…)" style="flex:1"><button class="btn sm ghost" type="button" id="bk-save">💾 Simpan link</button><button class="btn sm ghost" type="button" id="bk-sa-btn" title="Akun robot Google (service account) buat profile Chrome yang nggak login Google">🔑 Akun robot</button></div>
+      <div id="bk-sa" style="display:none;margin:0 0 8px;padding:10px;border:1px solid #2a2550;border-radius:10px">
+        <div class="hint" style="margin:0 0 6px">Paste <b>isi file kunci .json</b> service account. Disimpan di browser PC ini aja (semua web). Buku harus di-<b>Bagikan</b> ke email robot sebagai <b>Viewer</b>. Kosongin + Simpan = balik pakai login Google Chrome.</div>
+        <textarea class="txt" id="bk-sa-json" rows="3" style="width:100%;font-family:Consolas,monospace;font-size:11px" placeholder='{"type": "service_account", "client_email": "…", "private_key": "-----BEGIN PRIVATE KEY-----…"}'></textarea>
+        <div style="display:flex;gap:8px;align-items:center;margin-top:6px"><button class="btn sm" type="button" id="bk-sa-save">💾 Simpan kunci</button><button class="btn sm ghost" type="button" id="bk-sa-tes">🧪 Tes akses buku</button><span class="hint" id="bk-sa-info" style="margin:0"></span></div>
+      </div>
       <div class="hint" style="margin:0 0 8px">Link disimpan per web. Dibaca pakai akun Google yang login di Chrome ini (harus punya akses ke sheet-nya). Ganti periode buku (01–15 / 16–akhir) = paste link baru lalu Simpan.</div>
       <div class="am-st" id="bk-st"></div>
       <div class="st-grid" id="bk-grid"></div>
@@ -4928,6 +4935,57 @@ async function bkWorkbook(buf){
   }
   return {tabs, rumus};
 }
+// ===
+// ---- v2.58.0 AKUN ROBOT (Service Account Google) — buat profile Chrome yang nggak login Google ----
+// Kunci .json disimpan di browser PC ini (GM, bukan per web). Buku di-share ke email robot (Viewer).
+// Baca lewat Sheets API (readonly), cuma tab yang ada di rumus coin (LOGIN / AKUN / NOMOR nggak pernah dibaca).
+const BK_SA_KEY = 'wdm_buku_sa';
+let bkSaToken = null;
+const bkSaBaca = () => { try{ const j = GM_getValue(BK_SA_KEY, null); return j && j.client_email && j.private_key ? j : null; }catch(e){ return null; } };
+const bkB64u = b => btoa(typeof b === 'string' ? unescape(encodeURIComponent(b)) : String.fromCharCode(...new Uint8Array(b))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+function bkGm(opt){
+  return new Promise((res, rej) => GM_xmlhttpRequest(Object.assign({timeout:40000, anonymous:true,
+    onload: r => { let j = null; try{ j = JSON.parse(r.responseText); }catch(e){}
+      if(r.status < 200 || r.status >= 300) return rej(new Error((j && j.error && (j.error.message || j.error_description || j.error)) || ('HTTP ' + r.status)));
+      res(j); },
+    onerror: () => rej(new Error('Google API nggak bisa dihubungi — install ulang script (izin googleapis.com) / izinkan di pop-up Tampermonkey')),
+    ontimeout: () => rej(new Error('Google API timeout'))}, opt)));
+}
+async function bkSaAkses(sa){
+  if(bkSaToken && bkSaToken.email === sa.client_email && bkSaToken.exp > Date.now() + 60e3) return bkSaToken.t;
+  const pem = sa.private_key.replace(/-----[^-]+-----/g, '').replace(/\s+/g, '');
+  const der = Uint8Array.from(atob(pem), c => c.charCodeAt(0));
+  const key = await crypto.subtle.importKey('pkcs8', der.buffer, {name:'RSASSA-PKCS1-v1_5', hash:'SHA-256'}, false, ['sign']);
+  const now = Math.floor(Date.now() / 1000), aud = sa.token_uri || 'https://oauth2.googleapis.com/token';
+  const isi = bkB64u(JSON.stringify({alg:'RS256', typ:'JWT'})) + '.' + bkB64u(JSON.stringify({iss:sa.client_email, scope:'https://www.googleapis.com/auth/spreadsheets.readonly', aud, iat:now, exp:now + 3600}));
+  const jwt = isi + '.' + bkB64u(await crypto.subtle.sign('RSASSA-PKCS1-v1_5', key, new TextEncoder().encode(isi)));
+  const j = await bkGm({method:'POST', url:aud, headers:{'Content-Type':'application/x-www-form-urlencoded'},
+    data:new URLSearchParams({grant_type:'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion:jwt}).toString()});
+  if(!j || !j.access_token) throw new Error('akun robot ditolak Google (kunci salah / dihapus?)');
+  bkSaToken = {t:j.access_token, exp:Date.now() + (j.expires_in || 3600) * 1000, email:sa.client_email};
+  return bkSaToken.t;
+}
+// hasil sama kayak bkWorkbook: {tabs:{NAMA: rows[][]}, rumus:{'COIN HISTORY':{A1, A3}}}
+async function bkWorkbookSA(sid, sa){
+  const tok = await bkSaAkses(sa), H = {Authorization:'Bearer ' + tok}, api = 'https://sheets.googleapis.com/v4/spreadsheets/' + sid;
+  const q = n => "'" + n.replace(/'/g, "''") + "'";
+  let meta;
+  try{ meta = await bkGm({method:'GET', url:api + '?fields=sheets.properties.title', headers:H}); }
+  catch(e){ throw new Error(/not have permission|permission|404|not found/i.test(e.message) ? 'buku belum di-share ke ' + sa.client_email + ' (Bagikan → Viewer)' : e.message); }
+  const judul = (meta.sheets || []).map(x => x.properties.title), cari = n => judul.find(t => t.trim().toUpperCase() === n);
+  const coin = cari('COIN HISTORY'); if(!coin) throw new Error('tab COIN HISTORY nggak ada di buku');
+  const fx = await bkGm({method:'GET', url:api + '/values/' + encodeURIComponent(q(coin) + '!A1:A3') + '?valueRenderOption=FORMULA', headers:H});
+  const kolA = (fx.values || []).map(r => String(r[0] || '').replace(/^=/, ''));
+  const rumus = {'COIN HISTORY':{A1:kolA[0] || '', A3:kolA[2] || ''}};
+  // tab yang dibaca = yang disebut rumus A1 / A3 (+ COIN HISTORY); rumus kosong -> tab standar
+  let tab = [...new Set([...bkRange(rumus['COIN HISTORY'].A3, 'COIN HISTORY'), ...bkRange(rumus['COIN HISTORY'].A1, 'COIN HISTORY')].map(x => x.tab).concat('COIN HISTORY'))];
+  if(tab.length < 2) tab = ['COIN HISTORY','WITHDRAW','DANA','SL WD BOT BCA','WITHDRAW BOT','JMPAY','EWALLET','PULSA'];
+  tab = tab.filter(n => !/^(LOGIN|AKUN|NOMOR)/.test(n)).map(cari).filter(Boolean);
+  const v = await bkGm({method:'GET', headers:H, url:api + '/values:batchGet?valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=SERIAL_NUMBER&' + tab.map(n => 'ranges=' + encodeURIComponent(q(n))).join('&')});
+  const tabs = {};
+  (v.valueRanges || []).forEach((x, i) => { tabs[tab[i].trim().toUpperCase()] = (x.values || []).map(r => r.map(c => c == null ? '' : c)); });
+  return {tabs, rumus};
+}
 // rumus "G5:Q1052,WITHDRAW!G5:T1052,'SL WD BOT BCA'!G5:V1052" -> [{tab, c1, c2, r1, r2}]
 function bkRange(fx, tabSendiri){
   const out = [];
@@ -5195,9 +5253,10 @@ async function bkHitung(){
   try{
     st.textContent = '⏳ Download buku + BO Transaction Summary + Credit Log ' + tgl + ' (barengan)…';
     const pCl = bkCreditLog(tgl).catch(e => e);
-    const [buf, sum] = await Promise.all([bkUnduh('https://docs.google.com/spreadsheets/d/' + sid + '/export?format=xlsx'), bkSummary(tgl)]);
+    const sa = bkSaBaca();   // ada kunci robot -> baca lewat Sheets API (nggak perlu login Google di profile ini)
+    const [wb, sum] = await Promise.all([sa ? bkWorkbookSA(sid, sa) : bkUnduh('https://docs.google.com/spreadsheets/d/' + sid + '/export?format=xlsx').then(bkWorkbook), bkSummary(tgl)]);
     if(!aktif()) return;
-    const B = bkBaca(await bkWorkbook(buf), tgl), T = sum.tot;
+    const B = bkBaca(wb, tgl), T = sum.tot;
     const r = {tgl, dep:[]};
     // deposit per kunci
     const dipakai = new Set();
@@ -5268,6 +5327,25 @@ async function bkHitung(){
   }finally{ if(id === bkRun) $('#bk-go').disabled = false; }
 }
 $('#bk-link').value = bkLinkBaca();
+const bkSaInfo = () => { const sa = bkSaBaca(); $('#bk-sa-info').innerHTML = sa ? '🔑 Aktif: <b>' + slEsc(sa.client_email) + '</b> (share buku ke email ini)' : 'Belum ada kunci — pakai login Google di Chrome ini'; $('#bk-sa-btn').textContent = sa ? '🔑 Akun robot ✓' : '🔑 Akun robot'; };
+bkSaInfo();
+$('#bk-sa-btn').addEventListener('click', () => { const b = $('#bk-sa'); b.style.display = b.style.display === 'none' ? '' : 'none'; });
+$('#bk-sa-save').addEventListener('click', () => {
+  const t = ($('#bk-sa-json').value || '').trim();
+  if(!t){ try{ GM_setValue(BK_SA_KEY, null); }catch(e){} bkSaToken = null; bkSaInfo(); toast('Kunci robot dihapus — pakai login Google Chrome'); return; }
+  let j; try{ j = JSON.parse(t); }catch(e){ toast('Isi kunci bukan JSON yang bener'); return; }
+  if(!j.client_email || !/BEGIN PRIVATE KEY/.test(j.private_key || '')){ toast('Ini bukan file kunci service account (.json)'); return; }
+  try{ GM_setValue(BK_SA_KEY, {client_email:j.client_email, private_key:j.private_key, token_uri:j.token_uri || ''}); }catch(e){}
+  bkSaToken = null; $('#bk-sa-json').value = ''; bkSaInfo(); toast('Kunci robot disimpan: ' + j.client_email);
+});
+$('#bk-sa-tes').addEventListener('click', async () => {
+  const sa = bkSaBaca(), sid = bkSheetId(($('#bk-link').value || '').trim()), inf = $('#bk-sa-info');
+  if(!sa){ toast('Simpan kunci robot dulu'); return; }
+  if(!sid){ toast('Isi link buku dulu'); return; }
+  inf.textContent = '⏳ Tes…';
+  try{ const wb = await bkWorkbookSA(sid, sa); inf.innerHTML = '✅ Bisa baca buku: ' + Object.keys(wb.tabs).map(slEsc).join(', '); }
+  catch(e){ inf.innerHTML = '<span style="color:#f87171">⚠ ' + slEsc(e.message) + '</span>'; }
+});
 $('#bk-tgl').value = stHariWIB(1);
 $('#bk-save').addEventListener('click', () => {
   const v = ($('#bk-link').value || '').trim();
