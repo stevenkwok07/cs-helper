@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.64.3
+// @version      2.64.4
 // @description  Dashboard auto confirm / reject WD per gateway (jenis bank / e-wallet dibaca dari BO per web) & nominal + Refund Bridge + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal) + Balance Mutation Report qrishoki (Settlement hari ini, Gross / Nett bisa di-copy) + Selisih Deposit (qrishoki Success per paid date vs BO Transaction New Record Credit Confirm, keluarin ID + nominal + TID yang selisih) + Selisih Withdraw (qrishoki Withdraw Report Success, Total Amount vs BO Debit Confirm yang diproses Payment Gateway) + Cek Buku (COIN buku per tanggal = rumus COIN HISTORY!A3 s/d tanggal itu vs saldo akhir Coin Log 01:00:00 – 00:59:59 besoknya, cek utama + Google Sheet semua tab sesuai rumus coin buku vs BO Transaction Summary per fund method + Withdraw + Promotion + Rebate, Credit Log ber-ID vs UP / CUT CREDIT, cek ID + nominal kalau nggak pas) + Coin Log (BO Credit Logs per hari 01:00:00 – 00:59:59 besoknya, download Excel + salin saldo akhir). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO + Sesi qrishoki tempel (qrishoki login di profile Chrome lain, tanpa bridge)
 // @author       You
 // @include      *instant_transaction*
@@ -970,11 +970,16 @@ let lagiKlik = false;
 const KLAIM = new Set(), SELESAI = new Map();
 let manualJalan = false;
 const udahSelesai = k => { const t = SELESAI.get(k); if(t && Date.now() - t < 3*60e3) return true; if(t) SELESAI.delete(k); return false; };
-function klaim(r, lbl){
+// v2.64.4: SELESAI dipisah per aksi ('confirm:<key>' / 'reject:<key>'). Sebelumnya WD yang barusan di-confirm lalu balik
+// jadi REFUND (Need Double Confirm) ketahan 3 menit "barusan udah diproses" & nggak bisa di-reject.
+//   confirm: diblok kalau barusan di-confirm ATAU di-reject · reject: cuma diblok kalau barusan di-reject
+const tandaSelesai = (aksi, k) => SELESAI.set(aksi + ':' + k, Date.now());
+function klaim(r, lbl, aksi){
+  aksi = aksi === 'reject' ? 'reject' : 'confirm';
   // v2.42.2: lagi jeda settlement -> confirm / reject auto yang udah kerencana di siklus ini langsung berhenti (manual & refund tetap jalan)
   if(cfg.sbJeda && r.plan && r.plan.src!=='manual' && r.plan.src!=='refund'){ log('info', `Ditahan: ${lbl}`, 'auto dijeda buat settlement'); return false; }
   if(KLAIM.has(r.key)){ log('info', `Dilewati: ${lbl}`, 'lagi diproses jalur lain (auto / manual)'); return false; }
-  if(udahSelesai(r.key)){ log('info', `Dilewati: ${lbl}`, 'barusan udah diproses'); return false; }
+  if(udahSelesai('reject:' + r.key) || (aksi === 'confirm' && udahSelesai('confirm:' + r.key))){ log('info', `Dilewati: ${lbl}`, 'barusan udah di-' + (udahSelesai('reject:' + r.key) ? 'reject' : 'confirm')); return false; }
   KLAIM.add(r.key); return true;
 }
 const lepas = r => KLAIM.delete(r.key);
@@ -6314,7 +6319,7 @@ async function doReject(rej, stopped){
       log('info',`Dilewati: ${lbl}`,'DOUBLE CONFIRM — cuma boleh di-reject kalau REFUND');
       return;
     }
-    if(!klaim(r, lbl)) return;
+    if(!klaim(r, lbl, 'reject')) return;
     try{
     SUDAH.set('reject:'+r.key, Date.now());
     if(!r.rejectUrl){ log('err',`Reject gagal: ${lbl}`,'tombol reject nggak ada di baris'); tandaGagal(r); return; }
@@ -6327,7 +6332,7 @@ async function doReject(rej, stopped){
     let h;
     try{ h=await rejectSatu(r.rejectUrl, r.plan.alasan); }catch(e){ h={ok:false, pesan:e.message}; }
     if(h.ok){
-      DITOLAK.set(r.key, Date.now()); SELESAI.set(r.key, Date.now());
+      DITOLAK.set(r.key, Date.now()); tandaSelesai('reject', r.key);
       tambahStat('r',1); log('rej',`Reject: ${lbl}`,'Alasan: '+r.plan.alasan);
       if(r.refund || r.plan.src==='refund'){ DONE[normTid(r.trx)]=Date.now(); simpanDone(); }
     }
@@ -6368,8 +6373,8 @@ async function doConfirm(con, stopped){
     SUDAH.set('confirm:'+c.key, Date.now());
     let h;
     try{ h=await confirmSatuReq(c); }catch(e){ h={ok:false, pesan:e.message}; }
-    if(h.ok){ SELESAI.set(c.key, Date.now()); tambahStat('c',1); log('ok',`Confirm: ${lbl}`, h.pesan); }
-    else if(h.ok===null){ SELESAI.set(c.key, Date.now()); log('info',`Confirm (cek BO): ${lbl}`, h.pesan); }
+    if(h.ok){ tandaSelesai('confirm', c.key); tambahStat('c',1); log('ok',`Confirm: ${lbl}`, h.pesan); }
+    else if(h.ok===null){ tandaSelesai('confirm', c.key); log('info',`Confirm (cek BO): ${lbl}`, h.pesan); }
     else if(h.hilang) log('info',`Dilewati: ${lbl}`, h.pesan);
     else { log('err',`Confirm gagal: ${lbl}`, h.pesan||'gagal'); tandaGagal(c); if(/sesi BO habis/.test(h.pesan)) habis=true; }
     } finally { lepas(c); }
@@ -6390,8 +6395,8 @@ async function doConfirm(con, stopped){
     SUDAH.set('confirm:'+c.key, Date.now());
     let h;
     try{ h=await confirmLewatTombol(c.key); }catch(e){ h={ok:false, pesan:e.message}; }
-    if(h.ok){ SELESAI.set(c.key, Date.now()); tambahStat('c',1); log('ok',`Confirm: ${lbl}`, h.pesan); }
-    else if(h.ok===null){ SELESAI.set(c.key, Date.now()); log('info',`Confirm (cek BO): ${lbl}`, h.pesan); }   // status nggak jelas -> jangan dicoba ulang
+    if(h.ok){ tandaSelesai('confirm', c.key); tambahStat('c',1); log('ok',`Confirm: ${lbl}`, h.pesan); }
+    else if(h.ok===null){ tandaSelesai('confirm', c.key); log('info',`Confirm (cek BO): ${lbl}`, h.pesan); }   // status nggak jelas -> jangan dicoba ulang
     else if(h.hilang) log('info',`Dilewati: ${lbl}`, h.pesan);
     else { log('err',`Confirm gagal: ${lbl}`, h.pesan||'gagal'); tandaGagal(c); }
     } finally { lepas(c); }
@@ -6416,7 +6421,7 @@ async function doConfirm(con, stopped){
     try{
       const h=await confirmBanyak(list);
       if(h.ok){
-        list.forEach(c=>SELESAI.set(c.key, Date.now()));
+        list.forEach(c=>tandaSelesai('confirm', c.key));
         tambahStat('c',list.length);
         list.forEach(c=>log('ok',`Confirm via PG ${pg}: ${c.user} (${c.gw||'-'}) – Rp ${formatRibuan(c.nominal||0)}`));
         if(h.pesan) log('info','BO: '+h.pesan);
