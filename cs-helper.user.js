@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CS Inbox Helper + Sapaan + Auto Reply (LiveChat & Text)
 // @namespace    botmega-cs
-// @version      2.9.1
+// @version      2.9.2
 // @description  Tandai chat belum dibalas (biru/merah), jumlah Waiting, urut chat transfer, tutup chat Archived. + (LiveChat) sapaan otomatis pagi/siang/sore/malam ke chat baru & chat transfer ("Transferred - by ..."). + Cek withdraw ke panel + auto balas #dc/#wal + tombol Cek WD di header chat (jalur Bridge / 1 Profil, semua di belakang layar). + Tombol Cek TO (sisa Target TO + Promotion Turnover, gambar bisa di-copy). + Tombol Update tanpa refresh. + (LiveChat) catat nama CS yang membalas (disimpan lokal, disetor berkala ke Google Drive, double-click pesan agent = "Dibalas oleh"). + (LiveChat) 📤 Export arsip chat ke Excel, dinilai pakai aturan Kode.gs (kasar / tidak sopan / balas asal).
 // @match        https://my.livechatinc.com/*
 // @match        https://*.text.com/app/*
@@ -2259,7 +2259,8 @@ Terima kasih atas pengertian dan kesabarannya, bossku ❤️`;
         await sleep(50);
         saveXlsx(from, to);
         const bad = ST.rows.filter((x) => x[7]).length, asal = ST.rows.filter((x) => x[8]).length;
-        ST.msg = `✅ selesai: ${ST.chats} chat, ${ST.rows.length} balasan, ${bad} tidak sopan/kasar, ${asal} balas asal`;
+        ST.msg = `✅ selesai: ${ST.chats} chat, ${ST.rows.length} balasan, ${bad} tidak sopan/kasar, ${asal} balas asal\n`
+          + 'File belum muncul di Download (Ctrl+J)? Klik 💾 Download lagi (tidak tarik ulang).';
       } catch (e) {
         ST.msg = (ST.cancel ? '⏹ dibatalkan' : '❌ ' + e.message) + (ST.rows.length ? ' (data yang sudah kebaca bisa disimpan)' : '');
       }
@@ -2360,11 +2361,13 @@ Terima kasih atas pengertian dan kesabarannya, bossku ❤️`;
           + `<Relationship Id="rId${sheets.length + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`],
         ['xl/styles.xml', styles],
       ].concat(sheets.map((s, i) => ['xl/worksheets/sheet' + (i + 1) + '.xml', s[1]]));
+      // 2.9.2: link TIDAK ditempel ke halaman -> klik tidak ketangkep LiveChat (dulu download batal tanpa pesan)
       const a = document.createElement('a');
       a.href = URL.createObjectURL(zip(files));
       a.download = `arsip-cs_${from}_sd_${to}.xlsx`;
-      document.body.appendChild(a); a.click(); a.remove();
-      window.setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+      a.rel = 'noopener';
+      a.dispatchEvent(new MouseEvent('click', { bubbles: false, cancelable: true, view: window }));
+      window.setTimeout(() => URL.revokeObjectURL(a.href), 600000);
     }
 
     // ---------- tampilan di panel 🤖 ----------
