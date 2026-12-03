@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.63.1
-// @description  Dashboard auto confirm / reject WD per gateway (jenis bank / e-wallet dibaca dari BO per web) & nominal + Refund Bridge + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal) + Balance Mutation Report qrishoki (Settlement hari ini, Gross / Nett bisa di-copy) + Selisih Deposit (qrishoki Success per paid date vs BO Transaction New Record Credit Confirm, keluarin ID + nominal + TID yang selisih) + Selisih Withdraw (qrishoki Withdraw Report Success, Total Amount vs BO Debit Confirm yang diproses Payment Gateway) + Cek Buku (COIN buku per tanggal = rumus COIN HISTORY!A3 s/d tanggal itu vs saldo akhir Coin Log 01:00:00 – 00:59:59 besoknya, cek utama + Google Sheet semua tab sesuai rumus coin buku vs BO Transaction Summary per fund method + Withdraw + Promotion + Rebate, Credit Log ber-ID vs UP / CUT CREDIT, cek ID + nominal kalau nggak pas) + Coin Log (BO Credit Logs per hari 01:00:00 – 00:59:59 besoknya, download Excel + salin saldo akhir). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO
+// @version      2.64.0
+// @description  Dashboard auto confirm / reject WD per gateway (jenis bank / e-wallet dibaca dari BO per web) & nominal + Refund Bridge + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal) + Balance Mutation Report qrishoki (Settlement hari ini, Gross / Nett bisa di-copy) + Selisih Deposit (qrishoki Success per paid date vs BO Transaction New Record Credit Confirm, keluarin ID + nominal + TID yang selisih) + Selisih Withdraw (qrishoki Withdraw Report Success, Total Amount vs BO Debit Confirm yang diproses Payment Gateway) + Cek Buku (COIN buku per tanggal = rumus COIN HISTORY!A3 s/d tanggal itu vs saldo akhir Coin Log 01:00:00 – 00:59:59 besoknya, cek utama + Google Sheet semua tab sesuai rumus coin buku vs BO Transaction Summary per fund method + Withdraw + Promotion + Rebate, Credit Log ber-ID vs UP / CUT CREDIT, cek ID + nominal kalau nggak pas) + Coin Log (BO Credit Logs per hari 01:00:00 – 00:59:59 besoknya, download Excel + salin saldo akhir). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO + Sesi qrishoki tempel (qrishoki login di profile Chrome lain, tanpa bridge)
 // @author       You
 // @include      *instant_transaction*
 // @include      *instanttransaction*
@@ -38,6 +38,10 @@ if (typeof __HOT__ === 'undefined' || !__HOT__) {
   document.documentElement.dataset[kunciJalan] = '1';
 }
 
+// v2.64.0: SESI QRISHOKI TEMPEL — qrishoki login di profile Chrome LAIN (atau profile ini udah login akun qrishoki lain).
+//   Cookie sesi qrishoki dari profile asal ditempel di panel Refund, disimpan di GM storage (bukan localStorage halaman, bukan di repo).
+//   Semua request qrishoki WD Manager (gmJson) dikirim anonymous + cookie tempelan -> login qrishoki di browser ini nggak kesentuh,
+//   profile asal juga tetap login (sesinya dipakai barengan). Jangan klik Logout di profile asal, nanti tempelan ikut mati.
 // ===== MESIN QRISHOKI (v2.27.0) =====
 // Dipakai 2 mode sumber refund:
 //   'chrome' : tab BO sendiri yang ngambil data qrishoki (GM_xmlhttpRequest, login qrishoki di Chrome ini). Tab qrishoki nggak perlu dibuka.
@@ -728,21 +732,57 @@ function simpanDone(){ try{ localStorage.setItem(KEY_DONE, JSON.stringify(DONE))
 // 'chrome' : tab BO ngambil data qrishoki sendiri (mesin qrishoki di atas, cepat 1 dtk + lengkap 30 dtk)
 // 'tab'    : data dioper dari tab qrishoki yang kebuka (instan)
 // 'bridge' : cara lama lewat server lokal 127.0.0.1:8765
-function gmJson(url, tmo){
+// ===== SESI QRISHOKI TEMPEL (v2.64.0) =====
+const K_QH_SESI = 'wdm_qh_sesi', K_QH_CARA = 'wdm_qh_sesi_cara';   // cara: 'opt' = opsi cookie GM_xmlhttpRequest, 'hdr' = header Cookie
+const qhSesi = () => { try{ return String(GM_getValue(K_QH_SESI, '') || ''); }catch(e){ return ''; } };
+const qhCara = () => { try{ return GM_getValue(K_QH_CARA, 'opt') === 'hdr' ? 'hdr' : 'opt'; }catch(e){ return 'opt'; } };
+// Terima: isi header "Cookie: a=b; c=d" (Network tab), "a=b; c=d", atau baris tabel Application > Cookies (nama<TAB>value<TAB>...)
+function rapikanSesi(teks){
+  let t = String(teks||'').trim().replace(/^cookie\s*:\s*/i, '');
+  if(!t) return '';
+  const pasang = [];
+  t.split(/\r?\n/).forEach(baris => {
+    baris = baris.trim(); if(!baris) return;
+    if(baris.includes('\t')){ const k = baris.split('\t'); if(k[0] && k[1]) pasang.push(k[0].trim() + '=' + k[1].trim()); return; }
+    baris.replace(/^cookie\s*:\s*/i, '').split(';').forEach(x => { x = x.trim(); if(/^[^=\s]+=./.test(x)) pasang.push(x); });
+  });
+  return pasang.join('; ');
+}
+function gmJson(url, tmo, sesiPaksa, caraPaksa){
   return new Promise((res, rej)=>{
     if(typeof GM_xmlhttpRequest !== 'function') return rej(new Error('GM_xmlhttpRequest nggak ada — install ulang script'));
-    GM_xmlhttpRequest({
-      method:'GET', url, timeout:tmo||20000, anonymous:false,
-      headers:{'Accept':'application/json', 'X-Requested-With':'XMLHttpRequest'},
+    const sesi = sesiPaksa != null ? sesiPaksa : (String(url).startsWith(QH_HOST) ? qhSesi() : '');
+    const cara = caraPaksa || qhCara();
+    const headers = {'Accept':'application/json', 'X-Requested-With':'XMLHttpRequest'};
+    const opt = { method:'GET', url, timeout:tmo||20000, anonymous:false, headers };
+    if(sesi){
+      // anonymous: cookie browser (login qrishoki akun lain di profile ini) nggak dikirim & Set-Cookie balasan nggak nimpa login itu
+      opt.anonymous = true; headers.Referer = QH_HOST + '/';
+      if(cara === 'hdr') headers.Cookie = sesi; else opt.cookie = sesi;
+    }
+    GM_xmlhttpRequest(Object.assign(opt, {
       onload: r=>{
-        if(r.status===401 || r.status===419 || /\/login/i.test(r.finalUrl||'')) return rej(new Error('belum login qrishoki di Chrome ini'));
+        if(r.status===401 || r.status===419 || /\/login/i.test(r.finalUrl||'')) return rej(new Error(sesi ? 'sesi qrishoki tempelan habis / salah — tempel ulang di panel Refund' : 'belum login qrishoki di Chrome ini'));
         if(r.status<200 || r.status>=300) return rej(new Error('qrishoki HTTP '+r.status));
         try{ res(JSON.parse(r.responseText)); }catch(e){ rej(new Error('respon qrishoki bukan JSON (login qrishoki dulu?)')); }
       },
       onerror: ()=>rej(new Error('qrishoki nggak bisa dihubungi')),
       ontimeout: ()=>rej(new Error('qrishoki timeout'))
-    });
+    }));
   });
+}
+// Tes sesi tempelan ke /auth/me. Coba opsi cookie dulu, gagal -> header Cookie. Cara yang jalan disimpan.
+async function tesSesiQH(sesi){
+  let errAkhir = null;
+  for(const cara of ['opt','hdr']){
+    try{
+      const j = await gmJson(QH_HOST + '/api/employee/auth/me', 15000, sesi, cara);
+      const d = (j && j.data) || j || {};
+      try{ GM_setValue(K_QH_CARA, cara); }catch(e){}
+      return d.name || d.username || d.email || (d.agent && (d.agent.name || d.agent.username)) || 'OK';
+    }catch(e){ errAkhir = e; if(!/habis|salah/.test(e.message)) break; }
+  }
+  throw errAkhir || new Error('gagal');
 }
 const MQ = bikinMesinQH(gmJson);
 let QH_STAT = new Map(), qhStatErr = '';
@@ -770,7 +810,7 @@ async function fetchRefunds(){
   return MQ.refunds();
 }
 const namaSrc = () => cfg.refundSrc==='bridge' ? 'Refund bridge' : cfg.refundSrc==='tab' ? 'Refund (tab qrishoki)' : 'Refund qrishoki';
-const saranSrc = () => cfg.refundSrc==='bridge' ? 'jalankan server lokal' : cfg.refundSrc==='tab' ? 'buka tab qrishoki & biarin kebuka' : 'login qrishoki di Chrome ini';
+const saranSrc = () => cfg.refundSrc==='bridge' ? 'jalankan server lokal' : cfg.refundSrc==='tab' ? 'buka tab qrishoki & biarin kebuka' : qhSesi() ? 'tempel ulang sesi qrishoki di panel Refund' : 'login qrishoki di Chrome ini (atau tempel sesi dari profile lain)';
 function semuaBoIds(){
   const t=cariTabel(); if(!t) return [];
   const k=kolom(t), out=new Set();
@@ -1667,6 +1707,10 @@ root.innerHTML=`
         <div>
           <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px"><label class="sw" style="align-self:center"><input type="checkbox" id="w-rf-on"><span></span></label><div class="lbl" style="margin:0">Cek refund</div></div>
           <div style="margin-bottom:8px"><div class="hint" style="margin:0 0 4px">Sumber refund</div><select id="w-rf-src"><option value="chrome">Qrishoki langsung (tab qrishoki nggak perlu dibuka)</option><option value="tab">Tab qrishoki kebuka (data dioper instan)</option><option value="bridge">Bridge lokal (127.0.0.1:8765)</option></select></div>
+          <div style="margin-bottom:8px"><div class="hint" style="margin:0 0 4px">Sesi qrishoki dari profile lain <span id="w-qs-st"></span></div>
+            <div class="inp" style="margin-bottom:6px"><input type="password" id="w-qs-in" placeholder="Tempel Cookie qrishoki di sini" autocomplete="off" spellcheck="false"></div>
+            <div style="display:flex;gap:6px"><button class="btn sm" id="w-qs-save" type="button">Simpan &amp; tes</button><button class="btn sm ghost" id="w-qs-del" type="button">Hapus sesi</button></div>
+            <div class="hint">Buat qrishoki yang login di <b>profile Chrome lain</b>. Di profile itu: buka qrishoki → F12 → <b>Network</b> → klik request <b>/api/employee/...</b> → Request Headers → copy isi <b>Cookie</b>. Login qrishoki di profile ini nggak kesentuh. <b>Jangan Logout</b> di profile asal (tempelan ikut mati). Jangan kasih isi cookie ke siapa pun.</div></div>
           <div style="display:flex;align-items:center;gap:10px"><label class="sw" style="align-self:center"><input type="checkbox" id="w-rf-auto"><span></span></label><div class="lbl" style="margin:0">Auto reject refund</div></div>
           <div class="hint">WD yang ID-nya ada di daftar refund langsung di-reject (termasuk DOUBLE CONFIRM &amp; yang barusan di-confirm lalu balik jadi Need Double Confirm, walau gateway diblokir). Tiap reject dicek ulang ke bridge dulu. Kalau bridge error, auto confirm ditahan &amp; double confirm dibiarkan pending.</div>
         </div>
@@ -2093,6 +2137,33 @@ $('#w-rfremark').addEventListener('change', e=>{ cfg.refundRemark=e.target.value
 $('#w-mremark').addEventListener('change', e=>{ cfg.manualRemark=e.target.value; saveCfg(); });
 $('#w-rf-on').addEventListener('change', async e=>{ cfg.refundOn=e.target.checked; saveCfg(); log('info','Cek refund '+(cfg.refundOn?'ON':'OFF — double confirm nggak bisa dicek, dibiarkan pending')); await bridgeSync(); tandaiRefund(); renderPending(); renderRefund(); });
 $('#w-rf-src').addEventListener('change', async e=>{ cfg.refundSrc=e.target.value; MQ.tFast=0; MQ.tFull=0; feedSig=''; bridgeErr=''; saveCfg(); log('info','Sumber refund: '+({bridge:'Bridge lokal', tab:'Tab qrishoki kebuka', chrome:'Qrishoki langsung'})[cfg.refundSrc]); await bridgeSync(); tandaiRefund(); renderPending(); renderRefund(); });
+function tampilSesiQH(teks, warna){
+  const el = $('#w-qs-st'); if(!el) return;
+  el.textContent = teks != null ? teks : (qhSesi() ? '· aktif' : '· belum ada');
+  el.style.color = warna || (qhSesi() ? '#4ade80' : '#94a3b8');
+}
+tampilSesiQH();
+$('#w-qs-save').addEventListener('click', async ()=>{
+  const sesi = rapikanSesi($('#w-qs-in').value);
+  if(!sesi){ tampilSesiQH('· isi cookie kosong / format salah', '#f87171'); return; }
+  const b = $('#w-qs-save'); b.disabled = true; tampilSesiQH('· ngetes...', '#fbbf24');
+  try{
+    const nama = await tesSesiQH(sesi);
+    GM_setValue(K_QH_SESI, sesi); $('#w-qs-in').value = '';
+    tampilSesiQH('· aktif (' + nama + ')');
+    log('info', 'Sesi qrishoki tempel aktif', String(nama));
+    if(cfg.refundSrc !== 'chrome'){ cfg.refundSrc = 'chrome'; saveCfg(); $('#w-rf-src').value = 'chrome'; log('info', 'Sumber refund: Qrishoki langsung (pakai sesi tempel)'); }
+    MQ.tFast = 0; MQ.tFull = 0; feedSig = ''; bridgeErr = '';
+    await bridgeSync(); tandaiRefund(); renderPending(); renderRefund();
+  }catch(e){ tampilSesiQH('· gagal: ' + e.message, '#f87171'); }
+  finally{ b.disabled = false; }
+});
+$('#w-qs-del').addEventListener('click', async ()=>{
+  try{ GM_setValue(K_QH_SESI, ''); }catch(e){}
+  $('#w-qs-in').value = ''; tampilSesiQH(); log('info', 'Sesi qrishoki tempel dihapus — balik pakai login qrishoki di Chrome ini');
+  MQ.tFast = 0; MQ.tFull = 0; bridgeErr = '';
+  await bridgeSync(); tandaiRefund(); renderPending(); renderRefund();
+});
 $('#w-sus-auto').addEventListener('change', e=>{ cfg.autoSuspend=e.target.checked; saveCfg(); log('info','Auto suspend (qrishoki pending + BO rejected) '+(cfg.autoSuspend?'ON':'OFF')); });
 $('#w-rf-auto').addEventListener('change', e=>{ cfg.refundAuto=e.target.checked; saveCfg(); renderPending(); renderRefund(); log('info','Auto reject refund '+(cfg.refundAuto?'ON':'OFF')); });
 function renderRefund(){
@@ -2103,7 +2174,7 @@ function renderRefund(){
   $('#w-rf-n').textContent=n;
   $('#w-rf-now').style.display = n ? '' : 'none';
   const umurQH = cfg.refundSrc==='tab' ? ((bacaFeed()||{}).t ? Date.now()-bacaFeed().t : null) : MQ.umur();
-  const src = cfg.refundSrc==='bridge' ? 'bridge' : (cfg.refundSrc==='tab' ? 'tab qrishoki' : 'qrishoki')+' (kemarin–hari ini WIB'+(umurQH!=null && umurQH<6e4 ? ' · update '+Math.round(umurQH/1000)+' dtk lalu' : '')+')';
+  const src = cfg.refundSrc==='bridge' ? 'bridge' : (cfg.refundSrc==='tab' ? 'tab qrishoki' : qhSesi() ? 'qrishoki · sesi tempel' : 'qrishoki')+' (kemarin–hari ini WIB'+(umurQH!=null && umurQH<6e4 ? ' · update '+Math.round(umurQH/1000)+' dtk lalu' : '')+')';
   $('#w-rf-info').innerHTML = !cfg.refundOn ? 'Cek refund dimatikan — double confirm nggak bisa dicek refund'
     : bridgeErr ? `<span style="color:#f87171">${esc(namaSrc())} error: ${esc(bridgeErr)} — ${esc(saranSrc())}</span>`
     : `${REFUND_IDS.size} ID refund di ${src} · <b style="color:#fca5a5">${n}</b> cocok di tabel BO`+(nDblRf?` (${nDblRf} double confirm)`:'');
