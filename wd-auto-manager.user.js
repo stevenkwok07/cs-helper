@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.64.5
-// @description  Dashboard auto confirm / reject WD per gateway (jenis bank / e-wallet dibaca dari BO per web) & nominal + Refund Bridge + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal) + Balance Mutation Report qrishoki (Settlement hari ini, Gross / Nett bisa di-copy) + Selisih Deposit (qrishoki Success per paid date vs BO Transaction New Record Credit Confirm, keluarin ID + nominal + TID yang selisih) + Selisih Withdraw (qrishoki Withdraw Report Success, Total Amount vs BO Debit Confirm yang diproses Payment Gateway) + Cek Buku (COIN buku per tanggal = rumus COIN HISTORY!A3 s/d tanggal itu vs saldo akhir Coin Log 01:00:00 – 00:59:59 besoknya, cek utama + Google Sheet semua tab sesuai rumus coin buku vs BO Transaction Summary per fund method + Withdraw + Promotion + Rebate, Credit Log ber-ID vs UP / CUT CREDIT, cek ID + nominal kalau nggak pas) + Coin Log (BO Credit Logs per hari 01:00:00 – 00:59:59 besoknya, download Excel + salin saldo akhir). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO + Sesi qrishoki tempel (qrishoki login di profile Chrome lain, tanpa bridge)
+// @version      2.65.0
+// @description  Dashboard auto confirm / reject WD per gateway (jenis bank / e-wallet dibaca dari BO per web) & nominal + Refund Bridge + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal) + Balance Mutation Report qrishoki (Settlement hari ini, Gross / Nett bisa di-copy) + Selisih Deposit (qrishoki Success per paid date vs BO Transaction New Record Credit Confirm, keluarin ID + nominal + TID yang selisih) + Selisih Withdraw (qrishoki Withdraw Report Success, Total Amount vs BO Debit Confirm yang diproses Payment Gateway) + Cek Buku (COIN buku per tanggal = rumus COIN HISTORY!A3 s/d tanggal itu vs saldo akhir Coin Log 01:00:00 – 00:59:59 besoknya, cek utama + Google Sheet semua tab sesuai rumus coin buku vs BO Transaction Summary per fund method + Withdraw + Promotion + Rebate, Credit Log ber-ID vs UP / CUT CREDIT, cek ID + nominal kalau nggak pas) + Coin Log (BO Credit Logs per hari 01:00:00 – 00:59:59 besoknya, download Excel + salin saldo akhir). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO + Sesi qrishoki tempel (qrishoki login di profile Chrome lain, tanpa bridge) + Login qrishoki khusus menu Settlement per web (ikut Refund / Chrome ini / Profile lain)
 // @author       You
 // @include      *instant_transaction*
 // @include      *instanttransaction*
@@ -798,6 +798,23 @@ async function tesSesiQH(sesi){
   }
   throw errAkhir || new Error('gagal');
 }
+// ===== v2.65.0: LOGIN QRISHOKI KHUSUS MENU SETTLEMENT (per web BO) =====
+// 'ikut' = sama kayak pilihan di panel Refund · 'biasa' = login qrishoki di Chrome ini · 'lain' = sesi tempel (profile lain).
+// Dipakai Settlement berjalan, Balance Mutation, Settlement deposit per sesi. Sesi tempelnya sama (1 per web), cuma pemakaiannya dipisah.
+const K_QH_SB = 'wdm_qh_sb_pakai';   // { 'host-bo': 'ikut' | 'biasa' | 'lain' }
+const qhSbMap = () => { try{ const m = GM_getValue(K_QH_SB, {}); return m && typeof m === 'object' ? m : {}; }catch(e){ return {}; } };
+const qhSbPakai = () => { const v = qhSbMap()[location.host]; return v === 'biasa' || v === 'lain' ? v : 'ikut'; };
+const qhSbSimpan = v => { try{ const m = qhSbMap(); if(v === 'biasa' || v === 'lain') m[location.host] = v; else delete m[location.host]; GM_setValue(K_QH_SB, m); }catch(e){} };
+const qhSbEfektif = () => { const v = qhSbPakai(); return v === 'ikut' ? (qhPakaiLain() ? 'lain' : 'biasa') : v; };
+function gmJsonSB(url, tmo){
+  const p = qhSbPakai();
+  if(p === 'ikut') return gmJson(url, tmo);
+  if(p === 'biasa') return gmJson(url, tmo, '');   // '' = paksa login Chrome ini walau Refund pakai sesi tempel
+  const sesi = String(qhSesiMap()[location.host] || '');
+  if(!sesi) return Promise.reject(new Error('Settlement: login qrishoki = Profile lain, tapi sesinya belum ditempel'));
+  return gmJson(url, tmo, sesi);
+}
+const qhSbSaran = () => qhSbEfektif() === 'lain' ? 'cek / tempel ulang sesi profile lain' : 'login qrishoki di Chrome ini';
 const MQ = bikinMesinQH(gmJson);
 let QH_STAT = new Map(), qhStatErr = '';
 const bacaFeed = () => { try{ const f=GM_getValue(K_FEED, null); return f && f.t ? f : null; }catch(e){ return null; } };
@@ -1915,6 +1932,17 @@ root.innerHTML=`
   </section>
 
   <section class="view" data-view="settle">
+    <div class="pnl am" style="margin-bottom:12px;padding:10px 14px">
+      <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
+        <b style="color:#fff">🔑 Login qrishoki Settlement</b><small style="color:#9a96c0">(khusus web ini)</small>
+        <select id="sb-qs-pakai" style="width:auto;min-width:230px"><option value="ikut">Ikut pilihan panel Refund</option><option value="biasa">Chrome ini (login qrishoki biasa)</option><option value="lain">Profile lain (sesi tempel)</option></select>
+        <span id="sb-qs-st" style="font-size:12px"></span>
+      </div>
+      <div id="sb-qs-box" style="display:none;margin-top:8px">
+        <div style="display:flex;gap:6px;align-items:center"><div class="inp" style="flex:1;margin:0"><input type="password" id="sb-qs-in" placeholder="Tempel Cookie qrishoki dari profile lain (sama kayak di panel Refund)" autocomplete="off" spellcheck="false"></div>
+          <button class="btn sm" id="sb-qs-save" type="button">Simpan &amp; tes</button></div>
+      </div>
+    </div>
     <div class="pnl am" style="margin-bottom:12px">
       <div class="ph"><div><h3>⚡ Settlement berjalan</h3><small>Active balance qrishoki + WD <b>Pending</b> + WD <b>Success</b> (Amount, udah termasuk Downline Fee) · WD hari ini 00:00 WIB – sekarang · live (±2 detik) selama menu ini kebuka</small></div><span class="grow"></span>
         <button class="btn sm ghost" type="button" id="sb-ref">⟳ Update</button>
@@ -2167,7 +2195,11 @@ function tampilSesiQH(teks, warna){
   el.textContent = teks != null ? teks : (!lain ? '· pakai login Chrome ini' : qhSesiAda() ? '· sesi profile lain aktif' : '· sesi belum ditempel');
   el.style.color = warna || (!lain ? '#94a3b8' : qhSesiAda() ? '#4ade80' : '#fbbf24');
 }
-async function qhGantiSumber(){ MQ.tFast = 0; MQ.tFull = 0; bridgeErr = ''; await bridgeSync(); tandaiRefund(); renderPending(); renderRefund(); }
+async function qhGantiSumber(){
+  MQ.tFast = 0; MQ.tFull = 0; bridgeErr = '';
+  if(qhSbPakai() === 'ikut') sbQsReset();   // v2.65.0: Settlement "ikut panel Refund" -> ikut pindah
+  await bridgeSync(); tandaiRefund(); renderPending(); renderRefund();
+}
 $('#w-qs-pakai').addEventListener('change', async e=>{
   qhPakaiSimpan(e.target.value); tampilSesiQH();
   log('info', 'Login qrishoki ' + location.host + ': ' + (e.target.value === 'lain' ? 'Profile lain (sesi tempel)' + (qhSesiAda() ? '' : ' — sesi belum ditempel') : 'Chrome ini (biasa)'));
@@ -2393,7 +2425,7 @@ function renderStat(){
 // v2.60.0: ditarik langsung per JAM PAID DATE (filter[paid_date], transaction_date 7 hari ke belakang) -> nggak ada lagi tarik
 // ulang jam transaksi 12 jam ke belakang (yang bikin lambat). Jam paid yang udah lewat > ST_FINAL_MENIT = final (disimpan).
 const ST_API = QH_HOST + '/api/employee/reports/deposits', ST_KEY = 'wdm_settle_c4', ST_FINAL_MENIT = 20, ST_PAR = 12;
-try{ GM_setValue('wdm_settle_c2', null); GM_setValue('wdm_settle_c3', null); }catch(e){}   // v2.55.1: simpanan lama (final 90 menit) dibuang, bikin kartu kurang dari Excel
+try{ GM_setValue('wdm_settle_c2', null); GM_setValue('wdm_settle_c3', null); GM_setValue('wdm_settle_c4', null); }catch(e){}   // v2.65.0: c4 bareng semua web -> dibuang   // v2.55.1: simpanan lama (final 90 menit) dibuang, bikin kartu kurang dari Excel
 const ST_SESI = [['S1',0,6,'00:00 – 05:59'],['S2',6,18,'06:00 – 17:59'],['S3',18,24,'18:00 – 23:59']];
 let stHasil = null, stJalan = false, stRun = 0;
 try{ GM_setValue('wdm_settle_cache', null); }catch(e){}   // simpanan versi lama (patokan jam transaksi) dibuang
@@ -2401,11 +2433,13 @@ const stHariWIB = mundur => new Date(Date.now() + 7*3600e3 - mundur*864e5).toISO
 const stGeser = (tgl, n) => { const [y,m,d] = tgl.split('-').map(Number); return new Date(Date.UTC(y,m-1,d+n)).toISOString().slice(0,10); };
 const stAwalJam = (tgl, h) => { const [y,m,d] = tgl.split('-').map(Number); return Date.UTC(y,m-1,d,h) - 7*3600e3; };
 const stJamWIB = t => new Date(t + 7*3600e3).toISOString().slice(11,16);
-function stCacheBaca(){ let c = {}; try{ c = GM_getValue(ST_KEY, {}) || {}; }catch(e){} return c; }
+// v2.65.0: simpanan per web BO (dulu 1 buat semua web -> 2 BO beda akun qrishoki bisa ketuker angkanya)
+const stKeyWeb = () => ST_KEY + '@' + location.host;
+function stCacheBaca(){ let c = {}; try{ c = GM_getValue(stKeyWeb(), {}) || {}; }catch(e){} return c; }
 function stCacheSimpan(baru){
   const c = Object.assign(stCacheBaca(), baru), batas = stGeser(stHariWIB(0), -40);
   Object.keys(c).forEach(k => { if(k.slice(0,10) < batas) delete c[k]; });
-  try{ GM_setValue(ST_KEY, c); }catch(e){}
+  try{ GM_setValue(stKeyWeb(), c); }catch(e){}
 }
 // daftar JAM PAID yang ditarik buat tanggal tgl: [tgl, jam] 00–23 (Sesi 1 00–05 · Sesi 2 06–17 · Sesi 3 18–23, tanggal yang sama)
 function stJamTrx(tgl, now){
@@ -2499,7 +2533,7 @@ async function stHitung(opsi){
   if(Object.keys(simpan).length) stCacheSimpan(simpan);
   if(diam || !aktif()) return;
   stJalan = false;
-  if(gagal){ st.style.color = '#f87171'; st.textContent = '⚠ Gagal update: ' + gagal + ' (login qrishoki di Chrome ini, lalu Hitung lagi)' + (stHasil && stHasil.tot.n ? ' · angka di bawah dari simpanan, mungkin belum terbaru' : ''); return; }
+  if(gagal){ st.style.color = '#f87171'; st.textContent = '⚠ Gagal update: ' + gagal + ' (' + qhSbSaran() + ', lalu Hitung lagi)' + (stHasil && stHasil.tot.n ? ' · angka di bawah dari simpanan, mungkin belum terbaru' : ''); return; }
   selesai = tarik.length; tampil();
   const r = stHasil; st.style.color = '';
   st.textContent = '✓ ' + tgl + ' · ' + formatRibuan(r.tot.n) + ' transaksi · update ' + stJamWIB(Date.now()) + ' WIB' + (tarik.length ? ' (' + tarik.length + ' jam ditarik, ' + ((Date.now()-t0)/1000).toFixed(1) + ' dtk)' : ' (semua dari simpanan)')
@@ -2512,7 +2546,7 @@ async function stTarikDetJam(tgl, h, out, seen){
   const trx = new Date(a - 7*864e5).toISOString() + ',' + new Date(a + 3600e3 - 1).toISOString();   // transaksi dibuat s/d 7 hari sebelum bayar
   for(let page = 1; page <= 30; page++){
     const q = new URLSearchParams({page:String(page), limit:'1000', 'filter[status]':'Success', 'filter[paid_date]':paid, 'filter[transaction_date]':trx});
-    const j = await gmJson(ST_API + '?' + q.toString(), 40000);
+    const j = await gmJsonSB(ST_API + '?' + q.toString(), 40000);
     if(!j || !Array.isArray(j.data)) throw new Error('format Deposit Report qrishoki berubah');
     j.data.forEach(x => {
       if(!/^success$/i.test(String(x.status||''))) return;
@@ -2621,8 +2655,8 @@ function sbMasuk(m, r){
 }
 // v2.42.3: request settlement dikasih batas waktu pendek + coba ulang 1x (kadang request qrishoki nyangkut puluhan detik)
 async function sbGet(url, tmo){
-  try{ return await gmJson(url, tmo); }
-  catch(e){ if(/timeout|nggak bisa dihubungi/.test(e.message)) return gmJson(url, tmo); throw e; }
+  try{ return await gmJsonSB(url, tmo); }
+  catch(e){ if(/timeout|nggak bisa dihubungi/.test(e.message)) return gmJsonSB(url, tmo); throw e; }
 }
 async function sbList(q, maks){
   const out = [], lim = q.limit || 1000;
@@ -2681,7 +2715,7 @@ function sbRender(){
     $('#sb-fee').textContent = 'Rp ' + sbFmt(d.pend[2] + d.suc[2]); $('#sb-fee-s').textContent = 'Pending ' + sbFmt(d.pend[2]) + ' + Success ' + sbFmt(d.suc[2]);
   }
   const st = $('#sb-st');
-  if(sbErr){ st.style.color = '#f87171'; st.textContent = '⚠ ' + sbErr + ' (login qrishoki di Chrome ini)' + (d ? ' · angka terakhir ' + stJamWIB(d.t) + ' WIB' : ''); }
+  if(sbErr){ st.style.color = '#f87171'; st.textContent = '⚠ ' + sbErr + ' (' + qhSbSaran() + ')' + (d ? ' · angka terakhir ' + stJamWIB(d.t) + ' WIB' : ''); }
   else if(d){
     const umur = Math.round((Date.now() - d.t)/1000);
     st.style.color = umur > 15 ? '#fbbf24' : '';
@@ -2744,6 +2778,40 @@ $('#sb-copy').addEventListener('click', async () => {
   finally{ sbSibuk = false; sbRenderTombol(); }
 });
 sbRenderTombol();
+// v2.65.0: pilihan login qrishoki khusus Settlement
+function sbQsTampil(teks, warna){
+  const p = qhSbPakai(), ef = qhSbEfektif(), ada = qhSesiAda(), el = $('#sb-qs-st');
+  $('#sb-qs-pakai').value = p;
+  $('#sb-qs-box').style.display = p === 'lain' || (ef === 'lain' && !ada) ? '' : 'none';   // pilih Profile lain = bisa tempel / ganti sesi
+  el.textContent = teks != null ? teks : (p === 'ikut' ? '→ sekarang: ' : '') + (ef === 'lain' ? (ada ? 'sesi profile lain' : '⚠ sesi profile lain belum ditempel') : 'login Chrome ini');
+  el.style.color = warna || (ef === 'lain' && !ada ? '#fbbf24' : ef === 'lain' ? '#4ade80' : '#94a3b8');
+}
+function sbQsReset(){
+  SBM = new Map(); sbHari = ''; sbTFull = 0; sbBal = NaN; sbTBal = 0; sbData = null; sbErr = ''; bmData = null; bmErr = '';
+  try{ GM_setValue(stKeyWeb(), {}); }catch(e){}   // akun qrishoki bisa beda -> simpanan settlement per sesi web ini dibuang
+  stHasil = null; sbQsTampil();
+  if(stMenuBuka()){ sbAmbil(true); bmAmbil(); Promise.resolve().then(() => stHitung({})).catch(() => {}); }
+}
+$('#sb-qs-pakai').addEventListener('change', e => {
+  const v = e.target.value, lama = qhSbEfektif();
+  qhSbSimpan(v);
+  log('info', 'Login qrishoki Settlement ' + location.host + ': ' + ({ikut:'ikut panel Refund', biasa:'Chrome ini', lain:'Profile lain (sesi tempel)'})[v] + (qhSbEfektif() === 'lain' && !qhSesiAda() ? ' — sesi belum ditempel' : ''));
+  if(qhSbEfektif() !== lama) sbQsReset(); else sbQsTampil();
+});
+$('#sb-qs-save').addEventListener('click', async () => {
+  const sesi = rapikanSesi($('#sb-qs-in').value);
+  if(!sesi){ sbQsTampil('· isi cookie kosong / format salah', '#f87171'); return; }
+  const b = $('#sb-qs-save'); b.disabled = true; sbQsTampil('· ngetes...', '#fbbf24');
+  try{
+    const nama = await tesSesiQH(sesi);
+    qhSesiSimpan(sesi); $('#sb-qs-in').value = '';
+    if(qhSbPakai() === 'ikut') qhSbSimpan('lain');   // nempel dari sini = Settlement pakai profile lain, Refund nggak diubah
+    log('info', 'Sesi qrishoki tempel (Settlement) aktif buat ' + location.host, String(nama));
+    tampilSesiQH(); sbQsReset(); sbQsTampil('· sesi profile lain aktif (' + nama + ')', '#4ade80');
+  }catch(e){ sbQsTampil('· gagal: ' + e.message, '#f87171'); }
+  finally{ b.disabled = false; }
+});
+sbQsTampil();
 if(sbJeda()) setTimeout(() => { if(!appStop) toast('⏸ Auto Confirm / Reject masih dimatiin buat settlement — menu Settlement → Selesai'); }, 1500);
 $('#sb-copy2').addEventListener('click', () => { if(sbTeks){ salin(sbTeks); toast('Disalin lagi: ' + sbTeks.replace('\n', ' · ')); } });
 $('#sb-web-l').addEventListener('click', e => {
@@ -2785,7 +2853,7 @@ function bmRender(){
     $('#bm-n').textContent = d.trx == null ? '-' : d.trx + ' trx';
   }
   const st = $('#bm-st');
-  if(bmErr){ st.style.color = '#f87171'; st.textContent = '⚠ ' + bmErr + ' (login qrishoki di Chrome ini)' + (d ? ' · angka terakhir ' + stJamWIB(d.t) + ' WIB' : ''); }
+  if(bmErr){ st.style.color = '#f87171'; st.textContent = '⚠ ' + bmErr + ' (' + qhSbSaran() + ')' + (d ? ' · angka terakhir ' + stJamWIB(d.t) + ' WIB' : ''); }
   else if(d){ st.style.color = ''; st.textContent = '● ' + d.tgl + ' · update ' + new Date(d.t + 7*3600e3).toISOString().slice(11,19) + ' WIB'; }
 }
 $('#bm-ref').addEventListener('click', () => bmAmbil());
