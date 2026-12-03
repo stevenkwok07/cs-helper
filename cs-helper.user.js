@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         CS Inbox Helper + Sapaan + Auto Reply (LiveChat & Text)
 // @namespace    botmega-cs
-// @version      2.8.1
-// @description  Tandai chat belum dibalas (biru/merah), jumlah Waiting, urut chat transfer, tutup chat Archived. + (LiveChat) sapaan otomatis pagi/siang/sore/malam ke chat baru & chat transfer ("Transferred - by ..."). + Cek withdraw ke panel + auto balas #dc/#wal + tombol Cek WD di header chat (jalur Bridge / 1 Profil, semua di belakang layar). + Tombol Cek TO (sisa Target TO + Promotion Turnover, gambar bisa di-copy). + Tombol Update tanpa refresh. + (LiveChat) catat nama CS yang membalas (disimpan lokal, disetor berkala ke Google Drive, double-click pesan agent = "Dibalas oleh").
+// @version      2.9.0
+// @description  Tandai chat belum dibalas (biru/merah), jumlah Waiting, urut chat transfer, tutup chat Archived. + (LiveChat) sapaan otomatis pagi/siang/sore/malam ke chat baru & chat transfer ("Transferred - by ..."). + Cek withdraw ke panel + auto balas #dc/#wal + tombol Cek WD di header chat (jalur Bridge / 1 Profil, semua di belakang layar). + Tombol Cek TO (sisa Target TO + Promotion Turnover, gambar bisa di-copy). + Tombol Update tanpa refresh. + (LiveChat) catat nama CS yang membalas (disimpan lokal, disetor berkala ke Google Drive, double-click pesan agent = "Dibalas oleh"). + (LiveChat) 📤 Export arsip chat ke Excel, dinilai pakai aturan Kode.gs (kasar / tidak sopan / balas asal).
 // @match        https://my.livechatinc.com/*
 // @match        https://*.text.com/app/*
 // @match        https://text.com/app/*
@@ -908,6 +908,7 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
             <span id="ar-ver" style="color:#aaa"></span>
             <button type="button" id="ar-updbtn" style="border:0;border-radius:999px;padding:3px 10px;cursor:pointer;font:inherit;font-weight:600;background:#3a3f4b;color:#eee">Cek update</button>
           </div>
+          <div id="ar-exp"></div>
           ${SAPA ? `
           <div style="font-weight:bold">👋 Sapaan otomatis <span id="sp-now" style="font-weight:normal;color:#8c8"></span></div>
           <label>Komputer ini:
@@ -1959,6 +1960,457 @@ Terima kasih atas pengertian dan kesabarannya, bossku ❤️`;
     return {};
   }
   const WRK = SITE === 'worker' ? initWorker() : null;
+
+  // #####################################################################
+  // BAGIAN G: EXPORT ARSIP (2.9.0) - tombol 📤 di panel 🤖
+  // Tarik arsip chat LiveChat (list_archives lewat koneksi LiveChat yang sudah login di tab ini),
+  // nilai tiap balasan agent PAKAI ATURAN YANG SAMA DENGAN apps-script/Kode.gs (nada_ + cocok_),
+  // lalu simpan jadi file Excel (.xlsx). Semua jalan di browser ini, data tidak dikirim ke mana pun.
+  // Kata tambahan dari tombol "Atur kata" di halaman Search ikut dipakai (butuh Kode.gs v3.1 / ?a=kata).
+  // #####################################################################
+  function initExport() {
+    const EXP_URL = 'https://script.google.com/macros/s/AKfycbz7yrPzilAT82CWh590kJMp-j2IFUU1hYrmb6QNr1kfKKg-VhIomEubsNKxCvQCtb3bXg/exec';   // = WHO_URL
+    const EXP_KEY = 'Tester123';                                                                                                      // = WHO_KEY
+    const TZ = 'Asia/Jakarta';
+
+    // ======== ATURAN: SALINAN apps-script/Kode.gs (kalau Kode.gs diubah, samakan bagian ini) ========
+    // ---------- penanda nada balasan CS (boleh ditambah / dikurangi; huruf kecil semua) ----------
+    // KASAR = kata kasar / makian. KETUS = semua yang TIDAK SOPAN: ketus, menyindir, menyalahkan, menuduh, cuek, panggilan lu/gue.
+    const KASAR = ['anjing', 'anjir', 'anjg', 'bangsat', 'bgst', 'babi', 'goblok', 'goblog', 'gblk', 'tolol', 'bodoh', 'bego',
+      'idiot', 'dungu', 'kampret', 'brengsek', 'bajingan', 'sialan', 'keparat', 'asu', 'monyet', 'setan', 'tai', 'taik',
+      'bacot', 'bacod', 'jancok', 'jancuk', 'cok', 'kontol', 'memek', 'ngentot', 'pantek', 'kurang ajar', 'sinting', 'gila lu'];
+    const KETUS = ['baca dong', 'baca lagi', 'dibaca dong', 'baca baik', 'baca dulu', 'kan sudah', 'kan udah', 'kan udh',
+      'udah dibilang', 'sudah dibilang', 'udh dibilang', 'sudah dijelaskan', 'udah dijelasin', 'dibilangin', 'makanya',
+      'salah sendiri', 'salah anda sendiri', 'terserah', 'bukan urusan', 'cek sendiri', 'cari sendiri', 'urus sendiri',
+      'ga usah', 'gak usah', 'nggak usah', 'tidak usah bawel', 'bawel', 'jangan rewel', 'rewel', 'ngeyel', 'sabar dong',
+      'sabar aja', 'ngerti gak', 'ngerti ga', 'ngerti nggak', 'paham gak', 'paham ga', 'paham nggak', 'berapa kali',
+      'diulang-ulang', 'ulang ulang', 'masalah buat', 'apaan sih', 'apa sih', 'ya udah sih', 'yaudah sih', 'suka-suka',
+      'emang kenapa', 'masa gitu', 'gitu aja ga', 'gitu doang', 'ga ngerti', 'gak ngerti', 'nggak ngerti', 'ga paham', 'gak paham',
+      'akal akalan', 'akal-akalan', 'ngakalin', 'ngakal', 'mengakali', 'curang', 'jangan curang', 'bohong', 'jangan bohong',
+      'penipu', 'menipu', 'tipu-tipu', 'modus', 'jangan macam-macam', 'jangan macam macam', 'jangan aneh-aneh', 'jangan aneh aneh',
+      'tidak akan kami bantu', 'tidak kami bantu', 'tidak akan dibantu', 'ga akan dibantu', 'gak akan dibantu', 'ga kami bantu',
+      'gak kami bantu', 'nggak kami bantu', 'bukan tanggung jawab kami', 'bukan salah kami', 'urusan anda', 'itu urusan anda',
+      'ngelunjak', 'tidak tahu diri', 'tau diri', 'sok tahu', 'sok tau', 'lebay', 'drama', 'halu', 'ngarang',
+      // panggilan tidak sopan ke member (seharusnya: anda / bosku / kak)
+      'lu', 'lo', 'elu', 'elo', 'loe', 'lw', 'gue', 'gua', 'gw', 'ente', 'kau',
+      // cuek / meremehkan
+      'bodo amat', 'bomat', 'egp', 'emang gue pikirin', 'dih', 'idih', 'yee', 'yeee', 'terus kenapa', 'trus kenapa', 'ya terus',
+      'so what', 'ga peduli', 'gak peduli', 'nggak peduli', 'tidak peduli', 'bukan urusan saya', 'derita lu', 'derita anda',
+      'bisa baca', 'uda ada diatas', 'udah ada diatas', 'udh ada diatas', 'sudah ada diatas', 'uda ada di atas', 'udah ada di atas',
+      'sudah ada di atas', 'sudah ada diatas ya', 'liat diatas', 'lihat diatas', 'liat di atas', 'lihat di atas', 'baca diatas',
+      'baca di atas', 'cek diatas', 'cek di atas', 'scroll ke atas', 'scroll atas', 'kan udah dikirim', 'kan sudah dikirim',
+      'kalo bisa baca', 'kalau bisa baca', 'bisa baca kan', 'bisa baca gak', 'bisa baca ga', 'bisa baca tidak', 'bisa baca nggak',
+      'ga bisa baca', 'gak bisa baca', 'buta', 'ga ngerti-ngerti', 'kok ga ngerti', 'mikir'];
+    // PERSIS = balasan yang ISINYA CUMA ini (sapaan bos / ya / kak tidak dihitung) -> tidak sopan karena terlalu singkat.
+    // Kalimat yang lebih panjang (mis. "ga ada kendala ya bosku, silahkan login") tidak kena.
+    const PERSIS = ['dibaca', 'baca', 'ga ada', 'gak ada', 'gk ada', 'gaada', 'nggak ada', 'ngga ada', 'ga tau', 'gak tau', 'gatau',
+      'nggak tau'];
+    const SAPAAN = ['bos', 'boss', 'bosku', 'bossku', 'ya', 'yaa', 'yah', 'kak', 'kakak', 'min', 'gan', 'sis', 'bro', 'dong', 'deh'];
+    // kata sopan / sapaan: kalau ada, HURUF BESAR & tanda seru TIDAK dianggap tidak sopan (mis. promo, "Terima kasih !!")
+    const SOPAN = ['bos', 'boss', 'bosku', 'bossku', 'kak', 'kakak', 'pak', 'bu', 'mohon', 'maaf', 'terima kasih', 'terimakasih',
+      'makasih', 'silahkan', 'silakan', 'ya', 'yaa', 'yah', 'nggih', 'tolong', 'baik', 'member', 'selamat', '🙏', '😊', '🙂'];
+    // Kata tambahan dari halaman Search (tombol "Atur kata") -> disimpan di Script Properties, TANPA perlu deploy ulang.
+    const list_ = (s) => String(s || '').toLowerCase().split(/[\n,]+/).map((x) => x.trim().replace(/\s+/g, ' ')).filter(Boolean);
+    let LISTS = null, EXTRA = { kasar: '', ketus: '', persis: '', topik: '' };   // EXTRA = kata dari "Atur kata" (?a=kata)
+    function lists_() {
+      if (!LISTS) LISTS = { kasar: KASAR.concat(list_(EXTRA.kasar)), ketus: KETUS.concat(list_(EXTRA.ketus)), persis: PERSIS.concat(list_(EXTRA.persis)) };
+      return LISTS;
+    }
+    const words_ = (t) => ' ' + t.toLowerCase().replace(/[^a-z0-9\u00C0-\uFFFF\s-]/g, ' ').replace(/\s+/g, ' ') + ' ';
+
+    // ---------- cek "balas asal" TANPA AI: cocokkan topik pesan member dengan isi balasan CS ----------
+    // Format 1 topik: [nama, kata di pesan member, kata yang wajar ada di balasan CS untuk topik itu]
+    // Format 1 topik: [nama, kata di pesan member, kata yang wajar ada di balasan CS, INTI = kata pokok topik]
+    // INTI dipakai untuk mendeteksi balasan yang membahas TOPIK LAIN (mis. member tanya WD, CS jawab soal deposit).
+    const TOPIK = [
+      ['WD', 'wd, withdraw, wede, tarik, penarikan, tarikan, cair, pencairan, cairkan, belum cair',
+        'wd, withdraw, tarik, penarikan, cair, proses, diproses, antri, antrian, bank, rekening, rek, saldo, dana, transfer, masuk, berhasil, sukses, gangguan, offline, maintenance, mutasi, minimal, maksimal',
+        'wd, withdraw, penarikan, tarik dana, pencairan'],
+      ['Deposit', 'depo, deposit, isi saldo, topup, top up, qris, tf, transfer, saldo belum masuk, saldo blm masuk, belum masuk saldo',
+        'depo, deposit, saldo, qris, transfer, tf, bukti, mutasi, masuk, proses, diproses, rekening, rek, tujuan, nominal, barcode, kode, bank, dana, ovo, gopay, pulsa, minimal',
+        'depo, deposit, top up, topup, qris, barcode'],
+      ['Akun / login', 'login, log in, masuk akun, password, pass, sandi, pw, lupa, terkunci, kekunci, kunci, akun saya, username, user id, userid, pin, otp',
+        'login, password, sandi, pw, reset, akun, kunci, buka, dibuka, username, user, pin, otp, verifikasi, data, nama, nomor',
+        'login, password, sandi, kata sandi, reset'],
+      ['Rekening', 'ganti rekening, tambah rekening, ubah rekening, ganti rek, tambah rek, rekening, rek, nomor rekening, e-wallet, ewallet, ewalet, e wallet, wallet, dana, ovo, gopay, kartu, kartunya',
+        'rekening, rek, bank, dana, ovo, gopay, e-wallet, ewallet, data, nama, nomor, diperbarui, ditambahkan, diganti, diubah, ganti, tambah, ubah',
+        'ganti rekening, tambah rekening, ubah rekening, rekening baru'],
+      ['Bonus / promo', 'bonus, promo, cashback, rollingan, rolling, rebate, event, koin, hadiah, freespin, free spin, turnover, klaim, claim, referral, reward',
+        'bonus, promo, cashback, rolling, rollingan, rebate, event, koin, hadiah, turnover, syarat, ketentuan, klaim, claim, masuk, ditambahkan, referral, reward, periode',
+        'bonus, promo, cashback, rollingan, rebate, turnover, freespin, referral'],
+      ['Link / akses', 'link, alternatif, blokir, diblokir, tidak bisa dibuka, gak bisa dibuka, ga bisa dibuka, nawala, internet positif, dns, vpn, apk, aplikasi',
+        'link, alternatif, blokir, dns, vpn, buka, dibuka, akses, situs, web, browser, chrome, apk, aplikasi, download, unduh',
+        'link, alternatif, dns, vpn, apk'],
+      ['Game / RTP', 'rtp, gacor, pola, jam gacor, scatter, maxwin, game, slot, error, lag, ngelag, freeze, stuck, macet, loading',
+        'rtp, pola, game, slot, link, refresh, cache, ulang, coba, error, provider, maintenance, lag, jaringan, koneksi',
+        'rtp, pola, gacor, scatter, maxwin'],
+    ];
+    // balasan ini dianggap WAJAR untuk topik apa pun (minta tunggu, minta data, sedang dicek)
+    const UMUM = 'mohon ditunggu, ditunggu, sedang kami cek, kami cek, dicek, cek terlebih dahulu, pengecekan, kami bantu, dibantu, '
+      + 'akan kami bantu, mohon maaf, screenshot, ss, bukti, user id, userid, username, id anda, kirimkan, lampirkan, informasikan, '
+      + 'jelaskan, dijelaskan, kendala, sedang diproses, kami proses, kami teruskan, diteruskan, tim terkait';
+    // member marah / kecewa + balasan menenangkan = AMAN (selama tidak kasar)
+    const MARAH = 'busuk, penipu, nipu, tipu, scam, maling, rampok, rungkad, kalah terus, kalah mulu, kecewa, rugi, sampah, bohong, '
+      + 'anjing, anjir, bangsat, babi, goblok, tolol, kontol, kampret, brengsek, sialan, situs apa ini, web apa ini, gak jelas, ga jelas, '
+      + 'parah, payah, lama banget, lambat, lemot, kapok, apaan, situs kalian, situs ini, mulu, padahal, deposit terus, depo terus, '
+      + 'kalah, kalah mulu, gak menang, ga menang, nggak menang, zonk, boncos, habis terus, rugi terus, gacor apaan, nyesel';
+    // member KIRIM DATA (nomor HP / rekening / e-wallet + nama): balasan yang wajar = kasih akun / cek data / konfirmasi.
+    // Balasan lain -> balas asal.
+    const DATA_OK = 'id, user id, userid, username, user, password, pass, pw, login, akun, terdaftar, daftar, didaftarkan, '
+      + 'registrasi, nomor, no, rekening, rek, e-wallet, ewallet, dana, ovo, gopay, nama, data, sesuai, valid, salah, benar, '
+      + 'cek, dicek, kami cek, diperbarui, ditambahkan, diganti, berhasil, sukses, aktif, kirim, kirimkan';
+    // jawaban langsung ya/tidak untuk pertanyaan member (mis. "bisa ditambah?" -> "tidak bisa ya bossku")
+    const JAWAB = 'bisa, tidak bisa, gak bisa, ga bisa, boleh, tidak boleh, sudah, belum, iya, betul, benar, tentu, bisa kok';
+    // kata umum yang TIDAK dihitung saat mencari kata yang sama di pesan member & balasan
+    const UMUM_KATA = 'bosku, bossku, silahkan, silakan, terima, kasih, terimakasih, mohon, untuk, dengan, sudah, belum, karena, kalau, '
+      + 'tetapi, sedang, sampai, kembali, bermain, selamat, semoga, akan, kami, anda, saya, bisa, tidak, sebentar';
+    const EMPATI = 'semangat, tetap semangat, sabar, mohon maaf, maaf, mengerti, paham, ketidaknyamanan, jangan menyerah, '
+      + 'semoga beruntung, semoga, rezeki, terima kasih, terimakasih, kami bantu, dibantu';
+    let TOP = null;
+    function topik_() {
+      if (TOP) return TOP;
+      const map = {};
+      const add = (nama, m, b, inti) => {
+        const k = String(nama || '').trim();
+        if (!k) return;
+        const o = map[k.toLowerCase()] = map[k.toLowerCase()] || { nama: k, m: [], b: [], inti: [] };
+        o.m = o.m.concat(list_(m)); o.b = o.b.concat(list_(b)); o.inti = o.inti.concat(list_(inti));
+      };
+      for (const t of TOPIK) add(t[0], t[1], t[2], t[3]);
+      // tambahan dari halaman Search (Atur kata): 1 baris = nama | kata member | kata balasan
+      const x = EXTRA.topik || '';
+      for (const l of x.split('\n')) { const c = l.split('|'); if (c.length >= 2) add(c[0], c[1], c[2] || '', c[3] || ''); }
+      TOP = { list: Object.keys(map).map((k) => map[k]), umum: list_(UMUM), marah: list_(MARAH), empati: list_(EMPATI),
+        jawab: list_(JAWAB), stop: list_(UMUM_KATA), data: list_(DATA_OK) };
+      return TOP;
+    }
+    const has_ = (w, k) => w.indexOf(' ' + k + ' ') >= 0;
+    // cocok juga untuk bentuk turunan: "nama" ~ "namanya", "proses" ~ "proseskan" (kata tunggal >= 4 huruf)
+    const hasP_ = (w, k) => has_(w, k) || (k.length >= 4 && k.indexOf(' ') < 0 && w.indexOf(' ' + k) >= 0);
+    // hasil: '' (tidak dinilai / nyambung) atau 'asal|alasan'
+    function cocok_(tanya, balas) {
+      const q = String(tanya || ''), b = String(balas || '');
+      if (!q || !b || /^\[file\]/.test(b)) return '';
+      const T = topik_(), wq = words_(q.replace(/\[gambar\/file\]/g, ' ')), wb = words_(b);
+      // balasan mengulang nomor / ID dari member (konfirmasi data) -> normal
+      const dataQ = (q.match(/\b(?=[a-z\d]*\d)[a-z\d]{5,}\b/gi) || []).map((x) => x.toLowerCase());
+      if (dataQ.some((x) => wb.indexOf(x) >= 0)) return '';
+      if (!/[a-z]{3,}/i.test(b.replace(/\b(?=[a-z\d]*\d)[a-z\d]+\b/gi, '').replace(/\b(id|no|rek|nomor|atas nama|an)\b/gi, ''))) return '';
+      // member kirim data (ada nomor panjang): balasan harus kasih akun / cek data / konfirmasi
+      if (/\d{8,}/.test(q.replace(/[\s.-]/g, ''))) {
+        if (T.data.some((k) => hasP_(wb, k)) || T.umum.some((k) => has_(wb, k))) return '';
+        return 'asal|member kirim data (nomor / rekening), balasan tidak menanggapi data';
+      }
+      const kena = T.list.filter((t) => t.m.some((k) => has_(wq, k)));
+      if (!kena.length) return '';                                                 // topik tidak dikenali -> tidak dinilai
+      if (kena.some((t) => t.inti.some((k) => hasP_(wb, k)))) return '';           // balasan menyebut topik yang ditanya
+      const alasan = 'member bahas ' + kena.map((t) => t.nama).join(' / ');
+      const lain = T.list.filter((t) => kena.indexOf(t) < 0 && t.inti.some((k) => hasP_(wb, k))).map((t) => t.nama);
+      if (lain.length) return 'asal|' + alasan + ', balasan bahas ' + lain.slice(0, 2).join(' / ');   // jawab topik lain
+      if (kena.some((t) => t.b.some((k) => hasP_(wb, k)))) return '';
+      if (T.umum.some((k) => has_(wb, k))) return '';
+      if (T.jawab.some((k) => has_(wb, k))) return '';                              // jawaban langsung bisa / tidak bisa / sudah ...
+      const isi = (w) => w.trim().split(' ').filter((x) => x.length >= 5 && T.stop.indexOf(x) < 0);
+      const kq = isi(wq);
+      if (isi(wb).some((x) => kq.indexOf(x) >= 0)) return '';                       // balasan memakai kata penting dari pesan member
+      if (T.marah.some((k) => has_(wq, k)) && T.empati.some((k) => has_(wb, k))) return '';   // member marah, CS menenangkan
+      return 'asal|' + alasan + ', balasan tidak menyinggung';
+    }
+    function nada_(text) {
+      const t = String(text || '').trim();
+      if (!t || /^\[file\]/.test(t) || !/[a-z]/i.test(t)) return '';
+      const w = words_(t);
+      const hit = (list) => list.filter((k) => w.indexOf(' ' + k + ' ') >= 0);
+      const L = lists_();
+      const kasar = hit(L.kasar);
+      if (kasar.length) return 'kasar: ' + kasar.slice(0, 3).join(', ');
+      const ketus = hit(L.ketus);
+      if (ketus.length) return 'tidak sopan: ' + ketus.slice(0, 3).join(', ');
+      const inti = w.trim().split(' ').filter((x) => x && SAPAAN.indexOf(x) < 0).join(' ');
+      if (inti && L.persis.indexOf(inti) >= 0) return 'tidak sopan: terlalu singkat ("' + inti + '")';
+      if (/\bw+a?k+w+k+\w*/i.test(t) || /\b(?:awok)+/i.test(t)) return 'tidak sopan: menertawakan (wkwk)';
+      const sopan = SOPAN.some((k) => (/\p{Extended_Pictographic}/u.test(k) ? t.indexOf(k) >= 0 : w.indexOf(' ' + k + ' ') >= 0));
+      const letters = t.replace(/[^a-z]/gi, '');
+      const pendek = t.length <= 150;          // teks panjang (promo, syarat & ketentuan) tidak dinilai dari huruf besar / tanda seru
+      // HURUF BESAR SEMUA = teriak, walaupun ada "bos" / "ya" (1.x: "TIDAK BISA BOS", "SESUAI SOP YA BOS")
+      if (pendek && letters.length >= 8 && letters.replace(/[^A-Z]/g, '').length / letters.length > 0.7)
+        return 'tidak sopan: HURUF BESAR SEMUA';
+      if (pendek && !sopan && /[!?]{3,}|!{2,}/.test(t)) return 'tidak sopan: tanda seru / tanya berlebihan';
+      return '';
+    }
+    // ======== akhir salinan Kode.gs ========
+
+    // kata tambahan (Atur kata) dari Apps Script
+    async function loadExtra() {
+      EXTRA = { kasar: '', ketus: '', persis: '', topik: '' };
+      LISTS = null; TOP = null;
+      try {
+        const r = await new Promise((res, rej) => GM_xmlhttpRequest({ method: 'GET', url: EXP_URL + '?a=kata&k=' + encodeURIComponent(EXP_KEY),
+          timeout: 30000, onload: (x) => { try { res(JSON.parse(x.responseText)); } catch (e) { rej(e); } }, onerror: rej, ontimeout: rej }));
+        if (r && r.ok) { EXTRA = r; return 'kata tambahan (Atur kata) ikut dipakai'; }
+      } catch (e) { /* */ }
+      return 'kata tambahan tidak kebaca (Kode.gs belum v3.1), pakai daftar bawaan';
+    }
+
+    // ---------- koneksi LiveChat ----------
+    let reqN = 0;
+    function rtm(action, payload, timeout = 60000) {
+      return new Promise((res, rej) => {
+        const ws = env.sock;
+        if (stopped || !ws || ws.readyState !== 1) return rej(new Error('koneksi LiveChat belum siap'));
+        const id = 'exp_' + ++reqN + '_' + Date.now();
+        const done = (fn, v) => { ws.removeEventListener('message', onM); window.clearTimeout(t); fn(v); };
+        const onM = (ev) => {
+          let m; try { m = JSON.parse(ev.data); } catch (e) { return; }
+          if (m.request_id !== id) return;
+          if (m.success === false) done(rej, new Error((m.payload && m.payload.error && m.payload.error.message) || 'error'));
+          else done(res, m.payload || {});
+        };
+        const t = window.setTimeout(() => done(rej, new Error('timeout')), timeout);
+        ws.addEventListener('message', onM);
+        ws.send(JSON.stringify({ request_id: id, action, payload }));
+      });
+    }
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    async function rtmRetry(action, payload) {
+      for (let i = 0; ; i++) {
+        if (stopped || ST.cancel) throw new Error('dibatalkan');
+        try { return await rtm(action, payload); } catch (e) {
+          if (i >= 6) throw e;
+          ST.msg = 'jeda (' + e.message + '), coba lagi…'; paint();
+          await sleep(/too many/i.test(e.message) ? 15000 : 4000 * (i + 1));
+        }
+      }
+    }
+
+    // ---------- baca 1 thread ----------
+    const fmtD = new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' });
+    const fmtT = new Intl.DateTimeFormat('en-GB', { timeZone: TZ, hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
+    function evText(e) {
+      if (e.type === 'file') return '[file] ' + (e.name || '');
+      let t = e.text || '';
+      if (!t && e.type === 'rich_message') { try { t = JSON.stringify(e.elements || '').replace(/[{}"[\]]/g, ' '); } catch (x) { /* */ } }
+      return String(t).slice(0, 1000);
+    }
+    function readThread(chat, out) {
+      const th = chat.thread || {};
+      const users = {};
+      for (const u of chat.users || []) users[u.id] = u;
+      const cust = (chat.users || []).find((u) => u.type === 'customer') || {};
+      let member = '';
+      const evs = (th.events || []).filter((e) => e && (e.visibility || 'all') === 'all');
+      for (const e of evs) if (e.type === 'filled_form')
+        for (const f of e.fields || []) if (/user\s*id|username/i.test(f.label || '') && typeof f.answer === 'string' && f.answer.trim()) member = f.answer.trim();
+      member = member || cust.name || '';
+      const msgs = evs.filter((e) => /^(message|file|rich_message)$/.test(e.type)).sort((a, b) => (a.created_at < b.created_at ? -1 : 1));
+      let ask = [], prev = [];                       // = memberAsk di Kode / userscript: pesan member sesudah balasan agent sebelumnya (maks 3)
+      for (const e of msgs) {
+        const u = users[e.author_id] || {};
+        if (u.type === 'customer' || e.author_id === cust.id) {
+          if (e.type === 'message' && e.text) ask.push(String(e.text));
+          else if (e.type === 'file') ask.push('[gambar/file]');
+          if (ask.length > 3) ask.shift();
+          continue;
+        }
+        const q = ask.length ? ask : prev;           // CS balas 2x berturut-turut -> pesan member terakhir sebelumnya
+        if (ask.length) prev = ask;
+        ask = [];
+        const human = /@/.test(String(e.author_id || ''));
+        if (!human && !ST.bot) continue;
+        const ts = Date.parse(e.created_at) || 0, d = new Date(ts), isi = evText(e), tanya = q.join(' | ').slice(0, 600);
+        const nd = nada_(isi), rr = cocok_(tanya, isi), as = rr ? rr.replace(/^asal\|/, '') : '';
+        const keep = ST.all || nd || as;               // tanpa sheet "Semua balasan": isi balasan yang aman tidak disimpan (hemat memori)
+        out.push([fmtD.format(d), fmtT.format(d), u.name || (human ? '' : '(bot)'), e.author_id || '', member, keep ? isi : '',
+          keep ? tanya : '', nd, as, th.id || '', chat.id || '']);
+      }
+    }
+
+    // ---------- jalan ----------
+    const ST = { run: false, cancel: false, bot: false, all: false, msg: '', chats: 0, total: 0, rows: [], seen: new Set() };
+    let box = null;
+    const day0 = (s) => new Date(s + 'T00:00:00+07:00');
+    const iso = (d) => d.toISOString().replace('Z', '000+00:00');   // RFC3339, resolusi mikrodetik
+    async function run(from, to) {
+      Object.assign(ST, { run: true, cancel: false, msg: 'mulai…', chats: 0, total: 0, rows: [], seen: new Set() });
+      paint();
+      try {
+        ST.msg = await loadExtra(); paint();
+        const days = [];
+        for (let d = day0(from); d <= day0(to); d = new Date(d.getTime() + 86400000)) days.push(d);
+        // jumlah chat (buat progress)
+        try { const r = await rtmRetry('list_archives', { filters: { from: iso(day0(from)), to: iso(new Date(day0(to).getTime() + 86399999)) }, limit: 1 });
+          ST.total = r.found_chats || 0; } catch (e) { /* */ }
+        for (const d of days) {
+          let r = await rtmRetry('list_archives', { filters: { from: iso(d), to: iso(new Date(d.getTime() + 86399999)) }, limit: 100, sort_order: 'asc' });
+          for (;;) {
+            for (const c of r.chats || []) {
+              const k = (c.thread && c.thread.id) || c.id;
+              if (ST.seen.has(k)) continue;
+              ST.seen.add(k); ST.chats++;
+              readThread(c, ST.rows);
+            }
+            ST.msg = fmtD.format(d) + ' · ' + ST.rows.length + ' balasan'; paint();
+            if (!r.next_page_id) break;
+            await sleep(250);
+            r = await rtmRetry('list_archives', { page_id: r.next_page_id });
+          }
+        }
+        ST.msg = 'bikin Excel…'; paint();
+        await sleep(50);
+        saveXlsx(from, to);
+        const bad = ST.rows.filter((x) => x[7]).length, asal = ST.rows.filter((x) => x[8]).length;
+        ST.msg = `✅ selesai: ${ST.chats} chat, ${ST.rows.length} balasan, ${bad} tidak sopan/kasar, ${asal} balas asal`;
+      } catch (e) {
+        ST.msg = (ST.cancel ? '⏹ dibatalkan' : '❌ ' + e.message) + (ST.rows.length ? ' (data yang sudah kebaca bisa disimpan)' : '');
+      }
+      ST.run = false; paint();
+    }
+
+    // ---------- Excel (.xlsx tanpa library) ----------
+    const CRC = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+    const crc32 = (u) => { let c = 0xFFFFFFFF; for (let i = 0; i < u.length; i++) c = CRC[(c ^ u[i]) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; };
+    function zip(files) {                                    // ZIP tanpa kompres (store)
+      const te = new TextEncoder(), parts = [], cen = [];
+      let off = 0;
+      for (const [name, str] of files) {
+        const nm = te.encode(name), data = te.encode(str), crc = crc32(data);
+        const h = new DataView(new ArrayBuffer(30));
+        h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint16(6, 0x0800, true); h.setUint32(14, crc, true);
+        h.setUint32(18, data.length, true); h.setUint32(22, data.length, true); h.setUint16(26, nm.length, true);
+        parts.push(h, nm, data);
+        const c = new DataView(new ArrayBuffer(46));
+        c.setUint32(0, 0x02014b50, true); c.setUint16(4, 20, true); c.setUint16(6, 20, true); c.setUint16(8, 0x0800, true);
+        c.setUint32(16, crc, true); c.setUint32(20, data.length, true); c.setUint32(24, data.length, true); c.setUint16(28, nm.length, true);
+        c.setUint32(42, off, true);
+        cen.push(c, nm);
+        off += 30 + nm.length + data.length;
+      }
+      const size = cen.reduce((s, x) => s + x.byteLength, 0);
+      const e = new DataView(new ArrayBuffer(22));
+      e.setUint32(0, 0x06054b50, true); e.setUint16(8, files.length, true); e.setUint16(10, files.length, true);
+      e.setUint32(12, size, true); e.setUint32(16, off, true);
+      return new Blob([...parts, ...cen, e], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+    }
+    const xe = (s) => String(s == null ? '' : s).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+    const colL = (i) => { let s = ''; i++; while (i) { const m = (i - 1) % 26; s = String.fromCharCode(65 + m) + s; i = (i - m - 1) / 26; } return s; };
+    function sheetXml(rows, widths, styleOf) {
+      const out = ['<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">',
+        '<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>',
+        widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join(''), '</cols><sheetData>'];
+      rows.forEach((r, ri) => {
+        const s = ri === 0 ? 1 : styleOf ? styleOf(r) : 0;
+        out.push(`<row r="${ri + 1}">` + r.map((v, ci) => {
+          const ref = colL(ci) + (ri + 1);
+          return typeof v === 'number' ? `<c r="${ref}" s="${s}"><v>${v}</v></c>` : `<c r="${ref}" t="inlineStr" s="${s}"><is><t xml:space="preserve">${xe(v)}</t></is></c>`;
+        }).join('') + '</row>');
+      });
+      out.push(`</sheetData><autoFilter ref="A1:${colL(Math.max(0, rows[0].length - 1))}${rows.length}"/></worksheet>`);
+      return out.join('');
+    }
+    function saveXlsx(from, to) {
+      const H = ['Tanggal', 'Jam', 'Nama agent', 'Akun', 'ID member', 'Isi balasan', 'Pertanyaan member', 'Nada', 'Cek aturan (balas asal)', 'Sesi chat', 'ID chat'];
+      const lv = (r) => (/^kasar/.test(r[7]) ? 2 : r[7] ? 3 : r[8] ? 4 : 0);
+      // ringkasan per agent
+      const per = {};
+      for (const r of ST.rows) {
+        const k = (r[2] || '(tanpa nama)') + ' · ' + r[3];
+        const o = per[k] = per[k] || [k, 0, 0, 0, 0];
+        o[1]++; if (/^kasar/.test(r[7])) o[2]++; else if (r[7]) o[3]++; if (r[8]) o[4]++;
+      }
+      const sum = [['Agent · akun', 'Total balasan', 'Kasar', 'Tidak sopan', 'Balas asal']].concat(Object.values(per).sort((a, b) => b[1] - a[1]));
+      sum.push([], ['Periode', from + ' s/d ' + to], ['Chat dibaca', ST.chats], ['Aturan', 'sama dengan apps-script/Kode.gs (nada_ + cocok_)']);
+      // kalimat unik yang ditandai
+      const uq = new Map();
+      for (const r of ST.rows) {
+        if (!r[7] && !r[8]) continue;
+        const k = r[5].trim(), o = uq.get(k) || { n: 0, nd: r[7], as: r[8], who: {} };
+        o.n++; o.who[r[2] || r[3]] = (o.who[r[2] || r[3]] || 0) + 1; uq.set(k, o);
+      }
+      const uniq = [['Nada', 'Balas asal', 'Isi balasan', 'Jumlah dikirim', 'Dikirim oleh']].concat([...uq.entries()]
+        .sort((a, b) => (a[1].nd ? 0 : 1) - (b[1].nd ? 0 : 1) || b[1].n - a[1].n)
+        .map(([t, o]) => [o.nd, o.as, t, o.n, Object.entries(o.who).sort((a, b) => b[1] - a[1]).slice(0, 4).map((x) => x[0] + ' (' + x[1] + ')').join(', ')]));
+      const flagged = [H].concat(ST.rows.filter((r) => r[7] || r[8]).sort((a, b) => lv(a) - lv(b) || (a[0] + a[1] < b[0] + b[1] ? -1 : 1)));
+      const all = ST.all ? [H].concat(ST.rows.slice(0, 300000)) : null;
+      const W = [11, 9, 14, 24, 16, 60, 45, 30, 40, 13, 13];
+      const sheets = [['Ringkasan', sheetXml(sum, [40, 14, 10, 12, 12])],
+        ['Kalimat unik', sheetXml(uniq, [32, 40, 70, 14, 40], (r) => (/^kasar/.test(r[0]) ? 2 : r[0] ? 3 : 4))],
+        ['Ditandai', sheetXml(flagged, W, (r) => lv(r))]].concat(all ? [['Semua balasan', sheetXml(all, W, (r) => lv(r))]] : []);
+      const styles = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        + '<fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts>'
+        + '<fills count="6"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>'
+        + '<fill><patternFill patternType="solid"><fgColor rgb="FFE8EAF0"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFDE2E2"/></patternFill></fill>'
+        + '<fill><patternFill patternType="solid"><fgColor rgb="FFFFF1D6"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFE3F0FF"/></patternFill></fill></fills>'
+        + '<borders count="1"><border/></borders><cellStyleXfs count="1"><xf/></cellStyleXfs><cellXfs count="5">'
+        + '<xf fontId="0" fillId="0" borderId="0"/><xf fontId="1" fillId="2" borderId="0" applyFont="1" applyFill="1"/>'
+        + '<xf fontId="0" fillId="3" borderId="0" applyFill="1"/><xf fontId="0" fillId="4" borderId="0" applyFill="1"/><xf fontId="0" fillId="5" borderId="0" applyFill="1"/>'
+        + '</cellXfs></styleSheet>';
+      const files = [
+        ['[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+          + '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>'
+          + '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+          + '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'
+          + sheets.map((s, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('') + '</Types>'],
+        ['_rels/.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+          + '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>'],
+        ['xl/workbook.xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>'
+          + sheets.map((s, i) => `<sheet name="${s[0]}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('')
+          + `</sheets><definedNames>${sheets.map((s, i) => `<definedName name="_xlnm._FilterDatabase" localSheetId="${i}" hidden="1">'${s[0]}'!$A$1:$A$1</definedName>`).join('')}</definedNames></workbook>`],
+        ['xl/_rels/workbook.xml.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+          + sheets.map((s, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join('')
+          + `<Relationship Id="rId${sheets.length + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`],
+        ['xl/styles.xml', styles],
+      ].concat(sheets.map((s, i) => ['xl/worksheets/sheet' + (i + 1) + '.xml', s[1]]));
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(zip(files));
+      a.download = `arsip-cs_${from}_sd_${to}.xlsx`;
+      document.body.appendChild(a); a.click(); a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    }
+
+    // ---------- tampilan di panel 🤖 ----------
+    function paint() {
+      if (!box) return;
+      const q = (s) => box.querySelector(s);
+      q('#exp-go').textContent = ST.run ? '⏹ Batal' : '📤 Export Excel';
+      q('#exp-save').style.display = !ST.run && ST.rows.length && !/^✅/.test(ST.msg) ? '' : 'none';
+      const pct = ST.total ? ' · ' + Math.min(100, Math.round((100 * ST.chats) / ST.total)) + '%' : '';
+      q('#exp-st').textContent = (ST.run ? `${ST.chats}${ST.total ? '/' + ST.total : ''} chat${pct} · ` : '') + ST.msg;
+    }
+    function mount(el) {
+      if (!el) return;
+      box = el;
+      const inp = 'background:#2b2f38;color:#eee;border:1px solid #555;border-radius:4px;padding:2px 4px';
+      const t = new Date(), y = new Date(t.getTime() - 86400000);
+      el.innerHTML = `<details><summary style="cursor:pointer;font-weight:bold">📤 Export arsip chat → Excel</summary>
+        <div style="margin-top:4px">Dari <input type="date" id="exp-from" style="${inp}"> s/d <input type="date" id="exp-to" style="${inp}"></div>
+        <label><input type="checkbox" id="exp-bot"> Ikut balasan bot (Calista dll.)</label><br>
+        <label><input type="checkbox" id="exp-all"> Sertakan sheet "Semua balasan" (file jauh lebih besar)</label>
+        <div style="margin-top:4px;display:flex;gap:6px"><button type="button" id="exp-go" style="border:0;border-radius:999px;padding:3px 10px;cursor:pointer;font:inherit;font-weight:600;background:#3a5bd9;color:#fff">📤 Export Excel</button>
+        <button type="button" id="exp-save" style="display:none;border:0;border-radius:999px;padding:3px 10px;cursor:pointer;font:inherit;background:#3a3f4b;color:#eee">💾 Simpan yang sudah kebaca</button></div>
+        <div id="exp-st" style="margin-top:4px;color:#8c8;white-space:pre-wrap"></div>
+        <div style="color:#888">Dinilai pakai aturan Kode.gs (kasar / tidak sopan / balas asal). Jangan refresh tab ini selama jalan. ±100 chat per detik.</div></details>
+        <hr style="border:0;border-top:1px solid #444;margin:8px 0">`;
+      const f = el.querySelector('#exp-from'), to = el.querySelector('#exp-to');
+      f.value = GM_getValue('expFrom', fmtD.format(y)); to.value = GM_getValue('expTo', fmtD.format(y));
+      el.querySelector('#exp-bot').checked = ST.bot;
+      el.querySelector('#exp-bot').onchange = (e) => { ST.bot = e.target.checked; };
+      el.querySelector('#exp-all').checked = ST.all;
+      el.querySelector('#exp-all').onchange = (e) => { ST.all = e.target.checked; };
+      el.querySelector('#exp-go').onclick = () => {
+        if (ST.run) { ST.cancel = true; return; }
+        if (!f.value || !to.value || f.value > to.value) { ST.msg = 'isi tanggal dulu (Dari ≤ s/d)'; paint(); return; }
+        GM_setValue('expFrom', f.value); GM_setValue('expTo', to.value);
+        run(f.value, to.value);
+      };
+      el.querySelector('#exp-save').onclick = () => { saveXlsx(f.value, to.value); ST.msg = '✅ disimpan (' + ST.rows.length + ' balasan, sebagian)'; paint(); };
+      paint();
+    }
+    onStop(() => { ST.cancel = true; });
+    // panel 🤖 dibikin belakangan (nunggu halaman siap) -> pasang tombol begitu kotaknya ada
+    setInterval(() => { const el = document.querySelector('#ar-exp'); if (el && !el.dataset.exp) { el.dataset.exp = '1'; mount(el); } }, 1000);
+    return { mount };
+  }
+  const EXP = SITE === 'lc' ? initExport() : null;
 
   // #####################################################################
   // BAGIAN B: CS INBOX HELPER (LiveChat & Text)

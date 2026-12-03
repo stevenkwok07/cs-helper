@@ -6,6 +6,8 @@ Tampermonkey userscript: CS Inbox Helper + Sapaan + Auto Reply (LiveChat & Text)
 
 **Revisi:** edit `cs-helper.user.js`, naikin `@version`, commit. Semua komputer tinggal klik tombol Update (tanpa refresh).
 
+**📤 Export arsip → Excel (v2.9.0):** panel 🤖 → buka "📤 Export arsip chat → Excel", isi tanggal Dari / s/d, klik Export. Arsip ditarik lewat login LiveChat di tab itu, tiap balasan agent dinilai pakai aturan `apps-script/Kode.gs` (kasar / tidak sopan / balas asal), hasilnya file .xlsx (Ringkasan, Kalimat unik, Ditandai, opsional Semua balasan). Kata tambahan dari "Atur kata" ikut dipakai kalau Kode.gs sudah v3.1. Kalau aturan di Kode.gs diubah, samakan juga salinannya di BAGIAN G `cs-helper.user.js`.
+
 **Apps Script (catatan nama CS):** `apps-script/Kode.gs` → salin seluruh isinya ke Kode.gs di Apps Script, lalu Terapkan > Kelola deployment > Edit > Versi baru > Terapkan.
 
 ---

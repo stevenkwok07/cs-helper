@@ -1,4 +1,5 @@
-// Inbox Helper - catatan nama CS (Google Apps Script) - versi 3 (simpan di Google Drive, halaman Search)
+// Inbox Helper - catatan nama CS (Google Apps Script) - versi 3.1 (simpan di Google Drive, halaman Search)
+// v3.1 (userscript 2.9.0): ?a=kata -> kata tambahan dari "Atur kata" ikut dipakai tombol Export Arsip.
 // v3 (userscript 2.8.x): ID pesan yang sama TIDAK disimpan dobel. Catatan "Teman lain" diganti otomatis kalau PC lain
 //     menyetor nama asli untuk pesan itu. ?a=who bisa cari rentang jam (ts .. ts2).
 // Ganti seluruh isi Kode.gs dengan file ini. Lalu: Terapkan > Kelola deployment > Edit > Versi baru > Terapkan.
@@ -273,6 +274,7 @@ function doPost(e) {
 // ---------- popup userscript (?a=who) / halaman Search (tanpa parameter) ----------
 function doGet(e) {
   const p = (e && e.parameter) || {};
+  if (p.a === 'kata') return json_(ambilKata(p.k));   // v3.1: daftar kata tambahan (Atur kata) untuk Export Arsip di userscript
   if (p.a === 'who') {
     if (p.k !== KEY) return json_({ ok: false });
     const tid = String(p.thread || '');
