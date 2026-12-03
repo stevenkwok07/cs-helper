@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.64.1
+// @version      2.64.2
 // @description  Dashboard auto confirm / reject WD per gateway (jenis bank / e-wallet dibaca dari BO per web) & nominal + Refund Bridge + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal) + Balance Mutation Report qrishoki (Settlement hari ini, Gross / Nett bisa di-copy) + Selisih Deposit (qrishoki Success per paid date vs BO Transaction New Record Credit Confirm, keluarin ID + nominal + TID yang selisih) + Selisih Withdraw (qrishoki Withdraw Report Success, Total Amount vs BO Debit Confirm yang diproses Payment Gateway) + Cek Buku (COIN buku per tanggal = rumus COIN HISTORY!A3 s/d tanggal itu vs saldo akhir Coin Log 01:00:00 – 00:59:59 besoknya, cek utama + Google Sheet semua tab sesuai rumus coin buku vs BO Transaction Summary per fund method + Withdraw + Promotion + Rebate, Credit Log ber-ID vs UP / CUT CREDIT, cek ID + nominal kalau nggak pas) + Coin Log (BO Credit Logs per hari 01:00:00 – 00:59:59 besoknya, download Excel + salin saldo akhir). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO + Sesi qrishoki tempel (qrishoki login di profile Chrome lain, tanpa bridge)
 // @author       You
 // @include      *instant_transaction*
@@ -43,6 +43,7 @@ if (typeof __HOT__ === 'undefined' || !__HOT__) {
 //   Semua request qrishoki WD Manager (gmJson) dikirim anonymous + cookie tempelan -> login qrishoki di browser ini nggak kesentuh,
 //   profile asal juga tetap login (sesinya dipakai barengan). Jangan klik Logout di profile asal, nanti tempelan ikut mati.
 // v2.64.1: sesi tempel disimpan PER WEB BO (domain). Web yang nggak ditempel tetap pakai login qrishoki biasa di Chrome ini.
+// v2.64.2: pilihan "Login qrishoki" per web: Chrome ini (biasa) / Profile lain (sesi tempel). Sesi tetap disimpan walau pindah ke biasa.
 // ===== MESIN QRISHOKI (v2.27.0) =====
 // Dipakai 2 mode sumber refund:
 //   'chrome' : tab BO sendiri yang ngambil data qrishoki (GM_xmlhttpRequest, login qrishoki di Chrome ini). Tab qrishoki nggak perlu dibuka.
@@ -737,7 +738,12 @@ function simpanDone(){ try{ localStorage.setItem(KEY_DONE, JSON.stringify(DONE))
 const K_QH_SESI = 'wdm_qh_sesi_web', K_QH_CARA = 'wdm_qh_sesi_cara';   // cara: 'opt' = opsi cookie GM_xmlhttpRequest, 'hdr' = header Cookie
 // { 'host-bo': 'cookie qrishoki' } -> tiap web BO bisa beda (mis. GIGA login biasa, UG pakai sesi profile lain)
 const qhSesiMap = () => { try{ const m = GM_getValue(K_QH_SESI, {}); return m && typeof m === 'object' ? m : {}; }catch(e){ return {}; } };
-const qhSesi = () => String(qhSesiMap()[location.host] || '');
+const K_QH_PAKAI = 'wdm_qh_sesi_pakai';   // { 'host-bo': 'lain' | 'biasa' }
+const qhPakaiMap = () => { try{ const m = GM_getValue(K_QH_PAKAI, {}); return m && typeof m === 'object' ? m : {}; }catch(e){ return {}; } };
+const qhPakaiLain = () => qhPakaiMap()[location.host] === 'lain';
+const qhPakaiSimpan = v => { try{ const m = qhPakaiMap(); m[location.host] = v; GM_setValue(K_QH_PAKAI, m); }catch(e){} };
+const qhSesiAda = () => !!qhSesiMap()[location.host];
+const qhSesi = () => qhPakaiLain() ? String(qhSesiMap()[location.host] || '') : '';
 const qhSesiSimpan = v => { try{ const m = qhSesiMap(); if(v) m[location.host] = v; else delete m[location.host]; GM_setValue(K_QH_SESI, m); }catch(e){} };
 try{ if(GM_getValue('wdm_qh_sesi', '')) GM_setValue('wdm_qh_sesi', ''); }catch(e){}   // v2.64.0 nyimpen 1 sesi buat semua web -> dibuang, tempel ulang per web
 const qhCara = () => { try{ return GM_getValue(K_QH_CARA, 'opt') === 'hdr' ? 'hdr' : 'opt'; }catch(e){ return 'opt'; } };
@@ -756,7 +762,10 @@ function rapikanSesi(teks){
 function gmJson(url, tmo, sesiPaksa, caraPaksa){
   return new Promise((res, rej)=>{
     if(typeof GM_xmlhttpRequest !== 'function') return rej(new Error('GM_xmlhttpRequest nggak ada — install ulang script'));
-    const sesi = sesiPaksa != null ? sesiPaksa : (String(url).startsWith(QH_HOST) ? qhSesi() : '');
+    const keQH = String(url).startsWith(QH_HOST);
+    // pilih "Profile lain" tapi sesi belum ditempel -> STOP, jangan diem-diem pakai login qrishoki (akun lain) di Chrome ini
+    if(sesiPaksa == null && keQH && qhPakaiLain() && !qhSesiAda()) return rej(new Error('login qrishoki = Profile lain, tapi sesinya belum ditempel'));
+    const sesi = sesiPaksa != null ? sesiPaksa : (keQH ? qhSesi() : '');
     const cara = caraPaksa || qhCara();
     const headers = {'Accept':'application/json', 'X-Requested-With':'XMLHttpRequest'};
     const opt = { method:'GET', url, timeout:tmo||20000, anonymous:false, headers };
@@ -1712,10 +1721,12 @@ root.innerHTML=`
         <div>
           <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px"><label class="sw" style="align-self:center"><input type="checkbox" id="w-rf-on"><span></span></label><div class="lbl" style="margin:0">Cek refund</div></div>
           <div style="margin-bottom:8px"><div class="hint" style="margin:0 0 4px">Sumber refund</div><select id="w-rf-src"><option value="chrome">Qrishoki langsung (tab qrishoki nggak perlu dibuka)</option><option value="tab">Tab qrishoki kebuka (data dioper instan)</option><option value="bridge">Bridge lokal (127.0.0.1:8765)</option></select></div>
-          <div style="margin-bottom:8px"><div class="hint" style="margin:0 0 4px">Sesi qrishoki dari profile lain <b>(khusus web ini)</b> <span id="w-qs-st"></span></div>
+          <div style="margin-bottom:8px"><div class="hint" style="margin:0 0 4px">Login qrishoki <b>(khusus web ini)</b> <span id="w-qs-st"></span></div>
+            <select id="w-qs-pakai" style="margin-bottom:6px"><option value="biasa">Chrome ini (login qrishoki biasa)</option><option value="lain">Profile lain (sesi tempel)</option></select>
+            <div id="w-qs-box">
             <div class="inp" style="margin-bottom:6px"><input type="password" id="w-qs-in" placeholder="Tempel Cookie qrishoki di sini" autocomplete="off" spellcheck="false"></div>
             <div style="display:flex;gap:6px"><button class="btn sm" id="w-qs-save" type="button">Simpan &amp; tes</button><button class="btn sm ghost" id="w-qs-del" type="button">Hapus sesi</button></div>
-            <div class="hint">Buat qrishoki yang login di <b>profile Chrome lain</b>. Di profile itu: buka qrishoki → F12 → <b>Network</b> → klik request <b>/api/employee/...</b> → Request Headers → copy isi <b>Cookie</b>. Login qrishoki di profile ini nggak kesentuh. <b>Jangan Logout</b> di profile asal (tempelan ikut mati). Jangan kasih isi cookie ke siapa pun.</div></div>
+            <div class="hint">Buat qrishoki yang login di <b>profile Chrome lain</b>. Di profile itu: buka qrishoki → F12 → <b>Network</b> → klik request <b>/api/employee/...</b> → Request Headers → copy isi <b>Cookie</b>. Login qrishoki di profile ini nggak kesentuh. <b>Jangan Logout</b> di profile asal (tempelan ikut mati). Jangan kasih isi cookie ke siapa pun.</div></div></div>
           <div style="display:flex;align-items:center;gap:10px"><label class="sw" style="align-self:center"><input type="checkbox" id="w-rf-auto"><span></span></label><div class="lbl" style="margin:0">Auto reject refund</div></div>
           <div class="hint">WD yang ID-nya ada di daftar refund langsung di-reject (termasuk DOUBLE CONFIRM &amp; yang barusan di-confirm lalu balik jadi Need Double Confirm, walau gateway diblokir). Tiap reject dicek ulang ke bridge dulu. Kalau bridge error, auto confirm ditahan &amp; double confirm dibiarkan pending.</div>
         </div>
@@ -2144,9 +2155,19 @@ $('#w-rf-on').addEventListener('change', async e=>{ cfg.refundOn=e.target.checke
 $('#w-rf-src').addEventListener('change', async e=>{ cfg.refundSrc=e.target.value; MQ.tFast=0; MQ.tFull=0; feedSig=''; bridgeErr=''; saveCfg(); log('info','Sumber refund: '+({bridge:'Bridge lokal', tab:'Tab qrishoki kebuka', chrome:'Qrishoki langsung'})[cfg.refundSrc]); await bridgeSync(); tandaiRefund(); renderPending(); renderRefund(); });
 function tampilSesiQH(teks, warna){
   const el = $('#w-qs-st'); if(!el) return;
-  el.textContent = teks != null ? teks : (qhSesi() ? '· aktif' : '· nggak dipakai (login qrishoki biasa)');
-  el.style.color = warna || (qhSesi() ? '#4ade80' : '#94a3b8');
+  const lain = qhPakaiLain();
+  if($('#w-qs-pakai')) $('#w-qs-pakai').value = lain ? 'lain' : 'biasa';
+  if($('#w-qs-box')) $('#w-qs-box').style.display = lain ? '' : 'none';
+  if($('#w-qs-del')) $('#w-qs-del').style.display = qhSesiAda() ? '' : 'none';
+  el.textContent = teks != null ? teks : (!lain ? '· pakai login Chrome ini' : qhSesiAda() ? '· sesi profile lain aktif' : '· sesi belum ditempel');
+  el.style.color = warna || (!lain ? '#94a3b8' : qhSesiAda() ? '#4ade80' : '#fbbf24');
 }
+async function qhGantiSumber(){ MQ.tFast = 0; MQ.tFull = 0; bridgeErr = ''; await bridgeSync(); tandaiRefund(); renderPending(); renderRefund(); }
+$('#w-qs-pakai').addEventListener('change', async e=>{
+  qhPakaiSimpan(e.target.value); tampilSesiQH();
+  log('info', 'Login qrishoki ' + location.host + ': ' + (e.target.value === 'lain' ? 'Profile lain (sesi tempel)' + (qhSesiAda() ? '' : ' — sesi belum ditempel') : 'Chrome ini (biasa)'));
+  await qhGantiSumber();
+});
 tampilSesiQH();
 $('#w-qs-save').addEventListener('click', async ()=>{
   const sesi = rapikanSesi($('#w-qs-in').value);
@@ -2154,20 +2175,18 @@ $('#w-qs-save').addEventListener('click', async ()=>{
   const b = $('#w-qs-save'); b.disabled = true; tampilSesiQH('· ngetes...', '#fbbf24');
   try{
     const nama = await tesSesiQH(sesi);
-    qhSesiSimpan(sesi); $('#w-qs-in').value = '';
-    tampilSesiQH('· aktif (' + nama + ')');
+    qhSesiSimpan(sesi); qhPakaiSimpan('lain'); $('#w-qs-in').value = '';
+    tampilSesiQH('· sesi profile lain aktif (' + nama + ')');
     log('info', 'Sesi qrishoki tempel aktif buat ' + location.host, String(nama));
     if(cfg.refundSrc !== 'chrome'){ cfg.refundSrc = 'chrome'; saveCfg(); $('#w-rf-src').value = 'chrome'; log('info', 'Sumber refund: Qrishoki langsung (pakai sesi tempel)'); }
-    MQ.tFast = 0; MQ.tFull = 0; feedSig = ''; bridgeErr = '';
-    await bridgeSync(); tandaiRefund(); renderPending(); renderRefund();
+    feedSig = ''; await qhGantiSumber();
   }catch(e){ tampilSesiQH('· gagal: ' + e.message, '#f87171'); }
   finally{ b.disabled = false; }
 });
 $('#w-qs-del').addEventListener('click', async ()=>{
-  qhSesiSimpan('');
+  qhSesiSimpan(''); qhPakaiSimpan('biasa');
   $('#w-qs-in').value = ''; tampilSesiQH(); log('info', 'Sesi qrishoki tempel ' + location.host + ' dihapus — balik pakai login qrishoki di Chrome ini');
-  MQ.tFast = 0; MQ.tFull = 0; bridgeErr = '';
-  await bridgeSync(); tandaiRefund(); renderPending(); renderRefund();
+  await qhGantiSumber();
 });
 $('#w-sus-auto').addEventListener('change', e=>{ cfg.autoSuspend=e.target.checked; saveCfg(); log('info','Auto suspend (qrishoki pending + BO rejected) '+(cfg.autoSuspend?'ON':'OFF')); });
 $('#w-rf-auto').addEventListener('change', e=>{ cfg.refundAuto=e.target.checked; saveCfg(); renderPending(); renderRefund(); log('info','Auto reject refund '+(cfg.refundAuto?'ON':'OFF')); });
