@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CS Inbox Helper + Sapaan + Auto Reply (LiveChat & Text)
 // @namespace    botmega-cs
-// @version      2.9.0
+// @version      2.9.1
 // @description  Tandai chat belum dibalas (biru/merah), jumlah Waiting, urut chat transfer, tutup chat Archived. + (LiveChat) sapaan otomatis pagi/siang/sore/malam ke chat baru & chat transfer ("Transferred - by ..."). + Cek withdraw ke panel + auto balas #dc/#wal + tombol Cek WD di header chat (jalur Bridge / 1 Profil, semua di belakang layar). + Tombol Cek TO (sisa Target TO + Promotion Turnover, gambar bisa di-copy). + Tombol Update tanpa refresh. + (LiveChat) catat nama CS yang membalas (disimpan lokal, disetor berkala ke Google Drive, double-click pesan agent = "Dibalas oleh"). + (LiveChat) 📤 Export arsip chat ke Excel, dinilai pakai aturan Kode.gs (kasar / tidak sopan / balas asal).
 // @match        https://my.livechatinc.com/*
 // @match        https://*.text.com/app/*
@@ -2231,7 +2231,7 @@ Terima kasih atas pengertian dan kesabarannya, bossku ❤️`;
     const day0 = (s) => new Date(s + 'T00:00:00+07:00');
     const iso = (d) => d.toISOString().replace('Z', '000+00:00');   // RFC3339, resolusi mikrodetik
     async function run(from, to) {
-      Object.assign(ST, { run: true, cancel: false, msg: 'mulai…', chats: 0, total: 0, rows: [], seen: new Set() });
+      Object.assign(ST, { run: true, cancel: false, msg: 'mulai…', chats: 0, total: 0, rows: [], seen: new Set(), from, to });
       paint();
       try {
         ST.msg = await loadExtra(); paint();
@@ -2372,7 +2372,8 @@ Terima kasih atas pengertian dan kesabarannya, bossku ❤️`;
       if (!box) return;
       const q = (s) => box.querySelector(s);
       q('#exp-go').textContent = ST.run ? '⏹ Batal' : '📤 Export Excel';
-      q('#exp-save').style.display = !ST.run && ST.rows.length && !/^✅/.test(ST.msg) ? '' : 'none';
+      q('#exp-save').style.display = !ST.run && ST.rows.length ? '' : 'none';   // 2.9.1: selesai pun bisa download ulang
+      q('#exp-save').textContent = /^✅/.test(ST.msg) ? '💾 Download lagi' : '💾 Simpan yang sudah kebaca';
       const pct = ST.total ? ' · ' + Math.min(100, Math.round((100 * ST.chats) / ST.total)) + '%' : '';
       q('#exp-st').textContent = (ST.run ? `${ST.chats}${ST.total ? '/' + ST.total : ''} chat${pct} · ` : '') + ST.msg;
     }
@@ -2388,7 +2389,7 @@ Terima kasih atas pengertian dan kesabarannya, bossku ❤️`;
         <div style="margin-top:4px;display:flex;gap:6px"><button type="button" id="exp-go" style="border:0;border-radius:999px;padding:3px 10px;cursor:pointer;font:inherit;font-weight:600;background:#3a5bd9;color:#fff">📤 Export Excel</button>
         <button type="button" id="exp-save" style="display:none;border:0;border-radius:999px;padding:3px 10px;cursor:pointer;font:inherit;background:#3a3f4b;color:#eee">💾 Simpan yang sudah kebaca</button></div>
         <div id="exp-st" style="margin-top:4px;color:#8c8;white-space:pre-wrap"></div>
-        <div style="color:#888">Dinilai pakai aturan Kode.gs (kasar / tidak sopan / balas asal). Jangan refresh tab ini selama jalan. ±100 chat per detik.</div></details>
+        <div style="color:#888">Dinilai pakai aturan Kode.gs (kasar / tidak sopan / balas asal). Jangan refresh / update script selama jalan. ±46 ribu chat ≈ 10–20 menit. Klik Export lagi = tarik ulang dari awal.</div></details>
         <hr style="border:0;border-top:1px solid #444;margin:8px 0">`;
       const f = el.querySelector('#exp-from'), to = el.querySelector('#exp-to');
       f.value = GM_getValue('expFrom', fmtD.format(y)); to.value = GM_getValue('expTo', fmtD.format(y));
@@ -2402,7 +2403,8 @@ Terima kasih atas pengertian dan kesabarannya, bossku ❤️`;
         GM_setValue('expFrom', f.value); GM_setValue('expTo', to.value);
         run(f.value, to.value);
       };
-      el.querySelector('#exp-save').onclick = () => { saveXlsx(f.value, to.value); ST.msg = '✅ disimpan (' + ST.rows.length + ' balasan, sebagian)'; paint(); };
+      el.querySelector('#exp-save').onclick = () => { const all = /^✅/.test(ST.msg); saveXlsx(ST.from || f.value, ST.to || to.value);
+        if (!all) ST.msg = '💾 disimpan (' + ST.rows.length + ' balasan, sebagian)'; paint(); };
       paint();
     }
     onStop(() => { ST.cancel = true; });
