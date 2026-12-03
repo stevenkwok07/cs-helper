@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.65.0
+// @version      2.65.1
 // @description  Dashboard auto confirm / reject WD per gateway (jenis bank / e-wallet dibaca dari BO per web) & nominal + Refund Bridge + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal) + Balance Mutation Report qrishoki (Settlement hari ini, Gross / Nett bisa di-copy) + Selisih Deposit (qrishoki Success per paid date vs BO Transaction New Record Credit Confirm, keluarin ID + nominal + TID yang selisih) + Selisih Withdraw (qrishoki Withdraw Report Success, Total Amount vs BO Debit Confirm yang diproses Payment Gateway) + Cek Buku (COIN buku per tanggal = rumus COIN HISTORY!A3 s/d tanggal itu vs saldo akhir Coin Log 01:00:00 – 00:59:59 besoknya, cek utama + Google Sheet semua tab sesuai rumus coin buku vs BO Transaction Summary per fund method + Withdraw + Promotion + Rebate, Credit Log ber-ID vs UP / CUT CREDIT, cek ID + nominal kalau nggak pas) + Coin Log (BO Credit Logs per hari 01:00:00 – 00:59:59 besoknya, download Excel + salin saldo akhir). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO + Sesi qrishoki tempel (qrishoki login di profile Chrome lain, tanpa bridge) + Login qrishoki khusus menu Settlement per web (ikut Refund / Chrome ini / Profile lain)
 // @author       You
 // @include      *instant_transaction*
@@ -785,18 +785,37 @@ function gmJson(url, tmo, sesiPaksa, caraPaksa){
     }));
   });
 }
-// Tes sesi tempelan ke /auth/me. Coba opsi cookie dulu, gagal -> header Cookie. Cara yang jalan disimpan.
+// v2.65.1: identitas akun qrishoki dari /auth/me (buat mastiin sesi tempel BENERAN kepakai, bukan ketimpa login Chrome ini)
+function qhAkun(j){
+  const d = (j && j.data) || j || {}, ag = d.agent || {};
+  const nama = [d.name || d.username || d.email, ag.name || ag.username || ag.code].filter(Boolean).join(' · ') || 'OK';
+  return {key: [d.id, d.username, d.email, ag.id, ag.name].map(x => x == null ? '' : String(x)).join('|'), nama};
+}
+const QH_ME = QH_HOST + '/api/employee/auth/me';
+async function qhAkunChrome(){ try{ return qhAkun(await gmJson(QH_ME, 15000, '')); }catch(e){ return null; } }   // null = Chrome ini nggak login qrishoki
+// Tes sesi tempelan ke /auth/me pakai 2 cara (opsi cookie / header Cookie). v2.65.1: cara cuma dianggap jalan kalau akunnya
+// BEDA sama login qrishoki Chrome ini — kalau sama, berarti Tampermonkey tetap ngirim cookie browser & sesi tempel nggak kepakai.
 async function tesSesiQH(sesi){
-  let errAkhir = null;
+  let errAkhir = null, sama = null;
+  const chrome = await qhAkunChrome();
   for(const cara of ['opt','hdr']){
     try{
-      const j = await gmJson(QH_HOST + '/api/employee/auth/me', 15000, sesi, cara);
-      const d = (j && j.data) || j || {};
+      const a = qhAkun(await gmJson(QH_ME, 15000, sesi, cara));
+      if(chrome && a.key === chrome.key){ sama = a; continue; }
       try{ GM_setValue(K_QH_CARA, cara); }catch(e){}
-      return d.name || d.username || d.email || (d.agent && (d.agent.name || d.agent.username)) || 'OK';
+      QH_CEK.set(sesi, {ok:true, cara, nama:a.nama});
+      return a.nama;
     }catch(e){ errAkhir = e; if(!/habis|salah/.test(e.message)) break; }
   }
+  if(sama) throw new Error('sesi tempel kebaca sebagai akun yang SAMA dengan login qrishoki Chrome ini (' + sama.nama + ') — cookie yang ditempel dari profile yang sama, atau Tampermonkey tetap ngirim cookie browser');
   throw errAkhir || new Error('gagal');
+}
+// cek otomatis sekali per sesi per buka halaman (sesi yang ditempel versi lama belum pernah dibandingin)
+const QH_CEK = new Map();
+async function qhCekSesi(sesi){
+  const c = QH_CEK.get(sesi); if(c) return c.ok ? c : Promise.reject(new Error(c.err));
+  try{ await tesSesiQH(sesi); return QH_CEK.get(sesi); }
+  catch(e){ if(/SAMA/.test(e.message)) QH_CEK.set(sesi, {ok:false, err:e.message}); throw e; }
 }
 // ===== v2.65.0: LOGIN QRISHOKI KHUSUS MENU SETTLEMENT (per web BO) =====
 // 'ikut' = sama kayak pilihan di panel Refund · 'biasa' = login qrishoki di Chrome ini · 'lain' = sesi tempel (profile lain).
@@ -812,7 +831,7 @@ function gmJsonSB(url, tmo){
   if(p === 'biasa') return gmJson(url, tmo, '');   // '' = paksa login Chrome ini walau Refund pakai sesi tempel
   const sesi = String(qhSesiMap()[location.host] || '');
   if(!sesi) return Promise.reject(new Error('Settlement: login qrishoki = Profile lain, tapi sesinya belum ditempel'));
-  return gmJson(url, tmo, sesi);
+  return qhCekSesi(sesi).then(() => gmJson(url, tmo, sesi));
 }
 const qhSbSaran = () => qhSbEfektif() === 'lain' ? 'cek / tempel ulang sesi profile lain' : 'login qrishoki di Chrome ini';
 const MQ = bikinMesinQH(gmJson);
@@ -2643,6 +2662,7 @@ function sbWeb(){
 // v2.41.0 hampir real-time: data WD disimpan per transaksi (SBM). Tiap ±2 dtk: saldo + 100 WD terbaru hari ini (cepat),
 // tiap 30 dtk: tarik penuh Success + status belum selesai (biar yang ketinggalan ikut kebenerin).
 const SB_FAST_MS = 2000, SB_FULL_MS = 30000;
+let sbAkun = '';
 let SBM = new Map(), sbHari = '', sbTFull = 0, sbBal = NaN, sbTBal = 0;
 const sbId = r => String((r.transaction_id && (r.transaction_id.name || r.transaction_id)) || r.whitelabel_transaction_id || '');
 const sbAmt = r => { const fe = Number(r.fee_amount)||0, a = Number(r.amount); return [isFinite(a) && a ? a : (Number(r.total_downline_amount)||0) + fe, fe]; };
@@ -2673,7 +2693,7 @@ async function sbSaldo(){
   const me = await sbGet(QH_HOST + '/api/employee/auth/me', 6000);
   const bal = me && me.data && me.data.agent ? Number(me.data.agent.credit) : NaN;
   if(!isFinite(bal)) throw new Error('active balance qrishoki nggak kebaca');
-  sbBal = bal; sbTBal = Date.now();
+  sbBal = bal; sbTBal = Date.now(); sbAkun = qhAkun(me).nama;
 }
 async function sbFull(){
   const range = sbRange(), hari = stHariWIB(0);
@@ -2719,7 +2739,7 @@ function sbRender(){
   else if(d){
     const umur = Math.round((Date.now() - d.t)/1000);
     st.style.color = umur > 15 ? '#fbbf24' : '';
-    st.textContent = (umur > 15 ? '⚠ qrishoki lambat, data ' + umur + ' dtk lalu' : '● live') + ' · update ' + new Date(d.t + 7*3600e3).toISOString().slice(11,19) + ' WIB · tiap ±2 dtk (cek penuh tiap 30 dtk)';
+    st.textContent = (umur > 15 ? '⚠ qrishoki lambat, data ' + umur + ' dtk lalu' : '● live') + (sbAkun ? ' · akun qrishoki: ' + sbAkun + ' (' + (qhSbEfektif() === 'lain' ? 'profile lain' : 'Chrome ini') + ')' : '') + ' · update ' + new Date(d.t + 7*3600e3).toISOString().slice(11,19) + ' WIB · tiap ±2 dtk (cek penuh tiap 30 dtk)';
   }
 }
 $('#sb-ref').addEventListener('click', () => sbAmbil());
@@ -2787,7 +2807,7 @@ function sbQsTampil(teks, warna){
   el.style.color = warna || (ef === 'lain' && !ada ? '#fbbf24' : ef === 'lain' ? '#4ade80' : '#94a3b8');
 }
 function sbQsReset(){
-  SBM = new Map(); sbHari = ''; sbTFull = 0; sbBal = NaN; sbTBal = 0; sbData = null; sbErr = ''; bmData = null; bmErr = '';
+  SBM = new Map(); sbAkun = ''; sbHari = ''; sbTFull = 0; sbBal = NaN; sbTBal = 0; sbData = null; sbErr = ''; bmData = null; bmErr = '';
   try{ GM_setValue(stKeyWeb(), {}); }catch(e){}   // akun qrishoki bisa beda -> simpanan settlement per sesi web ini dibuang
   stHasil = null; sbQsTampil();
   if(stMenuBuka()){ sbAmbil(true); bmAmbil(); Promise.resolve().then(() => stHitung({})).catch(() => {}); }
