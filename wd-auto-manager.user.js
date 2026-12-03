@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.64.2
+// @version      2.64.3
 // @description  Dashboard auto confirm / reject WD per gateway (jenis bank / e-wallet dibaca dari BO per web) & nominal + Refund Bridge + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal) + Balance Mutation Report qrishoki (Settlement hari ini, Gross / Nett bisa di-copy) + Selisih Deposit (qrishoki Success per paid date vs BO Transaction New Record Credit Confirm, keluarin ID + nominal + TID yang selisih) + Selisih Withdraw (qrishoki Withdraw Report Success, Total Amount vs BO Debit Confirm yang diproses Payment Gateway) + Cek Buku (COIN buku per tanggal = rumus COIN HISTORY!A3 s/d tanggal itu vs saldo akhir Coin Log 01:00:00 – 00:59:59 besoknya, cek utama + Google Sheet semua tab sesuai rumus coin buku vs BO Transaction Summary per fund method + Withdraw + Promotion + Rebate, Credit Log ber-ID vs UP / CUT CREDIT, cek ID + nominal kalau nggak pas) + Coin Log (BO Credit Logs per hari 01:00:00 – 00:59:59 besoknya, download Excel + salin saldo akhir). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO + Sesi qrishoki tempel (qrishoki login di profile Chrome lain, tanpa bridge)
 // @author       You
 // @include      *instant_transaction*
@@ -4950,7 +4950,7 @@ $('#cl-hasil').addEventListener('click', e => {
 //   Deposit  : angka + per kolom (BCA, MANDIRI, QRIS HOKI, NETZPAY, ABCFASTPAY, OVO, DANA, …) vs BO Total Deposit fund method itu
 //              (baris tanpa USER ID nggak dihitung, cuma info). Bank manual yang nggak pas -> dicek ID + nominal (Transaction New Record).
 //   Withdraw : angka − semua kolom vs BO Total Withdraw + Total Adj Withdraw
-//   Promotion: baris ALL PROMOTION (kolom UP / CUT CREDIT) vs BO Total Promotion − Total Cancel Promotion
+//   Promotion: baris ALL PROMOTION + ALL BONUS (mis. BONUS NETZPAY) (kolom UP / CUT CREDIT) vs BO Total Promotion − Total Cancel Promotion
 //   Rebate   : baris REBATE (kolom UP / CUT CREDIT) vs BO Total Commission Rebate
 //   Coin     : BO Credit Logs yang ada ID selain DEPOSIT / QRISHOKI WD / PROMOTION / CASHREBATE (REACH TO, ADJUSTMENT, WITHDRAW
 //              manual, …) vs isian UP / CUT CREDIT buku (selain promo / rebate). Yang nggak ketemu = calon selisih coin.
@@ -5199,7 +5199,8 @@ function bkBaca(wb, tgl){
       if(v === kolBank) continue;
       const teks = r.map(bkUp).join(' | '), user = String(r[cU]||'').trim();
       const it = {tab:g.tab, row:i+1, amt:v, user, teks:r.filter(x => String(x).trim()).slice(1).map(x => String(x)).filter(x => !/^\d+(\.\d+)?$/.test(x)).join(' · ').slice(0, 120)};
-      if(/PROMOTION|PROMO\b/.test(teks)) promo = {amt:(promo ? promo.amt : 0) + v, rows:[...(promo ? promo.rows : []), it]};
+      // v2.64.3: blok ALL BONUS NETZPAY / BONUS PG (UP / CUT CREDIT) = promotion juga (BO: Total Promotion)
+      if(/PROMOTION|PROMO\b|BONUS/.test(teks) && !/REBATE/.test(teks)) promo = {amt:(promo ? promo.amt : 0) + v, rows:[...(promo ? promo.rows : []), it]};
       else if(/REBATE/.test(teks)) rebate = {amt:(rebate ? rebate.amt : 0) + v, rows:[...(rebate ? rebate.rows : []), it]};
       else upcut.push(it);
     }
@@ -5376,7 +5377,7 @@ function bkRender(){
     [['BO Total Withdraw', stRp(r.wd.bo)], ['+ Adj Withdraw', stRp(r.wd.adj), 1], ['Buku', stRp(r.wd.buku)], ['Selisih (Buku − BO)', sgn(r.wd.tanpaAdj ? 0 : r.wd.buku - r.wd.bo - r.wd.adj), 1]], r.wd.pas,
     (r.wd.per.length ? `<div class="hint" style="margin:6px 0 0">Buku: ${r.wd.per.map(y => slEsc(y.kunci) + ' ' + stRp(y.wd)).join(' · ')}</div>` : '')
     + (r.wd.tanpaAdj ? `<div class="hint" style="margin:4px 0 0">Adj Withdraw ${stRp(r.wd.adj)} nggak ada di tab WITHDRAW (biasanya tarik WD pending, dicatat di UP / CUT CREDIT) — dicek di kartu Coin.</div>` : ''));
-  if(r.promo) html += kartu('Promotion', 'buku: ALL PROMOTION (UP / CUT CREDIT) · BO: Total Promotion − Cancel',
+  if(r.promo) html += kartu('Promotion', 'buku: ALL PROMOTION + ALL BONUS (UP / CUT CREDIT) · BO: Total Promotion − Cancel',
     [['BO Total Promotion', stRp(r.promo.bo)], ['− Cancel Promotion', stRp(r.promo.cancel), 1], ['Buku', r.promo.ada ? stRp(r.promo.buku) : '<span style="color:#f87171">nggak ada barisnya</span>'], ['Selisih (Buku − BO)', sgn(r.promo.buku - (r.promo.bo - r.promo.cancel)), 1]], r.promo.pas);
   if(r.rebate) html += kartu('Rebate', 'buku: baris REBATE (UP / CUT CREDIT) · BO: Total Commission Rebate',
     [['BO Commission Rebate', clRp(r.rebate.bo)], ['Buku', r.rebate.ada ? stRp(r.rebate.buku) : '<span style="color:#f87171">nggak ada barisnya</span>'], ['Selisih (Buku − BO)', sgn(Math.round(r.rebate.buku - r.rebate.bo)), 1]], r.rebate.pas);
