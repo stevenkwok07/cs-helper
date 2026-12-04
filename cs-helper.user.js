@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CS Inbox Helper + Sapaan + Auto Reply (LiveChat & Text)
 // @namespace    botmega-cs
-// @version      2.9.2
+// @version      2.10.0
 // @description  Tandai chat belum dibalas (biru/merah), jumlah Waiting, urut chat transfer, tutup chat Archived. + (LiveChat) sapaan otomatis pagi/siang/sore/malam ke chat baru & chat transfer ("Transferred - by ..."). + Cek withdraw ke panel + auto balas #dc/#wal + tombol Cek WD di header chat (jalur Bridge / 1 Profil, semua di belakang layar). + Tombol Cek TO (sisa Target TO + Promotion Turnover, gambar bisa di-copy). + Tombol Update tanpa refresh. + (LiveChat) catat nama CS yang membalas (disimpan lokal, disetor berkala ke Google Drive, double-click pesan agent = "Dibalas oleh"). + (LiveChat) 📤 Export arsip chat ke Excel, dinilai pakai aturan Kode.gs (kasar / tidak sopan / balas asal).
 // @match        https://my.livechatinc.com/*
 // @match        https://*.text.com/app/*
@@ -1962,7 +1962,7 @@ Terima kasih atas pengertian dan kesabarannya, bossku ❤️`;
   const WRK = SITE === 'worker' ? initWorker() : null;
 
   // #####################################################################
-  // BAGIAN G: EXPORT ARSIP (2.9.0) - tombol 📤 di panel 🤖
+  // BAGIAN G: EXPORT ARSIP (2.9.0, simpanan per hari 2.10.0) - tombol 📤 di panel 🤖
   // Tarik arsip chat LiveChat (list_archives lewat koneksi LiveChat yang sudah login di tab ini),
   // nilai tiap balasan agent PAKAI ATURAN YANG SAMA DENGAN apps-script/Kode.gs (nada_ + cocok_),
   // lalu simpan jadi file Excel (.xlsx). Semua jalan di browser ini, data tidak dikirim ke mana pun.
@@ -2116,8 +2116,30 @@ Terima kasih atas pengertian dan kesabarannya, bossku ❤️`;
       if (T.marah.some((k) => has_(wq, k)) && T.empati.some((k) => has_(wb, k))) return '';   // member marah, CS menenangkan
       return 'asal|' + alasan + ', balasan tidak menyinggung';
     }
-    function nada_(text) {
-      const t = String(text || '').trim();
+    // v3.2: sebelum dinilai, DATA dibuang dulu: ID member (nama member "babi88" bukan kata kasar), kata yang ada angkanya
+    // (ID, nomor rekening / HP), nama sesudah "a/n" / "atas nama" / "Nama Rekening :", dan nama yang ditulis member lalu diulang CS
+    // (DARMANSYAH PUTRA HASIBUAN bukan teriak).
+    const BUKAN_NAMA = ['tidak', 'bisa', 'sudah', 'belum', 'ada', 'yang', 'anda', 'kami', 'saya', 'sesuai', 'sop', 'jangan', 'harus',
+      'tunggu', 'sabar', 'mohon', 'baca', 'ya', 'bos', 'boss', 'bosku', 'bossku', 'kak', 'dong', 'aja', 'saja', 'lagi', 'sih'];
+    function bersih_(text, member, tanya) {
+      let t = String(text || '');
+      const esc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const m = String(member || '').trim();
+      if (m.length >= 3) t = t.replace(new RegExp(esc(m), 'gi'), ' ');
+      t = t.replace(/[^\s:,;|()]*\d[^\s:,;|()]*/g, ' ');
+      t = t.replace(/(\ba\s*\/\s*n\b|\batas nama\b|\bnama(?:[\s\/]+(?:rekening|rek|akun|pemilik|e-?wallet|bank))*\s*:)[^\n,.;]*/gi, '$1 ');
+      // kata berhuruf depan besar yang juga ditulis member (nama) -> buang, kecuali kata biasa / kata kasar / kata ketus
+      const mq = {};
+      for (const w of String(tanya || '').toLowerCase().match(/[a-z]{3,}/g) || []) mq[w] = 1;
+      const L = lists_();
+      t = t.replace(/\b[A-Z][A-Za-z]{2,}\b/g, (w) => {
+        const k = w.toLowerCase();
+        return mq[k] && BUKAN_NAMA.indexOf(k) < 0 && L.kasar.indexOf(k) < 0 && L.ketus.indexOf(k) < 0 ? ' ' : w;
+      });
+      return t;
+    }
+    function nada_(text, member, tanya) {
+      const t = bersih_(text, member, tanya).trim();
       if (!t || /^\[file\]/.test(t) || !/[a-z]/i.test(t)) return '';
       const w = words_(t);
       const hit = (list) => list.filter((k) => w.indexOf(' ' + k + ' ') >= 0);
@@ -2172,18 +2194,52 @@ Terima kasih atas pengertian dan kesabarannya, bossku ❤️`;
       });
     }
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    // 2.10.0: koneksi putus (tab berat / LiveChat nyambung ulang) -> TUNGGU sampai nyambung lagi (maks 15 menit), baru lanjut
     async function rtmRetry(action, payload) {
-      for (let i = 0; ; i++) {
+      for (let i = 0; ; ) {
         if (stopped || ST.cancel) throw new Error('dibatalkan');
+        if (!env.sock || env.sock.readyState !== 1) {
+          const t0 = Date.now();
+          while (!env.sock || env.sock.readyState !== 1) {
+            if (stopped || ST.cancel) throw new Error('dibatalkan');
+            if (Date.now() - t0 > 15 * 60000) throw new Error('koneksi LiveChat putus lebih dari 15 menit');
+            ST.msg = 'nunggu koneksi LiveChat nyambung lagi…'; paint();
+            await sleep(3000);
+          }
+        }
         try { return await rtm(action, payload); } catch (e) {
-          if (i >= 6) throw e;
+          if (/belum siap/.test(e.message)) continue;          // putus di tengah -> balik nunggu, tidak dihitung gagal
+          if (++i > 6) throw e;
           ST.msg = 'jeda (' + e.message + '), coba lagi…'; paint();
-          await sleep(/too many/i.test(e.message) ? 15000 : 4000 * (i + 1));
+          await sleep(/too many/i.test(e.message) ? 15000 : 4000 * i);
         }
       }
     }
 
-    // ---------- baca 1 thread ----------
+    // ---------- simpanan permanen (IndexedDB di browser ini) ----------
+    // 1 hari = 1 catatan: { chats, rows: [ts, nama agent, akun, ID member, isi, pertanyaan member, sesi, ID chat, manusia 1/0] }
+    // Hari yang sudah lewat & selesai ditarik tidak ditarik ulang. Aturan dinilai waktu bikin Excel -> aturan baru langsung kepakai.
+    const DB = (() => {
+      let p = null;
+      const open = () => p || (p = new Promise((res, rej) => {
+        const r = indexedDB.open('cs-export-arsip', 1);
+        r.onupgradeneeded = () => r.result.createObjectStore('days');
+        r.onsuccess = () => res(r.result);
+        r.onerror = () => { p = null; rej(r.error); };
+      }));
+      const tx = async (mode, fn) => {
+        const db = await open();
+        return new Promise((res, rej) => {
+          const t = db.transaction('days', mode), q = fn(t.objectStore('days'));
+          t.oncomplete = () => res(q && q.result);
+          t.onerror = () => rej(t.error);
+        });
+      };
+      return { get: (k) => tx('readonly', (s) => s.get(k)), put: (k, v) => tx('readwrite', (s) => s.put(v, k)),
+        keys: () => tx('readonly', (s) => s.getAllKeys()), del: (k) => tx('readwrite', (s) => s.delete(k)), clear: () => tx('readwrite', (s) => s.clear()) };
+    })();
+
+    // ---------- baca 1 thread (data mentah, belum dinilai) ----------
     const fmtD = new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' });
     const fmtT = new Intl.DateTimeFormat('en-GB', { timeZone: TZ, hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
     function evText(e) {
@@ -2203,7 +2259,7 @@ Terima kasih atas pengertian dan kesabarannya, bossku ❤️`;
         for (const f of e.fields || []) if (/user\s*id|username/i.test(f.label || '') && typeof f.answer === 'string' && f.answer.trim()) member = f.answer.trim();
       member = member || cust.name || '';
       const msgs = evs.filter((e) => /^(message|file|rich_message)$/.test(e.type)).sort((a, b) => (a.created_at < b.created_at ? -1 : 1));
-      let ask = [], prev = [];                       // = memberAsk di Kode / userscript: pesan member sesudah balasan agent sebelumnya (maks 3)
+      let ask = [], prev = [];                       // = memberAsk: pesan member sesudah balasan agent sebelumnya (maks 3)
       for (const e of msgs) {
         const u = users[e.author_id] || {};
         if (u.type === 'customer' || e.author_id === cust.id) {
@@ -2215,56 +2271,55 @@ Terima kasih atas pengertian dan kesabarannya, bossku ❤️`;
         const q = ask.length ? ask : prev;           // CS balas 2x berturut-turut -> pesan member terakhir sebelumnya
         if (ask.length) prev = ask;
         ask = [];
-        const human = /@/.test(String(e.author_id || ''));
-        if (!human && !ST.bot) continue;
-        const ts = Date.parse(e.created_at) || 0, d = new Date(ts), isi = evText(e), tanya = q.join(' | ').slice(0, 600);
-        const nd = nada_(isi), rr = cocok_(tanya, isi), as = rr ? rr.replace(/^asal\|/, '') : '';
-        const keep = ST.all || nd || as;               // tanpa sheet "Semua balasan": isi balasan yang aman tidak disimpan (hemat memori)
-        out.push([fmtD.format(d), fmtT.format(d), u.name || (human ? '' : '(bot)'), e.author_id || '', member, keep ? isi : '',
-          keep ? tanya : '', nd, as, th.id || '', chat.id || '']);
+        out.push([Date.parse(e.created_at) || 0, u.name || '', e.author_id || '', member, evText(e), q.join(' | ').slice(0, 600),
+          th.id || '', chat.id || '', /@/.test(String(e.author_id || '')) ? 1 : 0]);
       }
     }
 
     // ---------- jalan ----------
-    const ST = { run: false, cancel: false, bot: false, all: false, msg: '', chats: 0, total: 0, rows: [], seen: new Set() };
+    const ST = { run: false, cancel: false, bot: false, all: false, msg: '', chats: 0, total: 0, from: '', to: '' };
     let box = null;
     const day0 = (s) => new Date(s + 'T00:00:00+07:00');
     const iso = (d) => d.toISOString().replace('Z', '000+00:00');   // RFC3339, resolusi mikrodetik
+    const daysOf = (from, to) => { const o = []; for (let d = day0(from); d <= day0(to); d = new Date(d.getTime() + 86400000)) o.push(fmtD.format(d)); return o; };
     async function run(from, to) {
-      Object.assign(ST, { run: true, cancel: false, msg: 'mulai…', chats: 0, total: 0, rows: [], seen: new Set(), from, to });
+      Object.assign(ST, { run: true, cancel: false, msg: 'mulai…', chats: 0, total: 0, from, to });
       paint();
       try {
-        ST.msg = await loadExtra(); paint();
-        const days = [];
-        for (let d = day0(from); d <= day0(to); d = new Date(d.getTime() + 86400000)) days.push(d);
-        // jumlah chat (buat progress)
+        const days = daysOf(from, to);
         try { const r = await rtmRetry('list_archives', { filters: { from: iso(day0(from)), to: iso(new Date(day0(to).getTime() + 86399999)) }, limit: 1 });
-          ST.total = r.found_chats || 0; } catch (e) { /* */ }
-        for (const d of days) {
+          ST.total = r.found_chats || 0; } catch (e) { if (ST.cancel) throw e; }
+        let pulled = 0;
+        for (const day of days) {
+          const old = await DB.get(day);
+          if (old && old.done) { ST.chats += old.chats; ST.msg = day + ' · dari simpanan'; paint(); continue; }
+          const d = day0(day), rows = [], seen = new Set();
           let r = await rtmRetry('list_archives', { filters: { from: iso(d), to: iso(new Date(d.getTime() + 86399999)) }, limit: 100, sort_order: 'asc' });
           for (;;) {
             for (const c of r.chats || []) {
               const k = (c.thread && c.thread.id) || c.id;
-              if (ST.seen.has(k)) continue;
-              ST.seen.add(k); ST.chats++;
-              readThread(c, ST.rows);
+              if (seen.has(k)) continue;
+              seen.add(k); ST.chats++;
+              readThread(c, rows);
             }
-            ST.msg = fmtD.format(d) + ' · ' + ST.rows.length + ' balasan'; paint();
+            ST.msg = day + ' · ' + rows.length + ' balasan'; paint();
             if (!r.next_page_id) break;
             await sleep(250);
             r = await rtmRetry('list_archives', { page_id: r.next_page_id });
           }
+          // hari yang sudah lewat (WIB) = selesai, tidak ditarik ulang. Hari ini disimpan tapi ditarik ulang lain kali.
+          await DB.put(day, { chats: seen.size, rows, done: d.getTime() + 86400000 + 3600000 < Date.now() });
+          pulled++;
         }
         ST.msg = 'bikin Excel…'; paint();
         await sleep(50);
-        saveXlsx(from, to);
-        const bad = ST.rows.filter((x) => x[7]).length, asal = ST.rows.filter((x) => x[8]).length;
-        ST.msg = `✅ selesai: ${ST.chats} chat, ${ST.rows.length} balasan, ${bad} tidak sopan/kasar, ${asal} balas asal\n`
-          + 'File belum muncul di Download (Ctrl+J)? Klik 💾 Download lagi (tidak tarik ulang).';
+        const s = await saveXlsx(from, to);
+        ST.msg = `✅ selesai: ${s.chats} chat, ${s.n} balasan, ${s.bad} tidak sopan/kasar, ${s.asal} balas asal (${pulled} hari ditarik, sisanya dari simpanan)\n`
+          + 'File belum muncul di Download (Ctrl+J)? Klik 💾 Download dari simpanan (tidak tarik ulang).';
       } catch (e) {
-        ST.msg = (ST.cancel ? '⏹ dibatalkan' : '❌ ' + e.message) + (ST.rows.length ? ' (data yang sudah kebaca bisa disimpan)' : '');
+        ST.msg = (ST.cancel ? '⏹ dibatalkan' : '❌ ' + e.message) + '. Hari yang sudah selesai TERSIMPAN: klik Export lagi = lanjut, atau 💾 Download dari simpanan.';
       }
-      ST.run = false; paint();
+      ST.run = false; paint(); info();
     }
 
     // ---------- Excel (.xlsx tanpa library) ----------
@@ -2308,34 +2363,52 @@ Terima kasih atas pengertian dan kesabarannya, bossku ❤️`;
       out.push(`</sheetData><autoFilter ref="A1:${colL(Math.max(0, rows[0].length - 1))}${rows.length}"/></worksheet>`);
       return out.join('');
     }
-    function saveXlsx(from, to) {
+    // ---------- nilai + bikin Excel dari simpanan ----------
+    async function saveXlsx(from, to) {
+      await loadExtra();
       const H = ['Tanggal', 'Jam', 'Nama agent', 'Akun', 'ID member', 'Isi balasan', 'Pertanyaan member', 'Nada', 'Cek aturan (balas asal)', 'Sesi chat', 'ID chat'];
       const lv = (r) => (/^kasar/.test(r[7]) ? 2 : r[7] ? 3 : r[8] ? 4 : 0);
-      // ringkasan per agent
-      const per = {};
-      for (const r of ST.rows) {
-        const k = (r[2] || '(tanpa nama)') + ' · ' + r[3];
-        const o = per[k] = per[k] || [k, 0, 0, 0, 0];
-        o[1]++; if (/^kasar/.test(r[7])) o[2]++; else if (r[7]) o[3]++; if (r[8]) o[4]++;
+      const per = {}, uq = new Map(), flagged = [], all = [], seenT = new Set();
+      let chats = 0, n = 0, bad = 0, asal = 0, hari = 0, cut = false;
+      for (const day of daysOf(from, to)) {
+        const rec = await DB.get(day);
+        if (!rec) continue;
+        hari++; chats += rec.chats;
+        const here = new Set();
+        for (const x of rec.rows) {
+          if (seenT.has(x[6])) continue;               // sesi yang sama ikut kebaca di hari lain -> sekali saja
+          here.add(x[6]);
+          if (!x[8] && !ST.bot) continue;
+          const d = new Date(x[0]), nd = nada_(x[4], x[3], x[5]), rr = cocok_(x[5], x[4]), as = rr ? rr.replace(/^asal\|/, '') : '';
+          const row = [fmtD.format(d), fmtT.format(d), x[1] || (x[8] ? '' : '(bot)'), x[2], x[3], x[4], x[5], nd, as, x[6], x[7]];
+          n++;
+          const k = (row[2] || '(tanpa nama)') + ' · ' + row[3];
+          const o = per[k] = per[k] || [k, 0, 0, 0, 0];
+          o[1]++; if (/^kasar/.test(nd)) o[2]++; else if (nd) o[3]++; if (as) o[4]++;
+          if (nd) bad++; if (as) asal++;
+          if (nd || as) {
+            flagged.push(row);
+            const t = row[5].trim(), u = uq.get(t) || { n: 0, nd, as, who: {} };
+            u.n++; u.who[row[2] || row[3]] = (u.who[row[2] || row[3]] || 0) + 1; uq.set(t, u);
+          }
+          if (ST.all) { if (all.length < 300000) all.push(row); else cut = true; }
+        }
+        here.forEach((t) => seenT.add(t));
+        if (hari % 5 === 0) { ST.msg = 'menilai ' + day + '…'; paint(); await sleep(0); }
       }
+      if (!hari) throw new Error('belum ada simpanan untuk tanggal ' + from + ' s/d ' + to + ', klik Export dulu');
       const sum = [['Agent · akun', 'Total balasan', 'Kasar', 'Tidak sopan', 'Balas asal']].concat(Object.values(per).sort((a, b) => b[1] - a[1]));
-      sum.push([], ['Periode', from + ' s/d ' + to], ['Chat dibaca', ST.chats], ['Aturan', 'sama dengan apps-script/Kode.gs (nada_ + cocok_)']);
-      // kalimat unik yang ditandai
-      const uq = new Map();
-      for (const r of ST.rows) {
-        if (!r[7] && !r[8]) continue;
-        const k = r[5].trim(), o = uq.get(k) || { n: 0, nd: r[7], as: r[8], who: {} };
-        o.n++; o.who[r[2] || r[3]] = (o.who[r[2] || r[3]] || 0) + 1; uq.set(k, o);
-      }
+      sum.push([], ['Periode', from + ' s/d ' + to], ['Hari tersimpan', hari + ' dari ' + daysOf(from, to).length], ['Chat dibaca', chats],
+        ['Aturan', 'sama dengan apps-script/Kode.gs (nada_ + cocok_); ID member, nomor & nama rekening tidak ikut dinilai']);
+      if (cut) sum.push(['Catatan', 'sheet "Semua balasan" dipotong di 300.000 baris pertama']);
       const uniq = [['Nada', 'Balas asal', 'Isi balasan', 'Jumlah dikirim', 'Dikirim oleh']].concat([...uq.entries()]
         .sort((a, b) => (a[1].nd ? 0 : 1) - (b[1].nd ? 0 : 1) || b[1].n - a[1].n)
         .map(([t, o]) => [o.nd, o.as, t, o.n, Object.entries(o.who).sort((a, b) => b[1] - a[1]).slice(0, 4).map((x) => x[0] + ' (' + x[1] + ')').join(', ')]));
-      const flagged = [H].concat(ST.rows.filter((r) => r[7] || r[8]).sort((a, b) => lv(a) - lv(b) || (a[0] + a[1] < b[0] + b[1] ? -1 : 1)));
-      const all = ST.all ? [H].concat(ST.rows.slice(0, 300000)) : null;
+      flagged.sort((a, b) => lv(a) - lv(b) || (a[0] + a[1] < b[0] + b[1] ? -1 : 1));
       const W = [11, 9, 14, 24, 16, 60, 45, 30, 40, 13, 13];
       const sheets = [['Ringkasan', sheetXml(sum, [40, 14, 10, 12, 12])],
         ['Kalimat unik', sheetXml(uniq, [32, 40, 70, 14, 40], (r) => (/^kasar/.test(r[0]) ? 2 : r[0] ? 3 : 4))],
-        ['Ditandai', sheetXml(flagged, W, (r) => lv(r))]].concat(all ? [['Semua balasan', sheetXml(all, W, (r) => lv(r))]] : []);
+        ['Ditandai', sheetXml([H].concat(flagged), W, (r) => lv(r))]].concat(ST.all ? [['Semua balasan', sheetXml([H].concat(all), W, (r) => lv(r))]] : []);
       const styles = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
         + '<fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts>'
         + '<fills count="6"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>'
@@ -2368,31 +2441,46 @@ Terima kasih atas pengertian dan kesabarannya, bossku ❤️`;
       a.rel = 'noopener';
       a.dispatchEvent(new MouseEvent('click', { bubbles: false, cancelable: true, view: window }));
       window.setTimeout(() => URL.revokeObjectURL(a.href), 600000);
+      return { chats, n, bad, asal };
     }
 
     // ---------- tampilan di panel 🤖 ----------
+    let infoTxt = '';
+    async function info() {
+      try {
+        const k = (await DB.keys()).sort();
+        infoTxt = k.length ? `💾 Simpanan di browser ini: ${k.length} hari (${k[0]} s/d ${k[k.length - 1]})` : '💾 Simpanan: kosong';
+      } catch (e) { infoTxt = '💾 Simpanan tidak bisa dibuka: ' + e.message; }
+      paint();
+    }
     function paint() {
       if (!box) return;
       const q = (s) => box.querySelector(s);
       q('#exp-go').textContent = ST.run ? '⏹ Batal' : '📤 Export Excel';
-      q('#exp-save').style.display = !ST.run && ST.rows.length ? '' : 'none';   // 2.9.1: selesai pun bisa download ulang
-      q('#exp-save').textContent = /^✅/.test(ST.msg) ? '💾 Download lagi' : '💾 Simpan yang sudah kebaca';
+      q('#exp-save').disabled = q('#exp-del').disabled = ST.run;
       const pct = ST.total ? ' · ' + Math.min(100, Math.round((100 * ST.chats) / ST.total)) + '%' : '';
       q('#exp-st').textContent = (ST.run ? `${ST.chats}${ST.total ? '/' + ST.total : ''} chat${pct} · ` : '') + ST.msg;
+      q('#exp-info').textContent = infoTxt;
     }
     function mount(el) {
       if (!el) return;
       box = el;
       const inp = 'background:#2b2f38;color:#eee;border:1px solid #555;border-radius:4px;padding:2px 4px';
-      const t = new Date(), y = new Date(t.getTime() - 86400000);
+      const btn = 'border:0;border-radius:999px;padding:3px 10px;cursor:pointer;font:inherit;';
+      const y = new Date(Date.now() - 86400000);
       el.innerHTML = `<details><summary style="cursor:pointer;font-weight:bold">📤 Export arsip chat → Excel</summary>
         <div style="margin-top:4px">Dari <input type="date" id="exp-from" style="${inp}"> s/d <input type="date" id="exp-to" style="${inp}"></div>
         <label><input type="checkbox" id="exp-bot"> Ikut balasan bot (Calista dll.)</label><br>
-        <label><input type="checkbox" id="exp-all"> Sertakan sheet "Semua balasan" (file jauh lebih besar)</label>
-        <div style="margin-top:4px;display:flex;gap:6px"><button type="button" id="exp-go" style="border:0;border-radius:999px;padding:3px 10px;cursor:pointer;font:inherit;font-weight:600;background:#3a5bd9;color:#fff">📤 Export Excel</button>
-        <button type="button" id="exp-save" style="display:none;border:0;border-radius:999px;padding:3px 10px;cursor:pointer;font:inherit;background:#3a3f4b;color:#eee">💾 Simpan yang sudah kebaca</button></div>
+        <label><input type="checkbox" id="exp-all"> Sertakan sheet "Semua balasan" (berat, maks 300 ribu baris)</label>
+        <div style="margin-top:4px;display:flex;gap:6px;flex-wrap:wrap">
+        <button type="button" id="exp-go" style="${btn}font-weight:600;background:#3a5bd9;color:#fff">📤 Export Excel</button>
+        <button type="button" id="exp-save" style="${btn}background:#3a3f4b;color:#eee" title="Bikin Excel dari data yang sudah tersimpan, tanpa tarik ulang">💾 Download dari simpanan</button>
+        <button type="button" id="exp-del" style="${btn}background:#3a3f4b;color:#eee" title="Hapus data arsip yang tersimpan di browser ini">🗑</button></div>
         <div id="exp-st" style="margin-top:4px;color:#8c8;white-space:pre-wrap"></div>
-        <div style="color:#888">Dinilai pakai aturan Kode.gs (kasar / tidak sopan / balas asal). Jangan refresh / update script selama jalan. ±46 ribu chat ≈ 10–20 menit. Klik Export lagi = tarik ulang dari awal.</div></details>
+        <div id="exp-info" style="color:#aaa"></div>
+        <div style="color:#888">Dinilai pakai aturan Kode.gs (kasar / tidak sopan / balas asal); ID member, nomor & nama rekening tidak ikut dinilai.
+        Data yang sudah ditarik DISIMPAN per hari di browser ini: tab hang / refresh / update → klik Export lagi, lanjut dari hari terakhir.
+        ±1 bulan (±46 ribu chat) ≈ 10–20 menit.</div></details>
         <hr style="border:0;border-top:1px solid #444;margin:8px 0">`;
       const f = el.querySelector('#exp-from'), to = el.querySelector('#exp-to');
       f.value = GM_getValue('expFrom', fmtD.format(y)); to.value = GM_getValue('expTo', fmtD.format(y));
@@ -2400,15 +2488,30 @@ Terima kasih atas pengertian dan kesabarannya, bossku ❤️`;
       el.querySelector('#exp-bot').onchange = (e) => { ST.bot = e.target.checked; };
       el.querySelector('#exp-all').checked = ST.all;
       el.querySelector('#exp-all').onchange = (e) => { ST.all = e.target.checked; };
+      const ok = () => {
+        if (!f.value || !to.value || f.value > to.value) { ST.msg = 'isi tanggal dulu (Dari ≤ s/d)'; paint(); return false; }
+        GM_setValue('expFrom', f.value); GM_setValue('expTo', to.value);
+        return true;
+      };
       el.querySelector('#exp-go').onclick = () => {
         if (ST.run) { ST.cancel = true; return; }
-        if (!f.value || !to.value || f.value > to.value) { ST.msg = 'isi tanggal dulu (Dari ≤ s/d)'; paint(); return; }
-        GM_setValue('expFrom', f.value); GM_setValue('expTo', to.value);
+        if (!ok()) return;
+        if (ST.all && daysOf(f.value, to.value).length > 31) { ST.msg = '"Semua balasan" maksimal 1 bulan (biar tab tidak hang). Hilangkan centangnya atau perkecil tanggal.'; paint(); return; }
         run(f.value, to.value);
       };
-      el.querySelector('#exp-save').onclick = () => { const all = /^✅/.test(ST.msg); saveXlsx(ST.from || f.value, ST.to || to.value);
-        if (!all) ST.msg = '💾 disimpan (' + ST.rows.length + ' balasan, sebagian)'; paint(); };
-      paint();
+      el.querySelector('#exp-save').onclick = async () => {
+        if (ST.run || !ok()) return;
+        ST.run = true; ST.msg = 'bikin Excel dari simpanan…'; paint();
+        try { const s = await saveXlsx(f.value, to.value); ST.msg = `✅ ${s.chats} chat, ${s.n} balasan, ${s.bad} tidak sopan/kasar, ${s.asal} balas asal (dari simpanan)`; }
+        catch (e) { ST.msg = '❌ ' + e.message; }
+        ST.run = false; paint();
+      };
+      el.querySelector('#exp-del').onclick = async () => {
+        if (ST.run) return;
+        if (!window.confirm('Hapus semua data arsip yang tersimpan di browser ini?\nExport berikutnya akan tarik ulang dari LiveChat.')) return;
+        await DB.clear(); ST.msg = '🗑 simpanan dihapus'; info();
+      };
+      paint(); info();
     }
     onStop(() => { ST.cancel = true; });
     // panel 🤖 dibikin belakangan (nunggu halaman siap) -> pasang tombol begitu kotaknya ada

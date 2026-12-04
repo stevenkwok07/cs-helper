@@ -1,4 +1,5 @@
-// Inbox Helper - catatan nama CS (Google Apps Script) - versi 3.1 (simpan di Google Drive, halaman Search)
+// Inbox Helper - catatan nama CS (Google Apps Script) - versi 3.2 (simpan di Google Drive, halaman Search)
+// v3.2 (userscript 2.10.0): ID member / nomor / nama rekening tidak ikut dinilai kasar / tidak sopan (bersih_).
 // v3.1 (userscript 2.9.0): ?a=kata -> kata tambahan dari "Atur kata" ikut dipakai tombol Export Arsip.
 // v3 (userscript 2.8.x): ID pesan yang sama TIDAK disimpan dobel. Catatan "Teman lain" diganti otomatis kalau PC lain
 //     menyetor nama asli untuk pesan itu. ?a=who bisa cari rentang jam (ts .. ts2).
@@ -172,8 +173,30 @@ function cocok_(tanya, balas) {
   if (T.marah.some((k) => has_(wq, k)) && T.empati.some((k) => has_(wb, k))) return '';   // member marah, CS menenangkan
   return 'asal|' + alasan + ', balasan tidak menyinggung';
 }
-function nada_(text) {
-  const t = String(text || '').trim();
+// v3.2: sebelum dinilai, DATA dibuang dulu: ID member (nama member "babi88" bukan kata kasar), kata yang ada angkanya
+// (ID, nomor rekening / HP), nama sesudah "a/n" / "atas nama" / "Nama Rekening :", dan nama yang ditulis member lalu diulang CS
+// (DARMANSYAH PUTRA HASIBUAN bukan teriak).
+const BUKAN_NAMA = ['tidak', 'bisa', 'sudah', 'belum', 'ada', 'yang', 'anda', 'kami', 'saya', 'sesuai', 'sop', 'jangan', 'harus',
+  'tunggu', 'sabar', 'mohon', 'baca', 'ya', 'bos', 'boss', 'bosku', 'bossku', 'kak', 'dong', 'aja', 'saja', 'lagi', 'sih'];
+function bersih_(text, member, tanya) {
+  let t = String(text || '');
+  const esc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const m = String(member || '').trim();
+  if (m.length >= 3) t = t.replace(new RegExp(esc(m), 'gi'), ' ');
+  t = t.replace(/[^\s:,;|()]*\d[^\s:,;|()]*/g, ' ');
+  t = t.replace(/(\ba\s*\/\s*n\b|\batas nama\b|\bnama(?:[\s\/]+(?:rekening|rek|akun|pemilik|e-?wallet|bank))*\s*:)[^\n,.;]*/gi, '$1 ');
+  // kata berhuruf depan besar yang juga ditulis member (nama) -> buang, kecuali kata biasa / kata kasar / kata ketus
+  const mq = {};
+  for (const w of String(tanya || '').toLowerCase().match(/[a-z]{3,}/g) || []) mq[w] = 1;
+  const L = lists_();
+  t = t.replace(/\b[A-Z][A-Za-z]{2,}\b/g, (w) => {
+    const k = w.toLowerCase();
+    return mq[k] && BUKAN_NAMA.indexOf(k) < 0 && L.kasar.indexOf(k) < 0 && L.ketus.indexOf(k) < 0 ? ' ' : w;
+  });
+  return t;
+}
+function nada_(text, member, tanya) {
+  const t = bersih_(text, member, tanya).trim();
   if (!t || /^\[file\]/.test(t) || !/[a-z]/i.test(t)) return '';
   const w = words_(t);
   const hit = (list) => list.filter((k) => w.indexOf(' ' + k + ' ') >= 0);
@@ -255,7 +278,7 @@ function doPost(e) {
         const i = at[x.id];
         if (i == null) {                                // baru
           at[x.id] = lines.length; lines.push(x.line); changed = true; n++;
-          const nd = nada_(x.r[8]);   // Telegram: hanya tidak sopan / kasar (balas asal cukup difilter di halaman Search)
+          const nd = nada_(x.r[8], x.r[5], x.r[9]);   // Telegram: hanya tidak sopan / kasar (balas asal cukup difilter di halaman Search)
           if (nd) flagged.push({ ts: x.ts, cs: x.cs, member: safe_(x.r[5], 60), web: safe_(x.r[6], 40), sesi: safe_(x.r[2], 20),
             isi: String(x.r[8] || '').slice(0, 300), tanya: '', nd, as: '' });
         } else if (lines[i].split('\t')[4] === TEMAN && x.cs !== TEMAN) {   // "Teman lain" -> nama asli
@@ -330,7 +353,7 @@ function cari(k, tanggal, member, web, hanyaKetus, kata, hanyaAsal) {
       const c = l.split('\t');
       if (m && String(c[5]).toLowerCase().indexOf(m) < 0) continue;
       if (w && String(c[6]).toLowerCase().indexOf(w) < 0) continue;
-      const isi = dec_(c[8]), nd = nada_(isi);
+      const isi = dec_(c[8]), nd = nada_(isi, c[5], dec_(c[9]));
       if (hanyaKetus && !nd) continue;
       if (q && isi.toLowerCase().indexOf(q) < 0) continue;
       const ai = AI[c[1]] || '', tanya = dec_(c[9]), rr = cocok_(tanya, isi);
@@ -517,7 +540,7 @@ function rekapHarian(tanggal) {
         const x = l.split('\t'), k = x[4] + ' · ' + x[6];
         const o = per[k] = per[k] || { n: 0, kasar: 0, sopan: 0, asal: 0 };
         o.n++; total++;
-        const nd = nada_(dec_(x[8]));
+        const nd = nada_(dec_(x[8]), x[5], dec_(x[9]));
         if (nd) { bad++; if (/^kasar/.test(nd)) o.kasar++; else o.sopan++; }
       }
     }
@@ -595,7 +618,7 @@ function bersihkan() {
         if (!l) continue;
         const c = l.split('\t');
         const q = (s) => '"' + String(s == null ? '' : s).replace(/"/g, '""') + '"';
-        lines.push([d, Utilities.formatDate(new Date(+c[0]), TZ, 'HH:mm:ss'), c[4], c[5], c[6], dec_(c[9]), dec_(c[8]), nada_(dec_(c[8])),
+        lines.push([d, Utilities.formatDate(new Date(+c[0]), TZ, 'HH:mm:ss'), c[4], c[5], c[6], dec_(c[9]), dec_(c[8]), nada_(dec_(c[8]), c[5], dec_(c[9])),
           (AI[c[1]] || '').replace('|', ': '), cocok_(dec_(c[9]), dec_(c[8])).replace('|', ': '), c[2], c[1], c[7]].map(q).join(';'));
       }
     }
