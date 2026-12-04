@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CS Inbox Helper + Sapaan + Auto Reply (LiveChat & Text)
 // @namespace    botmega-cs
-// @version      2.10.0
+// @version      2.11.0
 // @description  Tandai chat belum dibalas (biru/merah), jumlah Waiting, urut chat transfer, tutup chat Archived. + (LiveChat) sapaan otomatis pagi/siang/sore/malam ke chat baru & chat transfer ("Transferred - by ..."). + Cek withdraw ke panel + auto balas #dc/#wal + tombol Cek WD di header chat (jalur Bridge / 1 Profil, semua di belakang layar). + Tombol Cek TO (sisa Target TO + Promotion Turnover, gambar bisa di-copy). + Tombol Update tanpa refresh. + (LiveChat) catat nama CS yang membalas (disimpan lokal, disetor berkala ke Google Drive, double-click pesan agent = "Dibalas oleh"). + (LiveChat) 📤 Export arsip chat ke Excel, dinilai pakai aturan Kode.gs (kasar / tidak sopan / balas asal).
 // @match        https://my.livechatinc.com/*
 // @match        https://*.text.com/app/*
@@ -557,7 +557,8 @@ https://webaman.com/mega288`
     };
   }
 
-  const SAPA = SITE === 'lc' ? initSapaan() : null;
+  // 2.11.0: Text (text.com) = LiveChat versi baru, koneksinya sama (/v3.5/agent/rtm/ws) -> fitur LiveChat ikut jalan di Text
+  const SAPA = SITE === 'lc' || SITE === 'text' ? initSapaan() : null;
 
   // #####################################################################
   // BAGIAN C: AUTO REPLY (hanya LiveChat) - dari "LiveChat Auto Reply dari Archive" 4.3-lc
@@ -1078,6 +1079,8 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
       + 'd="M12 3v3M7 6h10a3 3 0 0 1 3 3v6a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3V9a3 3 0 0 1 3-3zM9 11v1M15 11v1M10 15h4"/></svg>';
     function navInject() {
       if (nav && nav.isConnected) return;
+      const tx = document.querySelector('a[data-testid="settings-nav-item"]');
+      if (SITE === 'text') { if (tx) navInjectText(tx); return; }
       const a = document.querySelector('li#Billing a, a[aria-label="Billing"]');
       const inner = a && a.closest('li');
       if (!inner) return;
@@ -1098,6 +1101,27 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
       (wrap || nav).appendChild(btn);
       if (wrap) nav.appendChild(wrap);
       holder.parentElement.insertBefore(nav, holder);
+      updateNav();
+    }
+    // 2.11.0: sidebar Text: div.navigation-item > div.trigger > a  (+ span label) -> tombol 🤖 ditaruh di atas Settings
+    function navInjectText(a) {
+      const trig = a.parentElement, item = trig && trig.parentElement;
+      if (!item || !item.parentElement) return;
+      nav = item.cloneNode(false);
+      nav.id = 'csw-ar-nav';
+      const t = trig.cloneNode(false);
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = a.className;
+      btn.setAttribute('aria-label', 'Auto Reply');
+      btn.title = 'Auto Reply (setelan & isi balasan)';
+      btn.innerHTML = `<span class="${(a.firstElementChild && a.firstElementChild.className) || ''}">${NAV_SVG}</span><i class="csw-ar-led"></i>`;
+      btn.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); showPanel(!(S.panelOpen && (pip || panel?.style.display !== 'none'))); });
+      t.appendChild(btn);
+      nav.appendChild(t);
+      const lab = [...item.children].find((c) => c !== trig && c.tagName === 'SPAN');
+      if (lab) { const l = lab.cloneNode(false); l.textContent = 'Bot'; nav.appendChild(l); }
+      item.parentElement.insertBefore(nav, item);
       updateNav();
     }
     function updateNav() {
@@ -1143,7 +1167,7 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
     };
   }
 
-  const AR = SITE === 'lc' ? initAutoReply() : null;
+  const AR = SITE === 'lc' || SITE === 'text' ? initAutoReply() : null;
 
   // #####################################################################
   // 2.0.0 JALUR CEK WD: "bridge" = lewat bridge.py (LiveChat & panel UG beda profil/komputer)
@@ -1635,7 +1659,11 @@ Terima kasih atas pengertian dan kesabarannya, bossku ❤️`;
     // ---------- 1.9.0: tombol Cek WD di header chat (samping nama customer) ----------
     // klik -> username dikirim ke panel UG -> hasil (pending / success / reject + note) tampil di sampingnya
     const cekRes = new Map();   // chat_id -> { html, title } hasil terakhir (balik lagi pas chat dibuka ulang)
-    const chatIdNow = () => (location.pathname.match(/\/chats\/([^/?#]+)/) || [])[1] || '';
+    // 2.11.0: Text -> /app/inbox/chats/all/<chatId>/<threadId> (folder "all" dll dilewati)
+    const chatIdNow = () => (location.pathname.match(/\/chats\/(?:[a-z_-]+\/)*([A-Z0-9]{6,})/) || [])[1] || '';
+    // judul chat (nama member) tempat tombol Cek WD / Cek TO: LiveChat h4 di feed, Text h5 di header chat
+    const chatTitle = () => document.querySelector('[data-testid="feed-container"] h4')
+      || [...document.querySelectorAll('h5')].find((h) => h.parentElement && h.parentElement.querySelector('[data-testid="chat-header-actions"]'));
     const escH = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
     function wdLabel(r) {
       if (r.error) return { html: `<span style="color:#ff6b6b">⚠️ ${escH(r.error)}</span>`, title: '' };
@@ -1670,7 +1698,7 @@ Terima kasih atas pengertian dan kesabarannya, bossku ❤️`;
       if (chatId === chatIdNow() && cekEl) { const o = cekEl.querySelector('.res'); o.innerHTML = html; o.title = title; }
     }
     function cekInject() {
-      const h = document.querySelector('[data-testid="feed-container"] h4');
+      const h = chatTitle();
       if (!h) return;
       // nama aslinya melebar penuh -> dibikin selebar teksnya biar tombol nempel di samping nama
       if (h.style.width !== 'auto') { h.style.width = 'auto'; h.style.flex = '0 1 auto'; }
@@ -1708,7 +1736,7 @@ Terima kasih atas pengertian dan kesabarannya, bossku ❤️`;
     setInterval(() => { try { cekInject(); } catch (e) { /* */ } }, 700);
     onStop(() => {
       if (cekEl) cekEl.remove();
-      const h = document.querySelector('[data-testid="feed-container"] h4');
+      const h = chatTitle();
       if (h) { h.style.removeProperty('width'); h.style.removeProperty('flex'); }
     });
 
@@ -1880,7 +1908,7 @@ Terima kasih atas pengertian dan kesabarannya, bossku ❤️`;
     return {};
   }
 
-  const WDX = SITE === 'lc' ? initWD() : null;
+  const WDX = SITE === 'lc' || SITE === 'text' ? initWD() : null;
 
   // #####################################################################
   // BAGIAN E: PANEL UG - 2.4.0: semua jalur cek di belakang layar, halaman panel cuma nyatet alamatnya
@@ -2518,7 +2546,7 @@ Terima kasih atas pengertian dan kesabarannya, bossku ❤️`;
     setInterval(() => { const el = document.querySelector('#ar-exp'); if (el && !el.dataset.exp) { el.dataset.exp = '1'; mount(el); } }, 1000);
     return { mount };
   }
-  const EXP = SITE === 'lc' ? initExport() : null;
+  const EXP = SITE === 'lc' || SITE === 'text' ? initExport() : null;
 
   // #####################################################################
   // BAGIAN B: CS INBOX HELPER (LiveChat & Text)

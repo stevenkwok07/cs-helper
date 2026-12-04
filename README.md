@@ -8,6 +8,8 @@ Tampermonkey userscript: CS Inbox Helper + Sapaan + Auto Reply (LiveChat & Text)
 
 **📤 Export arsip → Excel (v2.9.0):** panel 🤖 → buka "📤 Export arsip chat → Excel", isi tanggal Dari / s/d, klik Export. Arsip ditarik lewat login LiveChat di tab itu, tiap balasan agent dinilai pakai aturan `apps-script/Kode.gs` (kasar / tidak sopan / balas asal), hasilnya file .xlsx (Ringkasan, Kalimat unik, Ditandai, opsional Semua balasan). Kata tambahan dari "Atur kata" ikut dipakai kalau Kode.gs sudah v3.1. Kalau aturan di Kode.gs diubah, samakan juga salinannya di BAGIAN G `cs-helper.user.js`. **v2.10.0:** hasil tarikan disimpan per hari di browser (IndexedDB): tab hang / refresh / update → klik Export lagi, lanjut dari hari terakhir; "💾 Download dari simpanan" = nilai ulang + Excel tanpa tarik ulang; 🗑 = hapus simpanan. ID member, nomor & nama rekening tidak ikut dinilai (Kode.gs v3.2 `bersih_`).
 
+**Text (v2.11.0):** sapaan, auto reply + panel 🤖 (tombol "Bot" di atas Settings), cek WD / #dc / #wal + tombol Cek WD / Cek TO di header chat, dan Export arsip sekarang jalan juga di text.com (koneksinya sama dengan LiveChat). Catat nama CS ("Dibalas oleh") masih khusus LiveChat.
+
 **Apps Script (catatan nama CS):** `apps-script/Kode.gs` → salin seluruh isinya ke Kode.gs di Apps Script, lalu Terapkan > Kelola deployment > Edit > Versi baru > Terapkan.
 
 ---
