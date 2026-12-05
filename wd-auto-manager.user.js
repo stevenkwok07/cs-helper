@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.67.0
-// @description  Dashboard auto confirm / reject WD per gateway (jenis bank / e-wallet dibaca dari BO per web) & nominal + Refund Bridge + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + NEW MEMBER (WD pertama / "First Time" di BO) bisa ON / OFF: OFF = nggak di-auto confirm / auto reject, dibiarkan pending + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal) + Balance Mutation Report qrishoki (Settlement hari ini, Gross / Nett bisa di-copy) + Selisih Deposit (qrishoki Success per paid date vs BO Transaction New Record Credit Confirm, keluarin ID + nominal + TID yang selisih) + Selisih Withdraw (qrishoki Withdraw Report Success, Total Amount vs BO Debit Confirm yang diproses Payment Gateway) + Cek Buku (COIN buku per tanggal = rumus COIN HISTORY!A3 s/d tanggal itu vs saldo akhir Coin Log 01:00:00 – 00:59:59 besoknya, cek utama + Google Sheet semua tab & semua baris (kecuali tab di-lock) vs BO Transaction Summary per fund method + Withdraw (WD yang di-confirm lalu di-adjust balik nggak dihitung selisih) + Promotion + Rebate, Credit Log ber-ID vs UP / CUT CREDIT, cek ID + nominal kalau nggak pas) + Coin Log (BO Credit Logs per hari 01:00:00 – 00:59:59 besoknya, download Excel + salin saldo akhir). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO + Sesi qrishoki tempel (qrishoki login di profile Chrome lain, tanpa bridge) + Login qrishoki khusus menu Settlement per web (ikut Refund / Chrome ini / Profile lain)
+// @version      2.68.0
+// @description  Dashboard auto confirm / reject WD per gateway (jenis bank / e-wallet dibaca dari BO per web) & nominal + Refund Bridge (mode Tab qrishoki: tab mati / ketiduran -> otomatis ambil langsung pakai login qrishoki Chrome ini) + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + NEW MEMBER (WD pertama / "First Time" di BO) bisa ON / OFF: OFF = nggak di-auto confirm / auto reject, dibiarkan pending + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal) + Balance Mutation Report qrishoki (Settlement hari ini, Gross / Nett bisa di-copy) + Selisih Deposit (qrishoki Success per paid date vs BO Transaction New Record Credit Confirm, keluarin ID + nominal + TID yang selisih) + Selisih Withdraw (qrishoki Withdraw Report Success, Total Amount vs BO Debit Confirm yang diproses Payment Gateway) + Cek Buku (COIN buku per tanggal = rumus COIN HISTORY!A3 s/d tanggal itu vs saldo akhir Coin Log 01:00:00 – 00:59:59 besoknya, cek utama + Google Sheet semua tab & semua baris (kecuali tab di-lock) vs BO Transaction Summary per fund method + Withdraw (WD yang di-confirm lalu di-adjust balik nggak dihitung selisih) + Promotion + Rebate, Credit Log ber-ID vs UP / CUT CREDIT, cek ID + nominal kalau nggak pas) + Coin Log (BO Credit Logs per hari 01:00:00 – 00:59:59 besoknya, download Excel + salin saldo akhir). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO + Sesi qrishoki tempel (qrishoki login di profile Chrome lain, tanpa bridge) + Login qrishoki khusus menu Settlement per web (ikut Refund / Chrome ini / Profile lain)
 // @author       You
 // @include      *instant_transaction*
 // @include      *instanttransaction*
@@ -850,6 +850,29 @@ function cekFeed(){
   if(f.err && Date.now()-(f.full||0)>60000) throw new Error('tab qrishoki: '+f.err);
   return f;
 }
+// v2.68.0: CADANGAN mode Tab qrishoki. Tab qrishoki sering dimatiin Chrome (Memory Saver / ketiduran di belakang)
+// -> selama feed-nya basi, tab BO ngambil data qrishoki sendiri (mesin yang sama dengan mode "Qrishoki langsung").
+// Begitu tab qrishoki nulis data lagi, balik pakai tab.
+let tabCadangan = false;
+async function ambilLangsungQH(){
+  if(!MQ.tFull || Date.now()-MQ.tFull>QH_FULL_MS) await MQ.full();
+  else if(MQ.umur()>2000) await MQ.fast();
+  const e=MQ.err(); if(e) throw new Error(e);
+  // belum pernah narik lengkap / data udah basi -> JANGAN dianggap "nggak ada refund" (bisa ke-confirm padahal refund)
+  if(!MQ.tFull) throw new Error('lagi ngambil data qrishoki pertama kali');
+  if(MQ.errFull) throw new Error('tarik lengkap qrishoki gagal: '+MQ.errFull);
+  if(MQ.umur()>QH_FEED_BASI) throw new Error('data qrishoki basi');
+  return {refunds:MQ.refunds(), stat:MQ.stat(), err:MQ.errFull||''};
+}
+async function cadanganTab(errTab){
+  try{
+    const d=await ambilLangsungQH();
+    if(!tabCadangan) log('info','Tab qrishoki mati / ketiduran → refund diambil langsung','pakai login qrishoki Chrome ini sampai tab qrishoki jalan lagi');
+    tabCadangan=true;
+    return d;
+  }catch(e){ throw new Error(errTab+' · ambil langsung juga gagal: '+(e.message||'error')+' (login qrishoki di Chrome ini)'); }
+}
+function tabHidup(){ if(tabCadangan){ tabCadangan=false; log('info','Tab qrishoki jalan lagi → refund dari tab qrishoki'); } }
 async function refundBridge(){
   const r=await fetch(BRIDGE+'/refunds',{headers:{'X-WD-Token':BRIDGE_TOKEN}, cache:'no-store'});
   if(!r.ok) throw new Error('Bridge HTTP '+r.status);
@@ -859,7 +882,10 @@ async function refundBridge(){
 // Daftar refund TERBARU (dipakai cek ulang tepat sebelum reject refund)
 async function fetchRefunds(){
   if(cfg.refundSrc==='bridge') return refundBridge();
-  if(cfg.refundSrc==='tab') return new Set(cekFeed().refunds);
+  if(cfg.refundSrc==='tab'){
+    let f=null; try{ f=cekFeed(); }catch(x){ return (await cadanganTab(x.message)).refunds; }
+    tabHidup(); return new Set(f.refunds);
+  }
   if(!MQ.tFull) await MQ.full();
   else if(MQ.umur()>2000) await MQ.fast();
   return MQ.refunds();
@@ -885,7 +911,11 @@ async function bridgeSync(){
       lastBoSig=sig;
     }
     if(cfg.refundSrc==='bridge'){ REFUND_IDS=await refundBridge(); QH_STAT=new Map(); qhStatErr=''; }
-    else if(cfg.refundSrc==='tab'){ const f=cekFeed(); REFUND_IDS=new Set(f.refunds); QH_STAT=new Map(f.stat); qhStatErr=f.err||''; }
+    else if(cfg.refundSrc==='tab'){
+      let f=null, ex=null; try{ f=cekFeed(); }catch(x){ ex=x; }
+      if(f){ tabHidup(); REFUND_IDS=new Set(f.refunds); QH_STAT=new Map(f.stat); qhStatErr=f.err||''; }
+      else { const d=await cadanganTab(ex.message); REFUND_IDS=d.refunds; QH_STAT=d.stat; qhStatErr=d.err; }
+    }
     else {
       // data udah disiapin terus di belakang (qhLoop) -> nggak nunggu network kalau masih segar (< 3 dtk)
       if(!MQ.tFull) await MQ.full();
@@ -2262,8 +2292,8 @@ function renderRefund(){
   const n=ROWS.filter(r=>r.refund).length, nDblRf=ROWS.filter(r=>r.refund && r.dbl).length;
   $('#w-rf-n').textContent=n;
   $('#w-rf-now').style.display = n ? '' : 'none';
-  const umurQH = cfg.refundSrc==='tab' ? ((bacaFeed()||{}).t ? Date.now()-bacaFeed().t : null) : MQ.umur();
-  const src = cfg.refundSrc==='bridge' ? 'bridge' : (cfg.refundSrc==='tab' ? 'tab qrishoki' : qhSesi() ? 'qrishoki · sesi tempel' : 'qrishoki')+' (kemarin–hari ini WIB'+(umurQH!=null && umurQH<6e4 ? ' · update '+Math.round(umurQH/1000)+' dtk lalu' : '')+')';
+  const umurQH = cfg.refundSrc==='tab' && !tabCadangan ? ((bacaFeed()||{}).t ? Date.now()-bacaFeed().t : null) : MQ.umur();
+  const src = cfg.refundSrc==='bridge' ? 'bridge' : (cfg.refundSrc==='tab' ? (tabCadangan ? 'qrishoki langsung (tab qrishoki mati, cadangan otomatis)' : 'tab qrishoki') : qhSesi() ? 'qrishoki · sesi tempel' : 'qrishoki')+' (kemarin–hari ini WIB'+(umurQH!=null && umurQH<6e4 ? ' · update '+Math.round(umurQH/1000)+' dtk lalu' : '')+')';
   $('#w-rf-info').innerHTML = !cfg.refundOn ? 'Cek refund dimatikan — double confirm nggak bisa dicek refund'
     : bridgeErr ? `<span style="color:#f87171">${esc(namaSrc())} error: ${esc(bridgeErr)} — ${esc(saranSrc())}</span>`
     : `${REFUND_IDS.size} ID refund di ${src} · <b style="color:#fca5a5">${n}</b> cocok di tabel BO`+(nDblRf?` (${nDblRf} double confirm)`:'');
@@ -6791,7 +6821,13 @@ const qhLoop=setInterval(async ()=>{
   if(cfg.refundSrc==='tab'){
     let f=null, e='';
     try{ f=cekFeed(); }catch(x){ e=x.message; }
-    if(e){ if(bridgeErr!==e){ if(!bridgeErr) log('err',namaSrc()+' error', e); bridgeErr=e; REFUND_IDS=new Set(); renderPending(); renderRefund(); } return; }
+    if(e){
+      // v2.68.0: tab qrishoki mati -> ambil langsung dulu
+      let d=null; try{ d=await cadanganTab(e); }catch(x){ e=x.message; }
+      if(d){ if(bridgeErr){ log('info',namaSrc()+' tersambung lagi'); bridgeErr=''; } feedSig=''; qhMasuk(d.refunds, d.stat, d.err); renderRefund(); return; }
+      if(bridgeErr!==e){ if(!bridgeErr) log('err',namaSrc()+' error', e); bridgeErr=e; REFUND_IDS=new Set(); renderPending(); renderRefund(); } return;
+    }
+    tabHidup();
     if(bridgeErr){ log('info',namaSrc()+' tersambung lagi'); bridgeErr=''; }
     if(String(f.t)===feedSig) return;
     feedSig=String(f.t);
@@ -6815,7 +6851,7 @@ const qhLoop=setInterval(async ()=>{
 let feedLst=null;
 try{ if(typeof GM_addValueChangeListener==='function') feedLst=GM_addValueChangeListener(K_FEED, (k,o,f,remote)=>{
   if(appStop || cfg.refundSrc!=='tab' || !f || !f.t || String(f.t)===feedSig) return;
-  feedSig=String(f.t); if(bridgeErr){ log('info',namaSrc()+' tersambung lagi'); bridgeErr=''; }
+  feedSig=String(f.t); tabHidup(); if(bridgeErr){ log('info',namaSrc()+' tersambung lagi'); bridgeErr=''; }
   qhMasuk(new Set(f.refunds), new Map(f.stat), f.err);
 }); }catch(e){}
 function mulai(){
