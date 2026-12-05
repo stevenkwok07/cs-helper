@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.72.1
+// @version      2.72.2
 // @description  Dashboard auto confirm / reject WD per gateway (jenis bank / e-wallet dibaca dari BO per web) & nominal + Refund Bridge (mode Tab qrishoki: tab mati / ketiduran -> otomatis ambil langsung pakai login qrishoki Chrome ini) + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + NEW MEMBER (WD pertama / "First Time" di BO) bisa ON / OFF: OFF = nggak di-auto confirm / auto reject, dibiarkan pending + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal) + Balance Mutation Report qrishoki (Settlement hari ini, Gross / Nett bisa di-copy) + Selisih Deposit (qrishoki Success per paid date vs BO Transaction New Record Credit Confirm, keluarin ID + nominal + TID yang selisih) + Selisih Withdraw (qrishoki Withdraw Report Success, Total Amount vs BO Debit Confirm yang diproses Payment Gateway) + Cek Buku (COIN buku per tanggal = rumus COIN HISTORY!A3 s/d tanggal itu vs saldo akhir Coin Log 01:00:00 – 00:59:59 besoknya, cek utama + Google Sheet semua tab & semua baris (kecuali tab di-lock) vs BO Transaction Summary per fund method + Withdraw (WD yang di-confirm lalu di-adjust balik nggak dihitung selisih) + Promotion + Rebate, Credit Log ber-ID vs UP / CUT CREDIT, cek ID + nominal kalau nggak pas) + Coin Log (BO Credit Logs per hari 01:00:00 – 00:59:59 besoknya, download Excel + salin saldo akhir). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO + Sesi qrishoki tempel (qrishoki login di profile Chrome lain, tanpa bridge) + Login qrishoki khusus menu Settlement per web (ikut Refund / Chrome ini / Profile lain)
 // @author       You
 // @include      *instant_transaction*
@@ -5128,7 +5128,18 @@ function bkPasangAdj(upcut, cl, adjNR){
     const i = sisa.findIndex(y => Math.abs(y.amt) === amt && Math.sign(y.amt) === arah && low(y.user) && low(y.user) === low(a.user));
     if(i >= 0){ sisa.splice(i, 1); cocok++; if(a.tid) tidNR.add(a.tid); }
   }
+  // v2.72.2: 1 baris buku = gabungan beberapa Manual Adjustment 1 user (mis. hamilili tarik 121.500 − kembalikan 2.500 = UP 119.000)
+  for(const y of sisa.slice()){
+    if(!low(y.user)) continue;
+    const L = (adjNR || []).filter(a => low(a.user) === low(y.user) && !(a.tid && tidNR.has(a.tid))).map(a => ({a, nilai:(a.debit || 0) - (a.credit || 0)}));
+    if(L.length < 2) continue;
+    const pas = bkSubset(L, y.amt);
+    if(!pas || !pas.length) continue;
+    sisa.splice(sisa.indexOf(y), 1); cocok++; pas.forEach(k => { if(k.a.tid) tidNR.add(k.a.tid); });
+  }
+  const userTid = {}; (adjNR || []).forEach(a => { if(a.tid) userTid[a.tid] = a.user; });
   for(const x of cl.filter(y => BK_CL_ADJ.test(y.tipe) && !tidNR.has(y.tid))){
+    if(!x.user && userTid[x.tid]) x.user = userTid[x.tid];   // Credit Log nggak ada username -> ambil dari Transaction New Record
     let i = sisa.findIndex(y => Math.abs(y.amt) === x.amt && low(y.user) && low(y.user) === low(x.tid));
     if(i < 0 && !/^withdraw$/i.test(x.tipe)) i = sisa.findIndex(y => Math.abs(y.amt) === x.amt);
     if(i >= 0){ sisa.splice(i, 1); cocok++; } else if(!/^withdraw$/i.test(x.tipe)) boSaja.push(x);   // WD biasa dicek di kartu Withdraw
@@ -5922,7 +5933,7 @@ function bkRender(){
   if(r.coinH && (!r.coinH.pas || (cb && cb.log && !cb.pas))){
     const pas = r.coin ? bkPasangAdj(r.coinH.upcut, r.wdAdj ? r.coin.cl.filter(y => !r.wdAdj.tid.has(y.tid)) : r.coin.cl, r.wdAdj ? (r.wdAdj.adj || []).filter(y => !r.wdAdj.tid.has(y.tid)) : null) : null;
     (pas ? pas.bukuSaja : r.coinH.upcut).forEach(y => baris.push(['COIN', '<span class="k" style="color:#f87171">UP / CUT CREDIT buku</span><br><small style="color:#9a96c0">' + (pas ? 'nggak ada Adjustment / WD manual di BO' : 'cek: ada di BO (Adjustment) nggak?') + '</small>', y.user, Math.abs(y.amt), `${slEsc(y.tab)} baris ${y.row} · ${y.amt < 0 ? 'CUT (−)' : 'UP (+)'}`, '', y.teks]));
-    if(pas) pas.boSaja.forEach(y => baris.push(['COIN', `<span class="k" style="color:#fbbf24">Ada di BO · buku nggak</span><br><small style="color:#9a96c0">Credit Log ${slEsc(y.tipe)} · ${y.arah} · belum dicatat di UP / CUT CREDIT</small>`, y.tid, y.amt, slEsc(y.t), '', 'oleh ' + y.by]));
+    if(pas) pas.boSaja.forEach(y => baris.push(['COIN', `<span class="k" style="color:#fbbf24">Ada di BO · buku nggak</span><br><small style="color:#9a96c0">Credit Log ${slEsc(y.tipe)} · ${y.arah} · belum dicatat di UP / CUT CREDIT</small>`, y.user || y.tid, y.amt, 'TID ' + slEsc(y.tid) + ' · ' + slEsc(y.t), '', 'oleh ' + y.by]));
     if(pas && pas.cocok) out += `<div class="hint" style="margin:10px 0 0">✓ ${pas.cocok} UP / CUT CREDIT buku cocok sama Manual Adjustment (Transaction New Record) / Credit Log (ID / nominal) — nggak masuk tabel.</div>`;
   }
   if(r.coin) r.coin.aneh.forEach(y => baris.push(['COIN', `<span class="k" style="color:#fbbf24">Credit Log tipe nggak dikenal</span><br><small style="color:#9a96c0">${slEsc(y.tipe)} · ${y.arah}</small>`, '', y.amt, 'ID ' + slEsc(y.tid) + ' · ' + slEsc(y.t), '', 'oleh ' + y.by]));
