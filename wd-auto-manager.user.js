@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.75.4
+// @version      2.75.5
 // @description  Dashboard auto confirm / reject WD per gateway (jenis bank / e-wallet dibaca dari BO per web) & nominal + Refund Bridge (mode Tab qrishoki: tab mati / ketiduran -> otomatis ambil langsung pakai login qrishoki Chrome ini) + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + NEW MEMBER (WD pertama / "First Time" di BO) bisa ON / OFF: OFF = nggak di-auto confirm / auto reject, dibiarkan pending + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal) + Balance Mutation Report qrishoki (Settlement hari ini, Gross / Nett bisa di-copy) + Selisih Deposit (qrishoki Success per paid date vs BO Transaction New Record Credit Confirm, keluarin ID + nominal + TID yang selisih) + Selisih Withdraw (qrishoki Withdraw Report Success, Total Amount vs BO Debit Confirm yang diproses Payment Gateway) + Cek Buku (COIN buku per tanggal = rumus COIN HISTORY!A3 s/d tanggal itu vs saldo akhir Coin Log 01:00:00 – 00:59:59 besoknya, cek utama + Google Sheet semua tab & semua baris (kecuali tab di-lock) vs BO Transaction Summary per fund method + Withdraw (WD yang di-confirm lalu di-adjust balik nggak dihitung selisih) + Promotion + Rebate, Credit Log ber-ID vs UP / CUT CREDIT, cek ID + nominal kalau nggak pas) + Coin Log (BO Credit Logs per hari 01:00:00 – 00:59:59 besoknya, download Excel + salin saldo akhir). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO + Sesi qrishoki tempel (qrishoki login di profile Chrome lain, tanpa bridge) + Login qrishoki khusus menu Settlement per web (ikut Refund / Chrome ini / Profile lain)
 // @author       You
 // @include      *instant_transaction*
@@ -6205,8 +6205,13 @@ async function bkHitung(){
       // v2.75.4: top up asli di Coin Log (saldo loncat tanpa baris) vs top up note E1 tgl ini · baris Credit Log tanpa TID
       const sl = r.cb.log || {}, kb = r.cb.buku || {};
       if(sl.lompat){
-        const tLog = sl.lompat.reduce((t, x) => t + x.amt, 0), dT = Math.round((kb.topupHari || 0) - tLog);
-        if(Math.abs(dT) > BK_TOL) rinci.push({user:'(top up)', amt:dT, tid:'', ket:`top up note ${kb.awalRef || 'E1'} tgl ini Rp ${stRp(kb.topupHari || 0)} vs saldo Coin Log loncat Rp ${stRp(Math.round(tLog))}` + (sl.lompat.length ? ': ' + sl.lompat.slice(0, 8).map(x => x.t.slice(11) + ' ' + (x.amt < 0 ? '−' : '+') + stRp(Math.round(Math.abs(x.amt)))).join(' · ') : '')});
+        // trx di detik yang sama sering urutannya kebalik di Coin Log -> saldo loncat +X lalu −X, saling nutup: dibuang
+        const L = sl.lompat.slice();
+        for(let i = 0; i < L.length - 1; i++) if(Math.abs(L[i].amt + L[i + 1].amt) < 1){ L.splice(i, 2); i = Math.max(-1, i - 2); }
+        const ujung = L.filter(x => x.t === sl.tAkhir), naik = L.filter(x => x.t !== sl.tAkhir);
+        const tTop = naik.reduce((t, x) => t + x.amt, 0), dT = Math.round((kb.topupHari || 0) - tTop);
+        if(Math.abs(dT) > BK_TOL) rinci.push({user:'(top up)', amt:dT, tid:'', ket:`top up note ${kb.awalRef || 'E1'} tgl ini Rp ${stRp(kb.topupHari || 0)} vs top up masuk Coin Log Rp ${stRp(Math.round(tTop))}` + (naik.length ? ': ' + naik.slice(0, 8).map(x => x.t.slice(11) + ' ' + (x.amt < 0 ? '−' : '+') + stRp(Math.round(Math.abs(x.amt)))).join(' · ') : '')});
+        ujung.forEach(x => rinci.push({user:'(urutan Coin Log)', amt:-Math.round(x.amt), tid:'', ket:`saldo akhir Coin Log diambil dari baris ${x.t.slice(11)}, tapi baris itu urutannya kebalik sama trx lain di detik yang sama → saldo akhir kebaca ${x.amt > 0 ? 'lebih' : 'kurang'} ${stRp(Math.round(Math.abs(x.amt)))}. Bukan selisih beneran.`}));
       }
       (sl.tanpaId || []).forEach(x => rinci.push({user:'(Coin Log tanpa TID)', amt:Math.round(x.deb - x.kre), tid:'', ket:`${x.tipe || '-'} · ${x.deb ? 'Debit ' + stRp(x.deb) : 'Credit ' + stRp(x.kre)} · ${x.t} · oleh ${x.by || '-'} — nggak ada di BO, cek ada di buku nggak`}));
       // selisih buku vs BO (Coin harian kumulatif s/d tgl ini) yang bukan WD nyebrang di atas
