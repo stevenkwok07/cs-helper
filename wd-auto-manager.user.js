@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.68.0
+// @version      2.69.0
 // @description  Dashboard auto confirm / reject WD per gateway (jenis bank / e-wallet dibaca dari BO per web) & nominal + Refund Bridge (mode Tab qrishoki: tab mati / ketiduran -> otomatis ambil langsung pakai login qrishoki Chrome ini) + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + NEW MEMBER (WD pertama / "First Time" di BO) bisa ON / OFF: OFF = nggak di-auto confirm / auto reject, dibiarkan pending + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal) + Balance Mutation Report qrishoki (Settlement hari ini, Gross / Nett bisa di-copy) + Selisih Deposit (qrishoki Success per paid date vs BO Transaction New Record Credit Confirm, keluarin ID + nominal + TID yang selisih) + Selisih Withdraw (qrishoki Withdraw Report Success, Total Amount vs BO Debit Confirm yang diproses Payment Gateway) + Cek Buku (COIN buku per tanggal = rumus COIN HISTORY!A3 s/d tanggal itu vs saldo akhir Coin Log 01:00:00 – 00:59:59 besoknya, cek utama + Google Sheet semua tab & semua baris (kecuali tab di-lock) vs BO Transaction Summary per fund method + Withdraw (WD yang di-confirm lalu di-adjust balik nggak dihitung selisih) + Promotion + Rebate, Credit Log ber-ID vs UP / CUT CREDIT, cek ID + nominal kalau nggak pas) + Coin Log (BO Credit Logs per hari 01:00:00 – 00:59:59 besoknya, download Excel + salin saldo akhir). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO + Sesi qrishoki tempel (qrishoki login di profile Chrome lain, tanpa bridge) + Login qrishoki khusus menu Settlement per web (ikut Refund / Chrome ini / Profile lain)
 // @author       You
 // @include      *instant_transaction*
@@ -55,6 +55,7 @@ const QH_HOST = 'https://linkpembayaran.online';
 const QH_API = QH_HOST + '/api/employee/reports/withdraws';
 const QH_LIMIT = 100, QH_MAX_PAGE = 20, QH_FULL_MS = 30000, QH_FEED_BASI = 12000;
 const QH_STAT_LIST = ['Pending','Waiting','Scheduled','Draft','Pre-Processing','Processing'];
+const K_PING = 'wdm_qh_ping';   // v2.69.0: tab BO nyolek tab qrishoki tiap detik (anti throttle tab belakang)
 const K_FEED = 'wdm_qh_feed', K_BOSTAT = 'wdm_bo_stat', K_BOREQ = 'wdm_bo_req', K_BOHOSTS = 'wdm_bo_hosts';
 // v2.31.0: beberapa BO kebuka barengan (UG + GIGA) -> status BO disimpan per BO (K_BOSTAT@host), daftar BO di K_BOHOSTS
 function bacaSemuaBO(){
@@ -130,8 +131,12 @@ function workerQH(){
     if(!r.ok) throw new Error('qrishoki HTTP ' + r.status);
     return r.json();
   });
-  let badge = null;
+  let badge = null, lagiTick = false, tTick = 0;
   const tick = async () => {
+    if(lagiTick) return; lagiTick = true; tTick = Date.now();
+    try{ await tickIsi(); } finally { lagiTick = false; }
+  };
+  const tickIsi = async () => {
     // tab BO lagi pakai sumber lain (bukan 'tab') -> nggak usah narik data qrishoki tiap detik, cukup badge status BO
     const bo = bacaSemuaBO();
     const pakaiFeed = !(bo && bo.mode && bo.mode !== 'tab' && Date.now() - bo.t < 15000);
@@ -303,10 +308,14 @@ tr.wdm-bahaya > td{background:#fee2e2 !important}`;
 
   tick();
   const iv = setInterval(tick, 1000);
+  // v2.69.0: Chrome cuma bangunin timer tab BELAKANG 1x / menit -> feed refund putus ~45 dtk tiap menit.
+  // Tab BO (kelihatan, nggak di-throttle) nulis K_PING tiap detik; listener ini bukan timer jadi tetap jalan di tab belakang.
+  let pingLst = null;
+  try{ if(typeof GM_addValueChangeListener === 'function') pingLst = GM_addValueChangeListener(K_PING, (k, o, n, remote) => { if(remote && Date.now() - tTick > 800) tick(); }); }catch(e){}
   // v2.40.0: panel Settlement berjalan pindah ke dashboard WD Manager di tab BO (nggak ditampilin di tab qrishoki lagi)
   const ivSb = 0; void sbTick;
   // v2.33.0: bisa dicopot (ganti versi tanpa reload)
-  return { stop(){ clearInterval(iv); clearInterval(ivSb); try{ badge && badge.remove(); }catch(e){} try{ sbEl && sbEl.remove(); }catch(e){} try{ css.remove(); }catch(e){} } };
+  return { stop(){ clearInterval(iv); clearInterval(ivSb); try{ if(pingLst != null && typeof GM_removeValueChangeListener === 'function') GM_removeValueChangeListener(pingLst); }catch(e){} try{ badge && badge.remove(); }catch(e){} try{ sbEl && sbEl.remove(); }catch(e){} try{ css.remove(); }catch(e){} } };
 }
 
 // ===== UPDATE TANPA REFRESH (v2.22.0) =====
@@ -6819,6 +6828,7 @@ function qhMasuk(refunds, stat, err){
 const qhLoop=setInterval(async ()=>{
   if(appStop || !cfg.refundOn) return;
   if(cfg.refundSrc==='tab'){
+    try{ GM_setValue(K_PING, Date.now()); }catch(x){}   // v2.69.0: colek tab qrishoki
     let f=null, e='';
     try{ f=cekFeed(); }catch(x){ e=x.message; }
     if(e){
