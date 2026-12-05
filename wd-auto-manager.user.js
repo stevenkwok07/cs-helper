@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.75.5
+// @version      2.76.0
 // @description  Dashboard auto confirm / reject WD per gateway (jenis bank / e-wallet dibaca dari BO per web) & nominal + Refund Bridge (mode Tab qrishoki: tab mati / ketiduran -> otomatis ambil langsung pakai login qrishoki Chrome ini) + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + NEW MEMBER (WD pertama / "First Time" di BO) bisa ON / OFF: OFF = nggak di-auto confirm / auto reject, dibiarkan pending + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal) + Balance Mutation Report qrishoki (Settlement hari ini, Gross / Nett bisa di-copy) + Selisih Deposit (qrishoki Success per paid date vs BO Transaction New Record Credit Confirm, keluarin ID + nominal + TID yang selisih) + Selisih Withdraw (qrishoki Withdraw Report Success, Total Amount vs BO Debit Confirm yang diproses Payment Gateway) + Cek Buku (COIN buku per tanggal = rumus COIN HISTORY!A3 s/d tanggal itu vs saldo akhir Coin Log 01:00:00 – 00:59:59 besoknya, cek utama + Google Sheet semua tab & semua baris (kecuali tab di-lock) vs BO Transaction Summary per fund method + Withdraw (WD yang di-confirm lalu di-adjust balik nggak dihitung selisih) + Promotion + Rebate, Credit Log ber-ID vs UP / CUT CREDIT, cek ID + nominal kalau nggak pas) + Coin Log (BO Credit Logs per hari 01:00:00 – 00:59:59 besoknya, download Excel + salin saldo akhir). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO + Sesi qrishoki tempel (qrishoki login di profile Chrome lain, tanpa bridge) + Login qrishoki khusus menu Settlement per web (ikut Refund / Chrome ini / Profile lain)
 // @author       You
 // @include      *instant_transaction*
@@ -464,7 +464,8 @@ const daftarAlasan = () => OPSI_BO;
 const alasanValid = a => !!a && OPSI_BO.some(x=>normTeks(x)===normTeks(a));
 
 // ===== SETTINGS =====
-// mode per gateway: 'confirm' (muncul di Auto Confirm) atau 'reject' (muncul di Blokir / Auto Reject)
+// mode per gateway: 'confirm' (muncul di Auto Confirm), 'reject' (muncul di Blokir / Auto Reject),
+// atau 'biarin' (v2.76.0: nggak di-confirm, nggak di-reject, dibiarkan pending di form)
 const DEF = {
   mode: Object.fromEntries(ALL_OPTS.map(o=>[o.k,'confirm'])),
   autoConfirm: true, autoReject: true,
@@ -486,7 +487,7 @@ function loadCfg(){
     if(s){
       Object.keys(DEF).forEach(k=>{
         if(k==='mode'){
-          if(s.mode) ALL_OPTS.forEach(o=>{ if(s.mode[o.k]==='confirm'||s.mode[o.k]==='reject') cfg.mode[o.k]=s.mode[o.k]; });
+          if(s.mode) ALL_OPTS.forEach(o=>{ if(['confirm','reject','biarin'].includes(s.mode[o.k])) cfg.mode[o.k]=s.mode[o.k]; });
         } else if(s[k]!==undefined && typeof s[k]===typeof DEF[k]) cfg[k]=s[k];
       });
     } else {
@@ -717,6 +718,8 @@ function rencana(r){
   // v2.20.0: baris OREN di BO = udah dikirim ke Payment Gateway & lagi diproses -> jangan disentuh (cuma refund yang boleh reject)
   if(r.bo==='kuning') return {a:'manual', why:'lagi diproses PG (oren di BO)'};
   if(!r.gw) return {a:'manual', why:'gateway tidak dikenal'};
+  // v2.76.0: gateway di-BIARIN -> nggak di-confirm & nggak di-reject, dibiarkan pending (refund tetap di-reject di atas)
+  if(cfg.mode[r.gw]==='biarin') return {a:'manual', why:'gateway di-BIARIN (dibiarkan pending)'};
   if(cfg.mode[r.gw]==='reject'){
     if(!cfg.autoReject) return {a:'manual', why:'auto reject OFF'};
     if(!alasanValid(cfg.remark)) return {a:'manual', why:OPSI_BO.length?'alasan reject nggak ada di BO':'alasan reject belum dimuat dari BO'};
@@ -1522,10 +1525,15 @@ css.textContent = `
 #wdm-root .pnl{border-radius:14px;border:1.5px solid #2a2650;background:#121029;padding:14px}
 #wdm-root .pnl.g{border-color:#22c55e;box-shadow:0 0 16px rgba(34,197,94,.15)}
 #wdm-root .pnl.r{border-color:#ef4444;box-shadow:0 0 16px rgba(239,68,68,.15)}
+#wdm-root .pnl.a{border-color:#f59e0b;box-shadow:0 0 16px rgba(245,158,11,.15)}
+#wdm-root .grid3{grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,.7fr)}
+#wdm-root .gw .gwb{margin-left:auto;padding:1px 7px;border-radius:6px;border:1px solid #f59e0b;background:transparent;color:#fbbf24;font-size:11px;cursor:pointer;line-height:18px}
+#wdm-root .gw .gwb:hover{background:#f59e0b;color:#16110a}
+#wdm-root .gwbox.bi .gw input{accent-color:#f59e0b}
 #wdm-root .ph{display:flex;align-items:center;gap:10px;margin-bottom:10px;padding-bottom:10px;border-bottom:1px solid #24204a;flex-wrap:wrap}
 #wdm-root .ph h3{margin:0;font-size:16px;color:#fff}#wdm-root .ph small{color:#a9a5d1}
 #wdm-root .tag{margin-left:auto;font-size:11px;border-radius:8px;padding:4px 8px;border:1px solid;white-space:nowrap}
-#wdm-root .tag.g{color:#4ade80;border-color:#22c55e}#wdm-root .tag.r{color:#f87171;border-color:#ef4444}
+#wdm-root .tag.g{color:#4ade80;border-color:#22c55e}#wdm-root .tag.r{color:#f87171;border-color:#ef4444}#wdm-root .tag.a{color:#fbbf24;border-color:#f59e0b}
 #wdm-root .cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px}
 #wdm-root .lbl{font-weight:600;margin-bottom:6px;color:#fff}
 #wdm-root .hint{font-size:11px;color:#9a96c0;margin-top:6px}
@@ -1706,6 +1714,7 @@ css.textContent = `
 #wdm-fab .dot.on{background:#22c55e}
 #wdm-toast{position:fixed;right:20px;bottom:20px;z-index:2147483001;background:#1a1640;color:#fff;border:1px solid #6d28d9;border-radius:10px;padding:10px 14px;font:13px "Segoe UI",sans-serif;display:none}
 @media (max-width:1200px){#wdm-root .cards{grid-template-columns:repeat(2,minmax(0,1fr))}#wdm-root .grid2{grid-template-columns:minmax(0,1fr)}}
+@media (min-width:1201px) and (max-width:1500px){#wdm-root .grid2.grid3{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}#wdm-root .grid3 .pnl.a{grid-column:1 / -1}}
 @media (max-width:760px){#wdm-root{grid-template-columns:1fr}#wdm-root .side{display:none}#wdm-root .cols{grid-template-columns:1fr}#wdm-root .am-lab{width:110px}}
 `;
 document.head.appendChild(css);
@@ -1760,11 +1769,11 @@ root.innerHTML=`
       <div class="card c-b"><div class="ic">⛁</div><div class="tx"><div class="t">Total Hari Ini</div><div class="v" id="w-tot">0</div><div class="s"><span style="color:#4ade80">✓ <b id="w-tot-c">0</b> Confirm</span> &nbsp; <span style="color:#f87171">✕ <b id="w-tot-r">0</b> Reject</span></div></div></div>
     </div>
 
-    <div class="grid2">
+    <div class="grid2 grid3">
       <div class="pnl g">
         <div class="ph"><div><h3>Approval Gateway Configuration</h3><small>Konfigurasi otomatis konfirmasi (Auto Confirm) transaksi WD</small></div><span class="tag g">✓ Automatic Approval Criteria</span></div>
         <div class="cols">
-          <div><div class="lbl">Pilih Gateway (Auto Confirm)</div><div class="gwbox" id="w-gw-c"></div><div class="hint">Hilangkan centang = gateway pindah ke Blokir (Auto Reject). <span id="w-gw-src"></span></div></div>
+          <div><div class="lbl">Pilih Gateway (Auto Confirm)</div><div class="gwbox" id="w-gw-c"></div><div class="hint">Hilangkan centang = gateway pindah ke Blokir (Auto Reject). Tombol <b style="color:#fbbf24">⏸</b> = pindah ke Biarin. <span id="w-gw-src"></span></div></div>
           <div>
             <div class="lbl">Batas Nominal Otomatis</div>
             <div class="hint" style="margin:0 0 4px">Minimum Threshold</div>
@@ -1784,7 +1793,7 @@ root.innerHTML=`
       <div class="pnl r">
         <div class="ph"><div><h3>Exception &amp; Rejection Handling</h3><small>Gateway maintenance / offline otomatis di-reject</small></div><span class="tag r">✕ Automatic Exclusion Criteria</span></div>
         <div class="cols">
-          <div><div class="lbl">Blokir Gateway (Maintenance / Offline)</div><div class="gwbox rj" id="w-gw-r"></div><div class="hint">Hilangkan centang = gateway normal lagi, balik ke Auto Confirm.</div></div>
+          <div><div class="lbl">Blokir Gateway (Maintenance / Offline)</div><div class="gwbox rj" id="w-gw-r"></div><div class="hint">Hilangkan centang = gateway normal lagi, balik ke Auto Confirm. Tombol <b style="color:#fbbf24">⏸</b> = pindah ke Biarin.</div></div>
           <div>
             <div class="lbl">Alasan Reject Default</div>
             <select id="w-remark"></select>
@@ -1799,6 +1808,13 @@ root.innerHTML=`
         </div>
         <button class="btn" id="w-save-r">💾 Simpan Konfigurasi Auto Reject</button>
         <div class="ok-msg" id="w-msg-r">Tersimpan!</div>
+      </div>
+      <div class="pnl a">
+        <div class="ph"><div><h3>⏸ Biarin (Pending)</h3><small>Nggak di-confirm, nggak di-reject</small></div><span class="tag a">⏸ Dibiarkan Pending</span></div>
+        <div class="lbl">Gateway Dibiarin</div>
+        <div class="gwbox bi" id="w-gw-b"></div>
+        <div class="hint">WD dari gateway ini <b>dibiarkan pending di form</b> (manual), nggak di-auto confirm &amp; nggak di-auto reject. Hilangkan centang = balik ke Auto Confirm.</div>
+        <div class="info">ⓘ <span>WD <b>REFUND</b> tetap di-reject (kalau Auto reject refund ON). Tombol Confirm ≥ 2 juta juga ngelewatin gateway ini.</span></div>
       </div>
     </div>
 
@@ -2197,11 +2213,12 @@ let PAGE_KEYS=[];
 function renderGw(){
   const box=mode=>{
     const list=ALL_OPTS.filter(o=>cfg.mode[o.k]===mode);
-    return list.length ? list.map(o=>`<label class="gw"><input type="checkbox" data-gw="${esc(o.k)}" data-from="${mode}" checked>${esc(o.k)}</label>`).join('')
-      : `<div class="empty">${mode==='confirm'?'Semua gateway diblokir':'Tidak ada gateway diblokir'}</div>`;
+    return list.length ? list.map(o=>`<label class="gw"><input type="checkbox" data-gw="${esc(o.k)}" data-from="${mode}" checked>${esc(o.k)}${mode!=='biarin'?`<button type="button" class="gwb" data-biarin="${esc(o.k)}" title="Biarin: nggak di-confirm, nggak di-reject (pending)">⏸</button>`:''}</label>`).join('')
+      : `<div class="empty">${mode==='confirm'?'Nggak ada gateway Auto Confirm':mode==='reject'?'Tidak ada gateway diblokir':'Tidak ada gateway dibiarin'}</div>`;
   };
   $('#w-gw-c').innerHTML=box('confirm');
   $('#w-gw-r').innerHTML=box('reject');
+  $('#w-gw-b').innerHTML=box('biarin');
   const src=$('#w-gw-src');
   if(src) src.textContent = GW_SRC==='BO' ? `Daftar bank / e-wallet dari BO web ini (${ALL_OPTS.length}).`
     : GW_SRC==='simpanan' ? `Daftar bank / e-wallet dari simpanan BO web ini (${ALL_OPTS.length}).`
@@ -2213,8 +2230,15 @@ function onGwChange(e){
   cfg.mode[k]=ke; saveCfg(); renderGw(); renderPending();
   log('info', ke==='reject' ? `Gateway ${k} diblokir → Auto Reject (double confirm tetap cek refund)` : `Gateway ${k} normal → Auto Confirm`);
 }
-$('#w-gw-c').addEventListener('change', onGwChange);
-$('#w-gw-r').addEventListener('change', onGwChange);
+// v2.76.0: tombol ⏸ di tiap gateway -> pindah ke Biarin (pending, nggak di-confirm / di-reject)
+function onGwBiarin(e){
+  const b=e.target.closest('.gwb'); if(!b) return;
+  e.preventDefault(); e.stopPropagation();
+  const k=b.dataset.biarin; if(!k) return;
+  cfg.mode[k]='biarin'; saveCfg(); renderGw(); renderPending();
+  log('info', `Gateway ${k} di-BIARIN → dibiarkan pending (nggak di-confirm / di-reject, refund tetap di-reject)`);
+}
+['#w-gw-c','#w-gw-r','#w-gw-b'].forEach(id=>{ $(id).addEventListener('change', onGwChange); $(id).addEventListener('click', onGwBiarin); });
 
 function isiSelect(sel, pilih){
   sel.innerHTML='';
@@ -2396,7 +2420,7 @@ function renderPending(){
 // oren di BO (udah diproses PG), gateway yang lagi diblokir, dan baris tanpa jalur confirm PG.
 function kandidatBesar(){
   return ROWS.filter(r=>r.nominal!=null && r.nominal>=BATAS_BIRU && !r.refund && !r.dbl && !(r.first && !cfg.newMember) && r.bo!=='kuning'
-    && !(r.gw && cfg.mode[r.gw]==='reject') && viaConfirm(r));
+    && !(r.gw && (cfg.mode[r.gw]==='reject' || cfg.mode[r.gw]==='biarin')) && viaConfirm(r));
 }
 function renderPilih(){
   if($('#w-big-n')){ const n=kandidatBesar().length; $('#w-big-n').textContent=n; $('#w-big-c').disabled=!n; }
