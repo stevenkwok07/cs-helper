@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.66.0
-// @description  Dashboard auto confirm / reject WD per gateway (jenis bank / e-wallet dibaca dari BO per web) & nominal + Refund Bridge + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal) + Balance Mutation Report qrishoki (Settlement hari ini, Gross / Nett bisa di-copy) + Selisih Deposit (qrishoki Success per paid date vs BO Transaction New Record Credit Confirm, keluarin ID + nominal + TID yang selisih) + Selisih Withdraw (qrishoki Withdraw Report Success, Total Amount vs BO Debit Confirm yang diproses Payment Gateway) + Cek Buku (COIN buku per tanggal = rumus COIN HISTORY!A3 s/d tanggal itu vs saldo akhir Coin Log 01:00:00 – 00:59:59 besoknya, cek utama + Google Sheet semua tab & semua baris (kecuali tab di-lock) vs BO Transaction Summary per fund method + Withdraw (WD yang di-confirm lalu di-adjust balik nggak dihitung selisih) + Promotion + Rebate, Credit Log ber-ID vs UP / CUT CREDIT, cek ID + nominal kalau nggak pas) + Coin Log (BO Credit Logs per hari 01:00:00 – 00:59:59 besoknya, download Excel + salin saldo akhir). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO + Sesi qrishoki tempel (qrishoki login di profile Chrome lain, tanpa bridge) + Login qrishoki khusus menu Settlement per web (ikut Refund / Chrome ini / Profile lain)
+// @version      2.67.0
+// @description  Dashboard auto confirm / reject WD per gateway (jenis bank / e-wallet dibaca dari BO per web) & nominal + Refund Bridge + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + NEW MEMBER (WD pertama / "First Time" di BO) bisa ON / OFF: OFF = nggak di-auto confirm / auto reject, dibiarkan pending + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal) + Balance Mutation Report qrishoki (Settlement hari ini, Gross / Nett bisa di-copy) + Selisih Deposit (qrishoki Success per paid date vs BO Transaction New Record Credit Confirm, keluarin ID + nominal + TID yang selisih) + Selisih Withdraw (qrishoki Withdraw Report Success, Total Amount vs BO Debit Confirm yang diproses Payment Gateway) + Cek Buku (COIN buku per tanggal = rumus COIN HISTORY!A3 s/d tanggal itu vs saldo akhir Coin Log 01:00:00 – 00:59:59 besoknya, cek utama + Google Sheet semua tab & semua baris (kecuali tab di-lock) vs BO Transaction Summary per fund method + Withdraw (WD yang di-confirm lalu di-adjust balik nggak dihitung selisih) + Promotion + Rebate, Credit Log ber-ID vs UP / CUT CREDIT, cek ID + nominal kalau nggak pas) + Coin Log (BO Credit Logs per hari 01:00:00 – 00:59:59 besoknya, download Excel + salin saldo akhir). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO + Sesi qrishoki tempel (qrishoki login di profile Chrome lain, tanpa bridge) + Login qrishoki khusus menu Settlement per web (ikut Refund / Chrome ini / Profile lain)
 // @author       You
 // @include      *instant_transaction*
 // @include      *instanttransaction*
@@ -466,7 +466,8 @@ const DEF = {
   rejectDouble: false, doubleRemark: 'BANK OFFLINE / BANK GANGGUAN',
   dblKuning: true, dblAbu: true,
   refundOn: true, refundSrc: 'chrome', refundAuto: false, autoSuspend: true, refundRemark: 'BANK OFFLINE / BANK GANGGUAN',
-  manualRemark: 'BANK OFFLINE / BANK GANGGUAN'
+  manualRemark: 'BANK OFFLINE / BANK GANGGUAN',
+  newMember: true   // v2.67.0: WD NEW MEMBER (badge "First Time" di BO) ikut diproses otomatis? OFF = dibiarkan pending
 };
 const cfg = JSON.parse(JSON.stringify(DEF));
 
@@ -645,13 +646,15 @@ function scan(){
     let rek=rekDari(tds[k.acc]);
     if(!rek.no) rek=rekDari(tds[k.bank]);
     const userTd=tds[k.user];
+    // v2.67.0: NEW MEMBER = BO nampilin badge "First Time" di kolom Username (WD pertama member)
+    const first=!!(userTd && ([...userTd.querySelectorAll('.badge,span')].some(b=>/first\s*time/i.test(b.textContent)) || /^\s*first\s*time\b/i.test(userTd.innerText||'')));
     const a=(userTd&&userTd.querySelector('a')) || tr.querySelector('a[href*="member" i]');
     if(a){
       const h=a.getAttribute('href')||'';
       ANCHORS.set(key, { href: (h && h!=='#' && !/^javascript:/i.test(h)) ? absUrl(h) : '', el: a });
     }
     out.push({
-      key, id: cb?cb.value:'', trx, waktu: cell(k.date), user: cell(k.user),
+      key, id: cb?cb.value:'', trx, waktu: cell(k.date), user: cell(k.user).replace(/^\s*first\s*time\s*/i,'').trim(), first,
       metodeTxt, gw: matchGw(metodeTxt), nominal: getNominal(tr, tds[k.debit]), dbl,
       type: cb?String(cb.dataset.type||''):'', pgw: cb?String(cb.dataset.pgw||''):'',
       rejectUrl, adaConfirm: !!confirmBtn, statusTxt,
@@ -700,6 +703,8 @@ function rencana(r){
     return {a:'manual', why:'double confirm — bukan refund'};
   }
   if(r.refund) return cfg.refundAuto ? {a:'reject', alasan:cfg.refundRemark, src:'refund'} : {a:'manual', why:'REFUND (auto reject refund OFF)'};
+  // v2.67.0: NEW MEMBER (First Time) + toggle OFF -> nggak di-confirm / di-reject otomatis (refund tetap di-reject di atas)
+  if(r.first && !cfg.newMember) return {a:'manual', why:'NEW MEMBER (First Time) — proses new member OFF'};
   // v2.20.0: baris OREN di BO = udah dikirim ke Payment Gateway & lagi diproses -> jangan disentuh (cuma refund yang boleh reject)
   if(r.bo==='kuning') return {a:'manual', why:'lagi diproses PG (oren di BO)'};
   if(!r.gw) return {a:'manual', why:'gateway tidak dikenal'};
@@ -1538,6 +1543,7 @@ css.textContent = `
 #wdm-root .bd.pm{color:#a9a5d1;border:1px solid #3a3660}
 #wdm-root .bd.qh{background:#2a1f0a;color:#fde047;border:1px solid #ca8a04;font-weight:800;letter-spacing:.3px}
 #wdm-root .bd.sp{background:#0a2230;color:#67e8f9;border:1px solid #0891b2}
+#wdm-root .bd.nm{background:#3a0a2a;color:#f9a8d4;border:1px solid #db2777;font-weight:800}
 #wdm-root pre.risk{margin:0;white-space:pre-wrap;word-break:break-word;font:12px/1.5 Consolas,"Courier New",monospace;color:#fff;background:#0f0d22;border:1px solid #2a2650;border-radius:8px;padding:8px 10px}
 #wdm-root .pg{display:flex;align-items:center;gap:6px;margin-top:10px;flex-wrap:wrap}
 #wdm-root .pg button{min-width:30px;height:30px;border-radius:7px;border:1px solid #2a2650;background:#14122c;color:#e9e7ff;cursor:pointer}
@@ -1729,6 +1735,8 @@ root.innerHTML=`
             <div class="hint" style="margin:8px 0 4px">Mode Confirm</div>
             <select id="w-cmode"><option value="centang">☑ Centang (sekaligus, 1 request)</option><option value="satu">☝ Satu per satu (tombol Confirm → Payment Gateway)</option></select>
             <div class="hint">Di luar batas = dibiarkan pending (manual). WD <b style="color:#fca5a5">DOUBLE CONFIRM</b> nggak pernah di-confirm.</div>
+            <div style="display:flex;align-items:center;gap:10px;margin-top:10px"><label class="sw" style="align-self:center"><input type="checkbox" id="w-newm"><span></span></label><div class="lbl" style="margin:0">Proses <span style="color:#f472b6">NEW MEMBER</span> <span id="w-newm-st" style="font-weight:800"></span></div></div>
+            <div class="hint">WD pertama member (badge <b>First Time</b> di BO). <b>ON</b> = diproses kayak biasa. <b>OFF</b> = nggak di-auto confirm / auto reject, dibiarkan pending (manual). Refund tetap di-reject.</div>
           </div>
         </div>
         <button class="btn" id="w-save-c">💾 Simpan Konfigurasi Auto Confirm</button>
@@ -2105,6 +2113,7 @@ root.innerHTML=`
       • Auto Confirm cuma memproses WD yang nominalnya di antara Min &amp; Max. Sisanya dibiarkan pending.<br>
       • <b style="color:#4ade80">Anti Manual</b>: semua confirm SELALU lewat Payment Gateway (mis. qrishoki). Kalau PG-nya nggak kebaca, WD dibiarkan pending — nggak pernah dikirim sebagai Manual.<br>
       • WD <b style="color:#f87171">DOUBLE CONFIRM</b> nggak pernah di-confirm (auto maupun Confirm Terpilih).<br>
+      • <b style="color:#f472b6">NEW MEMBER</b> (badge <b>First Time</b> di BO = WD pertama member): saklar <b>Proses NEW MEMBER</b> di panel Auto Confirm. OFF = nggak di-auto confirm / auto reject &amp; nggak ikut tombol Confirm ≥ 2jt, dibiarkan pending. Refund tetap di-reject. Confirm Terpilih (centang manual) tetap bisa.<br>
       • WD <b style="color:#f87171">DOUBLE CONFIRM</b> <b>wajib dicek ke Refund Bridge</b>, walaupun gateway-nya lagi diblokir (bank gangguan): kalau <b>refund</b> → di-reject pakai Alasan Reject Refund (Auto reject refund harus ON); kalau <b>bukan refund</b> / bridge OFF / bridge error → dibiarkan pending (manual).<br>
       • Gateway yang diblokir di-reject semua (berapapun nominalnya) dengan alasan default, <b>kecuali</b> yang DOUBLE CONFIRM.<br>
       • Tombol <b style="color:#60a5fa">✓ Confirm ≥ 2jt</b>: sekali klik nyentang semua WD Rp 2.000.000 ke atas yang bisa di-confirm (bukan refund / double confirm / oren di BO / gateway diblokir), lalu minta konfirmasi sebelum dikirim lewat Payment Gateway.<br>
@@ -2331,7 +2340,7 @@ function renderPending(){
       <td title="${esc(r.metodeTxt)}">${esc(r.gw || r.metodeTxt.slice(0,20) || '-')}</td>
       <td class="rek">${r.rek?`<b>${esc(r.rek)}</b> <button class="cp" data-cp="${esc(r.rek)}" title="Copy nomor rekening">⧉</button>`:'<span style="color:#7d79a8">-</span>'}${r.rekNama?`<div class="hint" style="margin:1px 0 0">${esc(r.rekNama)}</div>`:''}</td>
       <td class="nom">Rp ${r.nominal==null?'-':formatRibuan(r.nominal)}${htmlWL(r)}</td>
-      <td>${r.bo?`<i class="bosw" title="Warna di BO: ${r.bo}" style="background:${r.bo==='kuning'?'rgb(252,172,68)':'rgb(214,216,219)'}"></i>`:''}${r.refund?'<span class="bd dbl" style="background:#c62828;color:#fff">REFUND</span> ':''}${r.dbl?'<span class="bd dbl">DOUBLE CONFIRM</span> ':''}${badgeSport(r)}${r.qh?`<span class="bd qh" title="Status di qrishoki · BO: ${esc(r.statusTxt)}">${esc(r.qh.toUpperCase())}</span>`:`<span class="bd pend" title="${esc(r.statusTxt)}">${esc((r.statusTxt||'Pending').slice(0,24))}</span>`}</td>
+      <td>${r.bo?`<i class="bosw" title="Warna di BO: ${r.bo}" style="background:${r.bo==='kuning'?'rgb(252,172,68)':'rgb(214,216,219)'}"></i>`:''}${r.refund?'<span class="bd dbl" style="background:#c62828;color:#fff">REFUND</span> ':''}${r.dbl?'<span class="bd dbl">DOUBLE CONFIRM</span> ':''}${r.first?'<span class="bd nm" title="WD pertama member (First Time di BO)">NEW MEMBER</span> ':''}${badgeSport(r)}${r.qh?`<span class="bd qh" title="Status di qrishoki · BO: ${esc(r.statusTxt)}">${esc(r.qh.toUpperCase())}</span>`:`<span class="bd pend" title="${esc(r.statusTxt)}">${esc((r.statusTxt||'Pending').slice(0,24))}</span>`}</td>
       <td>${planBadge(rencana(r))}</td></tr>`;
   }).join('') : '<tr><td colspan="8" class="empty">Nggak ada WD pending</td></tr>';
 
@@ -2347,7 +2356,7 @@ function renderPending(){
 // v2.24.0: tombol Confirm >= 2 juta (manual, sekali klik). Yang dilewati: refund, double confirm,
 // oren di BO (udah diproses PG), gateway yang lagi diblokir, dan baris tanpa jalur confirm PG.
 function kandidatBesar(){
-  return ROWS.filter(r=>r.nominal!=null && r.nominal>=BATAS_BIRU && !r.refund && !r.dbl && r.bo!=='kuning'
+  return ROWS.filter(r=>r.nominal!=null && r.nominal>=BATAS_BIRU && !r.refund && !r.dbl && !(r.first && !cfg.newMember) && r.bo!=='kuning'
     && !(r.gw && cfg.mode[r.gw]==='reject') && viaConfirm(r));
 }
 function renderPilih(){
@@ -2922,6 +2931,16 @@ fab.addEventListener('click', ()=>{ root.classList.remove('hide'); fab.style.dis
   });
 });
 function flash(id){ const m=$(id); m.style.visibility='visible'; setTimeout(()=>m.style.visibility='hidden',1500); }
+function isiNewMember(){
+  const c=$('#w-newm'), st=$('#w-newm-st'); if(!c) return;
+  c.checked=!!cfg.newMember;
+  if(st){ st.textContent=cfg.newMember?'ON':'OFF — dibiarkan pending'; st.style.color=cfg.newMember?'#4ade80':'#f87171'; }
+}
+$('#w-newm').addEventListener('change', e=>{
+  cfg.newMember=e.target.checked; saveCfg(); isiNewMember(); renderPending();
+  log('info','Proses NEW MEMBER '+(cfg.newMember?'ON — WD First Time diproses kayak biasa':'OFF — WD First Time dibiarkan pending (manual)'));
+});
+isiNewMember();
 $('#w-save-c').addEventListener('click', ()=>{
   const mn=unformat($('#w-min-in').value), mx=unformat($('#w-max-in').value);
   if(mx && mn>mx){ toast('Min nggak boleh lebih besar dari Max'); return; }
