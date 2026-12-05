@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.72.0
+// @version      2.72.1
 // @description  Dashboard auto confirm / reject WD per gateway (jenis bank / e-wallet dibaca dari BO per web) & nominal + Refund Bridge (mode Tab qrishoki: tab mati / ketiduran -> otomatis ambil langsung pakai login qrishoki Chrome ini) + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + NEW MEMBER (WD pertama / "First Time" di BO) bisa ON / OFF: OFF = nggak di-auto confirm / auto reject, dibiarkan pending + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal) + Balance Mutation Report qrishoki (Settlement hari ini, Gross / Nett bisa di-copy) + Selisih Deposit (qrishoki Success per paid date vs BO Transaction New Record Credit Confirm, keluarin ID + nominal + TID yang selisih) + Selisih Withdraw (qrishoki Withdraw Report Success, Total Amount vs BO Debit Confirm yang diproses Payment Gateway) + Cek Buku (COIN buku per tanggal = rumus COIN HISTORY!A3 s/d tanggal itu vs saldo akhir Coin Log 01:00:00 – 00:59:59 besoknya, cek utama + Google Sheet semua tab & semua baris (kecuali tab di-lock) vs BO Transaction Summary per fund method + Withdraw (WD yang di-confirm lalu di-adjust balik nggak dihitung selisih) + Promotion + Rebate, Credit Log ber-ID vs UP / CUT CREDIT, cek ID + nominal kalau nggak pas) + Coin Log (BO Credit Logs per hari 01:00:00 – 00:59:59 besoknya, download Excel + salin saldo akhir). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO + Sesi qrishoki tempel (qrishoki login di profile Chrome lain, tanpa bridge) + Login qrishoki khusus menu Settlement per web (ikut Refund / Chrome ini / Profile lain)
 // @author       You
 // @include      *instant_transaction*
@@ -5858,8 +5858,10 @@ function bkRender(){
   if(r.coinH) html += kartu('Coin harian', 'rumus coin buku (UP / CUT − kolom bank) tanggal ini vs BO Transaction Summary',
     [['Buku (coin ±)', sgn(Math.round(r.coinH.buku))], ['BO (coin ±)', sgn(Math.round(r.coinH.bo))], ['Selisih (Buku − BO)', sgn(Math.round(r.coinH.selisih)), 1],
      ['UP / CUT lain buku', sgn(r.coinH.adjBuku), 1], ['Adj Deposit BO', sgn(Math.round(r.coinH.adjBO)), 1]].concat(r.coinH.lain ? [['Winlose / Reff / Bonus Credit BO', stRp(r.coinH.lain), 1]] : [])
+     .concat(r.coinH.nyb ? [['− 🌙 WD nyebrang tengah malam', sgn(r.coinH.nyb), 1], ['Selisih setelah nyebrang', sgn(Math.round(r.coinH.sisaNyb)) + (Math.abs(r.coinH.sisaNyb) <= BK_TOL ? ' ✓' : ''), 1]] : [])
      .concat((r.coinH.cum || []).map(x => ['Kumulatif ' + x.awal.slice(5) + ' s/d ' + x.z.slice(5) + ' (Buku − BO)', sgn(Math.round(x.selisih)) + (Math.abs(x.selisih) <= BK_TOL ? ' ✓' : '')])), r.coinH.pas,
-    r.coinH.cum && r.coinH.pas && !r.coinH.harian ? `<div class="hint" style="margin:6px 0 0">Harian beda ${sgn(Math.round(r.coinH.selisih))}, tapi kumulatif PAS → ada adjustment / refund yang dicatat beda tanggal di buku vs BO (mis. tarik tgl 1, refund tgl 2). Aman.</div>`
+    r.coinH.nyb && Math.abs(r.coinH.sisaNyb) <= BK_TOL ? `<div class="hint" style="margin:6px 0 0;color:#4ade80">✓ PAS setelah dihitung WD nyebrang tengah malam (${sgn(r.coinH.nyb)}) — detail di kartu Withdraw / tabel 🌙.</div>`
+    : r.coinH.cum && r.coinH.pas && !r.coinH.harian ? `<div class="hint" style="margin:6px 0 0">Harian beda ${sgn(Math.round(r.coinH.selisih))}, tapi kumulatif PAS → ada adjustment / refund yang dicatat beda tanggal di buku vs BO (mis. tarik tgl 1, refund tgl 2). Aman.</div>`
     : r.coinH.cumErr ? `<div class="hint" style="margin:6px 0 0;color:#f87171">Kumulatif gagal dicek: ${slEsc(r.coinH.cumErr)}</div>` : '');
   if(r.coin) html += kartu('Coin (Credit Log ber-ID)', 'BO Credit Logs ' + slEsc(clAwal(r.tgl).slice(5)) + ' – ' + slEsc(clAkhir(r.tgl).slice(5)) + ' · tipe di luar Deposit / WD / Promotion / Reach To / Rebate / Adjustment',
     [['Credit Log ber-ID', `${formatRibuan(r.coin.cl.length)||0} trx`], ['Tipe nggak dikenal', `${r.coin.aneh.length}`, 1]], !r.coin.aneh.length);
@@ -6032,6 +6034,9 @@ async function bkHitung(){
       try{
         const [lD, lD1, lD0] = await Promise.all([bkWdBO(tgl), adaBesok ? bkWdBO(besok) : Promise.resolve(null), bkWdBO(stGeser(tgl, -1)).catch(() => null)]);
         if(!aktif()) return; r.wd.cek = bkWdCari(r, lD, lD1, wb, tgl, lD0); r.wd.pasNyb = !Math.round(r.wd.cek.sisa);
+        // v2.72.1: WD nyebrang juga bikin Coin harian beda (BO hitung hari ini, buku tanggal lain) -> dikurangin
+        const nT = r.wd.cek.nyb.total;
+        if(nT && r.coinH){ r.coinH.nyb = nT; r.coinH.sisaNyb = r.coinH.selisih - nT; if(Math.abs(r.coinH.sisaNyb) <= BK_TOL) r.coinH.pas = true; }
       }catch(e){ r.wd.cekErr = e.message; }
       bkRender();
     }
