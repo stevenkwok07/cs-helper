@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.69.0
+// @version      2.70.0
 // @description  Dashboard auto confirm / reject WD per gateway (jenis bank / e-wallet dibaca dari BO per web) & nominal + Refund Bridge (mode Tab qrishoki: tab mati / ketiduran -> otomatis ambil langsung pakai login qrishoki Chrome ini) + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + NEW MEMBER (WD pertama / "First Time" di BO) bisa ON / OFF: OFF = nggak di-auto confirm / auto reject, dibiarkan pending + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal) + Balance Mutation Report qrishoki (Settlement hari ini, Gross / Nett bisa di-copy) + Selisih Deposit (qrishoki Success per paid date vs BO Transaction New Record Credit Confirm, keluarin ID + nominal + TID yang selisih) + Selisih Withdraw (qrishoki Withdraw Report Success, Total Amount vs BO Debit Confirm yang diproses Payment Gateway) + Cek Buku (COIN buku per tanggal = rumus COIN HISTORY!A3 s/d tanggal itu vs saldo akhir Coin Log 01:00:00 – 00:59:59 besoknya, cek utama + Google Sheet semua tab & semua baris (kecuali tab di-lock) vs BO Transaction Summary per fund method + Withdraw (WD yang di-confirm lalu di-adjust balik nggak dihitung selisih) + Promotion + Rebate, Credit Log ber-ID vs UP / CUT CREDIT, cek ID + nominal kalau nggak pas) + Coin Log (BO Credit Logs per hari 01:00:00 – 00:59:59 besoknya, download Excel + salin saldo akhir). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO + Sesi qrishoki tempel (qrishoki login di profile Chrome lain, tanpa bridge) + Login qrishoki khusus menu Settlement per web (ikut Refund / Chrome ini / Profile lain)
 // @author       You
 // @include      *instant_transaction*
@@ -5356,10 +5356,10 @@ function bkBaca(wb, tgl){
       for(let c = g.c1; c <= g.c2; c++){
         const v = Math.round(bkAngka(r[c])); if(!v) continue;
         tot.bank += v; kumul(tgl, 'bank', v);   // (kolom A tanggal ini dicatat di loop UP / CUT)
-        const L = label[c], x = kol[L.kunci] || (kol[L.kunci] = {kunci:L.kunci, dep:0, wd:0, buku:[], luar:[], akun:new Set(), tab:new Set()});
+        const L = label[c], x = kol[L.kunci] || (kol[L.kunci] = {kunci:L.kunci, dep:0, wd:0, buku:[], wdRows:[], luar:[], akun:new Set(), tab:new Set()});
         x.tab.add(g.tab); if(L.akun) x.akun.add(L.akun);
         const it = Object.assign({amt:Math.abs(v), akun:L.akun}, base);
-        if(v < 0){ x.wd += -v; continue; }
+        if(v < 0){ x.wd += -v; x.wdRows.push(it); continue; }
         if(user){ x.dep += v; x.buku.push(it); } else x.luar.push(it);
       }
     }
@@ -5576,6 +5576,63 @@ function bkWdPakaiAdjust(r, wa){
   w.pas = w.buku === bo + w.adj || (w.adj > 0 && w.buku === bo);
   w.tanpaAdj = w.adj > 0 && w.buku === bo;
 }
+// v2.70.0: WD NGGAK PAS -> cek per ID. BO Transaction New Record · Debit · Confirm · Fund Method ALL (per jam, semua baris
+// termasuk Adjustment / Quick Withdraw) vs baris minus kolom bank buku, dicocokin ID + nominal. Sisa ID sama tapi nominal beda = 1 baris.
+async function bkWdBO(tgl){
+  const F = await slFormBO(), out = [];
+  if(!F.debit) throw new Error('filter Debit di BO nggak kebaca');
+  let gagal = '';
+  await paralel(slPotong(tgl), SL_PAR_BO, async p => {
+    if(gagal) return;
+    const body = new URLSearchParams();
+    F.pairs.forEach(([k,v]) => {
+      if(k==='_token') v = csrf() || v;
+      else if(k==='daterange') v = slWIB(p.a) + ' - ' + slWIB(p.z - 1000);
+      else if(k==='recordType') v = F.debit;
+      else if(k==='status') v = F.confirm;
+      else if(k==='form_option') v = 'Search';
+      body.append(k, v);
+    });
+    body.append('fund_methods[]', F.fmAll); body.append('promo_data', '');
+    try{
+      let r, e0;
+      for(let n=0; n<2; n++){
+        try{ r = await fetch(TRX_PAGE.ajax, {method:'POST', credentials:'include', headers:HDR_POST, body:body.toString()}); cekRes(r); break; }
+        catch(e){ e0 = e; r = null; if(/sesi BO habis/.test(e.message)) break; await sleep(800); }
+      }
+      if(!r) throw e0;
+      let s = await r.text(); const i = s.indexOf('<tbody'); if(i < 0) return;
+      let z = s.indexOf('<tfoot', i); if(z < 0) z = s.lastIndexOf('</tbody>');
+      s = s.slice(i, z > i ? z : s.length).replace(/<!--[\s\S]*?-->/g, '');
+      const re = /<tr[^>]*>\s*<td[^>]*>\s*\d+\s*<\/td>/g, pos = []; let m; while((m = re.exec(s))) pos.push(m.index);
+      for(let k=0; k<pos.length; k++){
+        const seg = s.slice(pos[k], k+1 < pos.length ? pos[k+1] : s.length), user = slUserDari(seg), amt = slAmtDari(seg)[0] || 0;
+        if(!user || !amt) continue;
+        const jam = seg.match(/\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/g) || [];
+        out.push({tid:slTidAsli(seg), user, amt, fm:slFundDari(seg), jam:jam[jam.length - 1] || '', pg:SLW_JAM2.test(seg)});
+      }
+    }catch(e){ gagal = gagal || e.message; }
+  });
+  if(gagal) throw new Error(gagal);
+  const lihat = new Set();   // baris dobel di batas jam
+  return out.filter(x => { const k = x.tid ? x.tid : x.user + '|' + x.amt + '|' + x.jam; if(lihat.has(k)) return false; lihat.add(k); return true; });
+}
+function bkWdCocok(r, bo){
+  const low = v => String(v == null ? '' : v).trim().toLowerCase();
+  const wa = r.wdAdj, buang = new Set(wa && wa.pakai ? wa.pakai.filter(x => x.hariIni && !x.netral).map(x => x.wdTid) : []);
+  // WD yang di-adjust balik udah dikurangin dari BO -> keluarin dari daftar BO
+  let B = bo.filter(x => !(x.tid && buang.has(x.tid)));
+  // Adj Withdraw (tarik manual) yang dicatat di UP / CUT CREDIT buku (bukan di kolom bank) -> bukan selisih WD
+  const cut = ((r.coinH || {}).upcut || []).filter(y => y.amt < 0).slice();
+  B = B.filter(x => { if(!/adjust/i.test(x.fm)) return true; const j = cut.findIndex(y => -y.amt === x.amt && low(y.user) === low(x.user)); if(j < 0) return true; cut.splice(j, 1); return false; });
+  const c = bkCocok(r.wd.rows.filter(y => y.user), B);
+  const beda = [];
+  for(const b of c.bukuSaja.slice()){
+    const j = c.boSaja.findIndex(y => low(y.user) === low(b.user)); if(j < 0) continue;
+    beda.push({buku:b, bo:c.boSaja.splice(j, 1)[0]}); c.bukuSaja.splice(c.bukuSaja.indexOf(b), 1);
+  }
+  return {bukuSaja:c.bukuSaja, boSaja:c.boSaja, beda, tanpaId:r.wd.rows.filter(y => !y.user), boN:B.length, boT:B.reduce((s, x) => s + x.amt, 0)};
+}
 function bkCocok(buku, bo){
   const m = new Map();
   bo.forEach(b => { const k = b.user.toLowerCase() + '|' + b.amt; (m.get(k) || m.set(k, []).get(k)).push(b); });
@@ -5658,6 +5715,22 @@ function bkRender(){
     x.boSaja.forEach(y => baris.push([x.kunci, '<span class="k" style="color:#fbbf24">Ada di BO · buku nggak</span>', y.user, y.amt, 'TID ' + slEsc(y.tid) + (y.jam ? ' · ' + slEsc(y.jam) : ''), y.akun, '']));
     if(!x.bukuSaja.length && !x.boSaja.length) out += `<div class="hint" style="margin:10px 0 0">${slEsc(x.kunci)}: semua ID + nominal cocok, tapi total beda — cek nominal salah kolom.</div>`;
   });
+  // v2.70.0: rincian WD per ID
+  if(r.wd && !r.wd.pas){
+    const w = r.wd, c = w.cek, MAX = 400;
+    if(w.cekErr) out += `<div class="hint" style="color:#f87171;margin:10px 0 0">⚠ Withdraw: cek per ID gagal — ${slEsc(w.cekErr)}</div>`;
+    else if(!c) out += `<div class="hint" style="margin:10px 0 0">⏳ Withdraw nggak pas — lagi dicek per ID…</div>`;
+    else {
+      const det = y => `${slEsc(y.tab)} baris ${y.row}${y.jam ? ' · ' + slEsc(y.jam) : ''}${y.cs ? ' · ' + slEsc(y.cs) : ''}`;
+      c.beda.slice(0, MAX).forEach(p => baris.push(['WD ' + p.buku.kunci, `<span class="k" style="color:#f87171">Nominal beda</span><br><small style="color:#9a96c0">buku ${stRp(p.buku.amt)} · BO ${stRp(p.bo.amt)} · selisih ${sgn(p.buku.amt - p.bo.amt)}</small>`, p.buku.user, Math.abs(p.buku.amt - p.bo.amt), det(p.buku) + ' · TID ' + slEsc(p.bo.tid || '-') + ' · ' + slEsc(p.bo.fm || ''), p.buku.akun || '', p.buku.nama]));
+      c.bukuSaja.slice(0, MAX).forEach(y => baris.push(['WD ' + y.kunci, '<span class="k" style="color:#f87171">Ada di buku · BO nggak</span>', y.user, y.amt, det(y), y.akun || '', y.nama]));
+      c.boSaja.slice(0, MAX).forEach(y => baris.push(['WD', `<span class="k" style="color:#fbbf24">Ada di BO · buku nggak</span><br><small style="color:#9a96c0">${slEsc(y.fm || '-')}${y.pg ? ' · PG' : ''}</small>`, y.user, y.amt, 'TID ' + slEsc(y.tid || '-') + (y.jam ? ' · ' + slEsc(y.jam) : ''), '', '']));
+      const nT = c.tanpaId.reduce((s, y) => s + y.amt, 0);
+      if(c.tanpaId.length) out += `<div class="hint" style="margin:10px 0 0">ℹ Withdraw: ${c.tanpaId.length} baris minus di buku tanpa User ID (Rp ${stRp(nT)}) — ikut dihitung di total tapi nggak bisa dicocokin: ` + c.tanpaId.slice(0, 10).map(y => `${slEsc(y.tab)} baris ${y.row} Rp ${stRp(y.amt)}`).join(' · ') + (c.tanpaId.length > 10 ? ' · …' : '') + '</div>';
+      if(Math.max(c.beda.length, c.bukuSaja.length, c.boSaja.length) > MAX) out += `<div class="hint" style="margin:6px 0 0;color:#fbbf24">⚠ Withdraw: selisih per ID kebanyakan (buku ${c.bukuSaja.length} · BO ${c.boSaja.length} · beda ${c.beda.length}), ditampilin max ${MAX} per jenis — kemungkinan tanggal / tab buku nggak sesuai.</div>`;
+      if(!c.beda.length && !c.bukuSaja.length && !c.boSaja.length) out += `<div class="hint" style="margin:10px 0 0">Withdraw: semua ID + nominal cocok (BO ${formatRibuan(c.boN)} trx Rp ${stRp(c.boT)}) — selisih total ${sgn(w.buku - (w.bo - (w.wdAdj ? w.wdAdj.amt : 0)) - w.adj)} dari baris tanpa User ID / Adj Withdraw yang dicatat di UP / CUT CREDIT.</div>`;
+    }
+  }
   if(r.coinH && (!r.coinH.pas || (cb && cb.log && !cb.pas))){
     const pas = r.coin ? bkPasangAdj(r.coinH.upcut, r.wdAdj ? r.coin.cl.filter(y => !r.wdAdj.tid.has(y.tid)) : r.coin.cl) : null;
     (pas ? pas.bukuSaja : r.coinH.upcut).forEach(y => baris.push(['COIN', '<span class="k" style="color:#f87171">UP / CUT CREDIT buku</span><br><small style="color:#9a96c0">' + (pas ? 'nggak ada Adjustment / WD manual di BO' : 'cek: ada di BO (Adjustment) nggak?') + '</small>', y.user, Math.abs(y.amt), `${slEsc(y.tab)} baris ${y.row} · ${y.amt < 0 ? 'CUT (−)' : 'UP (+)'}`, '', y.teks]));
@@ -5707,7 +5780,7 @@ async function bkHitung(){
     sum.fm.filter(f => !f.qhWd && f.dep && !dipakai.has(f.label)).forEach(f => r.dep.push({kunci:f.kunci, tab:'(nggak ada kolom di buku)', akun:'', labels:f.label, fmLabels:[f.label], bo:Math.round(f.dep), boN:f.n, buku:0, bukuN:0, bukuRows:[], luar:[], pas:false}));
     // withdraw: semua angka minus vs Total Withdraw + Adj Withdraw
     const per = Object.values(B.kol).filter(x => x.wd).map(x => ({kunci:x.kunci, wd:x.wd})), wdB = per.reduce((s,x) => s + x.wd, 0);
-    r.wd = {buku:wdB, bo:Math.round(T.wd), adj:Math.round(T.adjWd), per}; r.wd.pas = r.wd.buku === r.wd.bo + r.wd.adj || (r.wd.adj > 0 && r.wd.buku === r.wd.bo);
+    r.wd = {buku:wdB, bo:Math.round(T.wd), adj:Math.round(T.adjWd), per, rows:Object.values(B.kol).flatMap(x => x.wdRows.map(y => Object.assign({kunci:x.kunci}, y)))}; r.wd.pas = r.wd.buku === r.wd.bo + r.wd.adj || (r.wd.adj > 0 && r.wd.buku === r.wd.bo);
     r.wd.tanpaAdj = r.wd.adj > 0 && r.wd.buku === r.wd.bo;   // Adj Withdraw (tarik) dicatat di UP / CUT CREDIT, bukan di WITHDRAW -> dicek di Coin
     // promotion & rebate (kolom UP / CUT CREDIT)
     r.promo = {ada:!!B.promo, buku:B.promo ? Math.abs(B.promo.amt) : 0, bo:Math.round(T.promo), cancel:Math.round(T.cancel)}; r.promo.pas = r.promo.buku === r.promo.bo - r.promo.cancel;
@@ -5763,6 +5836,13 @@ async function bkHitung(){
       st.textContent = '⏳ Cek WD yang di-confirm lalu di-adjust balik (Transaction New Record)…';
       try{ r.wdAdj = await bkWdAdjustBO(tgl); if(!aktif()) return; bkWdPakaiAdjust(r, r.wdAdj); }
       catch(e){ r.wdAdjErr = e.message; }
+      bkRender();
+    }
+    // v2.70.0: WD nggak pas -> cek per ID (BO Debit Confirm semua fund method vs baris minus buku)
+    if(r.wd && !r.wd.pas){
+      st.textContent = '⏳ Withdraw nggak pas — cek per ID di Transaction New Record (Debit · Confirm, per jam)…';
+      try{ const bo = await bkWdBO(tgl); if(!aktif()) return; r.wd.cek = bkWdCocok(r, bo); }
+      catch(e){ r.wd.cekErr = e.message; }
       bkRender();
     }
     // bank manual yang nggak pas -> cek per ID
