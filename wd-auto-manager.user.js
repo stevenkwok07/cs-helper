@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.75.3
+// @version      2.75.4
 // @description  Dashboard auto confirm / reject WD per gateway (jenis bank / e-wallet dibaca dari BO per web) & nominal + Refund Bridge (mode Tab qrishoki: tab mati / ketiduran -> otomatis ambil langsung pakai login qrishoki Chrome ini) + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + NEW MEMBER (WD pertama / "First Time" di BO) bisa ON / OFF: OFF = nggak di-auto confirm / auto reject, dibiarkan pending + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal) + Balance Mutation Report qrishoki (Settlement hari ini, Gross / Nett bisa di-copy) + Selisih Deposit (qrishoki Success per paid date vs BO Transaction New Record Credit Confirm, keluarin ID + nominal + TID yang selisih) + Selisih Withdraw (qrishoki Withdraw Report Success, Total Amount vs BO Debit Confirm yang diproses Payment Gateway) + Cek Buku (COIN buku per tanggal = rumus COIN HISTORY!A3 s/d tanggal itu vs saldo akhir Coin Log 01:00:00 – 00:59:59 besoknya, cek utama + Google Sheet semua tab & semua baris (kecuali tab di-lock) vs BO Transaction Summary per fund method + Withdraw (WD yang di-confirm lalu di-adjust balik nggak dihitung selisih) + Promotion + Rebate, Credit Log ber-ID vs UP / CUT CREDIT, cek ID + nominal kalau nggak pas) + Coin Log (BO Credit Logs per hari 01:00:00 – 00:59:59 besoknya, download Excel + salin saldo akhir). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO + Sesi qrishoki tempel (qrishoki login di profile Chrome lain, tanpa bridge) + Login qrishoki khusus menu Settlement per web (ikut Refund / Chrome ini / Profile lain)
 // @author       You
 // @include      *instant_transaction*
@@ -5485,15 +5485,18 @@ async function bkCreditLog(tgl){
   const s = await r.text(), out = [], a = clAwal(tgl), z = clAkhir(tgl);
   // v2.63.0: saldo Coin Log (sama kayak menu Coin Log): akhir = Balance baris paling baru <= D+1 00:59:59 (BO urut paling baru di atas),
   // awal = baris paling lama di periode (Balance + Debit − Credit). Semua baris dihitung, ada ID atau nggak.
-  let saldo = null;
+  let saldo = null, lalu = null;
   // dibaca pakai regex (sehari bisa 20 rb baris) — cuma baris yang tipenya bukan transaksi biasa
   for(const m of s.matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/g)){
     const c = [...m[1].matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map(x => x[1].replace(/<[^>]+>/g,' ').replace(/&nbsp;/g,' ').replace(/\s+/g,' ').trim());
     if(c.length < 8 || !/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(c[1]) || c[1] < a || c[1] > z) continue;
     const deb = angka(c[4]) || 0, kre = angka(c[5]) || 0, bal = angka(c[6]) || 0;
-    if(!saldo) saldo = {akhir:bal, tAkhir:c[1], deb:0, kre:0, n:0};
+    if(!saldo) saldo = {akhir:bal, tAkhir:c[1], deb:0, kre:0, n:0, lompat:[], tanpaId:[]};
+    // v2.75.4: saldo loncat tanpa baris (top up) & baris tanpa TID
+    if(lalu){ const j = lalu.bal - (bal - lalu.deb + lalu.kre); if(Math.abs(j) > 0.5) saldo.lompat.push({t:lalu.t, amt:j}); }
+    lalu = {bal, deb, kre, t:c[1]};
     saldo.awal = bal + deb - kre; saldo.tAwal = c[1]; saldo.deb += deb; saldo.kre += kre; saldo.n++;
-    if(!c[2]) continue;
+    if(!c[2]){ if(deb || kre) saldo.tanpaId.push({t:c[1], tipe:c[3], deb, kre, by:c[7]}); continue; }
     out.push({t:c[1], tid:c[2], tipe:c[3], amt:Math.round(deb || kre), arah:deb ? 'Debit' : 'Credit', by:c[7], biasa:BK_CL_BIASA.test(c[3])});
   }
   return {rows:out, saldo, a, z, jalan:z > slWIB(Date.now())};
@@ -6199,6 +6202,13 @@ async function bkHitung(){
         const L = r.coin.cl.filter(x => re.test(x.tipe)), log = L.reduce((t, x) => t + (/^debit$/i.test(x.arah) ? x.amt : -x.amt), 0), d = Math.round(log - bo);
         if(Math.abs(d) > BK_TOL) rinci.push({user:'(total ' + nm + ')', amt:d, tid:'', ket:`Credit Log ${nm} ${formatRibuan(L.length)} trx Rp ${stRp(log)} vs BO Summary Rp ${stRp(Math.round(bo))} — beda total (pembulatan sen / ada yang nggak masuk Coin Log / beda jam)`});
       });
+      // v2.75.4: top up asli di Coin Log (saldo loncat tanpa baris) vs top up note E1 tgl ini · baris Credit Log tanpa TID
+      const sl = r.cb.log || {}, kb = r.cb.buku || {};
+      if(sl.lompat){
+        const tLog = sl.lompat.reduce((t, x) => t + x.amt, 0), dT = Math.round((kb.topupHari || 0) - tLog);
+        if(Math.abs(dT) > BK_TOL) rinci.push({user:'(top up)', amt:dT, tid:'', ket:`top up note ${kb.awalRef || 'E1'} tgl ini Rp ${stRp(kb.topupHari || 0)} vs saldo Coin Log loncat Rp ${stRp(Math.round(tLog))}` + (sl.lompat.length ? ': ' + sl.lompat.slice(0, 8).map(x => x.t.slice(11) + ' ' + (x.amt < 0 ? '−' : '+') + stRp(Math.round(Math.abs(x.amt)))).join(' · ') : '')});
+      }
+      (sl.tanpaId || []).forEach(x => rinci.push({user:'(Coin Log tanpa TID)', amt:Math.round(x.deb - x.kre), tid:'', ket:`${x.tipe || '-'} · ${x.deb ? 'Debit ' + stRp(x.deb) : 'Credit ' + stRp(x.kre)} · ${x.t} · oleh ${x.by || '-'} — nggak ada di BO, cek ada di buku nggak`}));
       // selisih buku vs BO (Coin harian kumulatif s/d tgl ini) yang bukan WD nyebrang di atas
       const cum = ((r.coinH || {}).cum || []).find(x => x.z === tgl), bvb = cum ? cum.selisih : r.coinH && !r.coinH.harian ? r.coinH.selisih : 0;
       const sisaBvb = Math.round(bvb - nybSum);
