@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.75.0
+// @version      2.75.1
 // @description  Dashboard auto confirm / reject WD per gateway (jenis bank / e-wallet dibaca dari BO per web) & nominal + Refund Bridge (mode Tab qrishoki: tab mati / ketiduran -> otomatis ambil langsung pakai login qrishoki Chrome ini) + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + NEW MEMBER (WD pertama / "First Time" di BO) bisa ON / OFF: OFF = nggak di-auto confirm / auto reject, dibiarkan pending + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal) + Balance Mutation Report qrishoki (Settlement hari ini, Gross / Nett bisa di-copy) + Selisih Deposit (qrishoki Success per paid date vs BO Transaction New Record Credit Confirm, keluarin ID + nominal + TID yang selisih) + Selisih Withdraw (qrishoki Withdraw Report Success, Total Amount vs BO Debit Confirm yang diproses Payment Gateway) + Cek Buku (COIN buku per tanggal = rumus COIN HISTORY!A3 s/d tanggal itu vs saldo akhir Coin Log 01:00:00 – 00:59:59 besoknya, cek utama + Google Sheet semua tab & semua baris (kecuali tab di-lock) vs BO Transaction Summary per fund method + Withdraw (WD yang di-confirm lalu di-adjust balik nggak dihitung selisih) + Promotion + Rebate, Credit Log ber-ID vs UP / CUT CREDIT, cek ID + nominal kalau nggak pas) + Coin Log (BO Credit Logs per hari 01:00:00 – 00:59:59 besoknya, download Excel + salin saldo akhir). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO + Sesi qrishoki tempel (qrishoki login di profile Chrome lain, tanpa bridge) + Login qrishoki khusus menu Settlement per web (ikut Refund / Chrome ini / Profile lain)
 // @author       You
 // @include      *instant_transaction*
@@ -5696,7 +5696,7 @@ async function bkNRSemua(tgl){
 }
 function bkLogVsBO(cl, bo){
   const lewat = /^(promotion|reach to|cashrebate|refcomm)$/i, low = v => String(v || '').trim().toLowerCase();
-  bo = bo.filter(x => !/rebate|commission|promo|bonus|ref+e?r|reach/i.test(x.fm));   // ada di Credit Log sebagai CASHREBATE / PROMOTION / REFCOMM
+  bo = bo.filter(x => !/rebate|commission|promo|bonus|reff?\b|refer|refcomm|reach/i.test(x.fm));   // ada di Credit Log sebagai CASHREBATE / PROMOTION / REFCOMM
   const C = cl.filter(x => x.tid && !lewat.test(x.tipe)), mB = new Map(bo.map(x => [normTid(x.tid), x])), mC = new Map();
   C.forEach(x => { const k = normTid(x.tid); (mC.get(k) || mC.set(k, []).get(k)).push(x); });
   const logLebih = [], boLebih = [], beda = [];
@@ -5773,11 +5773,13 @@ function bkWdCari(r, listD, listD1, wb, tgl, listD0){
     temuan.push({bagian:'WD ' + z.kunci, arah:'bo', user:y.user, amt:y.amt, yakin:true, nyebrang:true,
       alasan:`Transaction Date ${bkTglJam(y.trxT)}, confirm BO ${bkTglJam(y.conf)} → BO hitung tgl ${tgl.slice(8)}, buku catat tgl ${tB.slice(8)} (${z.tab} baris ${z.row}${z.jam ? ' · ' + z.jam : ''})`, detail:'TID ' + y.tid + ' · ' + y.fm});
   }
-  // ID beda: buku & BO nominal sama, jam beda ≤ 10 menit, ID-nya lain (salah ketik / pakai ID lain) -> 1 WD yang sama, saling nutup
+  // ID beda: buku & BO nominal sama, jam beda ≤ 30 menit (yang paling dekat), ID-nya lain (salah ketik / pakai ID lain) -> 1 WD yang sama, saling nutup
   const dtk = v => { const m = String(v || '').match(/(\d{1,2}):(\d{2}):(\d{2})\s*$/); return m ? +m[1] * 3600 + +m[2] * 60 + +m[3] : null; };
   for(const b of cc.bukuSaja.slice()){
     const tb = dtk(b.jam); if(tb == null) continue;
-    const j = cc.boSaja.findIndex(y => y.amt === b.amt && low(y.user) !== low(b.user) && dtk(y.conf) != null && Math.min(Math.abs(dtk(y.conf) - tb), 86400 - Math.abs(dtk(y.conf) - tb)) <= 600);
+    const jarak = y => { const d = Math.abs(dtk(y.conf) - tb); return Math.min(d, 86400 - d); };
+    let j = -1;
+    cc.boSaja.forEach((y, k) => { if(y.amt === b.amt && low(y.user) !== low(b.user) && dtk(y.conf) != null && jarak(y) <= 1800 && (j < 0 || jarak(y) < jarak(cc.boSaja[j]))) j = k; });
     if(j < 0) continue;
     const o = cc.boSaja.splice(j, 1)[0]; cc.bukuSaja.splice(cc.bukuSaja.indexOf(b), 1);
     temuan.push({bagian:'WD ' + b.kunci, arah:'id', user:b.user + ' → ' + o.user, amt:b.amt, yakin:false,
@@ -6190,6 +6192,10 @@ async function bkHitung(){
       });
       if(r.logBO) r.logBO.boLebih.filter(x => !tidPakai.has(low(x.tid))).forEach(x => rinci.push({user:x.user, amt:(x.debit || 0) - (x.credit || 0), tid:x.tid,
         ket:x.fm + ' · confirm ' + bkTglJam(x.conf) + ' → buku & BO tgl ' + tgl.slice(8) + ', Coin Log baru tgl ' + (x.conf.slice(8, 10) || 'besok')}));
+      // selisih buku vs BO (Coin harian kumulatif s/d tgl ini) yang bukan WD nyebrang di atas
+      const cum = ((r.coinH || {}).cum || []).find(x => x.z === tgl), bvb = cum ? cum.selisih : r.coinH && !r.coinH.harian ? r.coinH.selisih : 0;
+      const sisaBvb = Math.round(bvb - rinci.reduce((t, x) => t + x.amt, 0));
+      if(Math.abs(sisaBvb) > BK_TOL) rinci.push({user:'(buku vs BO)', amt:sisaBvb, tid:'', ket:'selisih buku vs BO Transaction Summary ' + (cum ? 'kumulatif ' + cum.awal.slice(5) + ' s/d ' + tgl.slice(5) : 'tgl ini') + ' yang belum kejelasin — lihat kartu Coin harian / Withdraw / tabel di bawah'});
       r.cb.rinci = rinci; r.cb.rinciTot = rinci.reduce((t, x) => t + x.amt, 0);
       bkRender();
     }
