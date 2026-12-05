@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.73.0
+// @version      2.74.0
 // @description  Dashboard auto confirm / reject WD per gateway (jenis bank / e-wallet dibaca dari BO per web) & nominal + Refund Bridge (mode Tab qrishoki: tab mati / ketiduran -> otomatis ambil langsung pakai login qrishoki Chrome ini) + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + NEW MEMBER (WD pertama / "First Time" di BO) bisa ON / OFF: OFF = nggak di-auto confirm / auto reject, dibiarkan pending + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal) + Balance Mutation Report qrishoki (Settlement hari ini, Gross / Nett bisa di-copy) + Selisih Deposit (qrishoki Success per paid date vs BO Transaction New Record Credit Confirm, keluarin ID + nominal + TID yang selisih) + Selisih Withdraw (qrishoki Withdraw Report Success, Total Amount vs BO Debit Confirm yang diproses Payment Gateway) + Cek Buku (COIN buku per tanggal = rumus COIN HISTORY!A3 s/d tanggal itu vs saldo akhir Coin Log 01:00:00 – 00:59:59 besoknya, cek utama + Google Sheet semua tab & semua baris (kecuali tab di-lock) vs BO Transaction Summary per fund method + Withdraw (WD yang di-confirm lalu di-adjust balik nggak dihitung selisih) + Promotion + Rebate, Credit Log ber-ID vs UP / CUT CREDIT, cek ID + nominal kalau nggak pas) + Coin Log (BO Credit Logs per hari 01:00:00 – 00:59:59 besoknya, download Excel + salin saldo akhir). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO + Sesi qrishoki tempel (qrishoki login di profile Chrome lain, tanpa bridge) + Login qrishoki khusus menu Settlement per web (ikut Refund / Chrome ini / Profile lain)
 // @author       You
 // @include      *instant_transaction*
@@ -5652,6 +5652,64 @@ async function bkWdBO(tgl){
 //   keluar = WD tanggal D di buku, BO baru confirm D+1  -> Buku − BO plus. Kalau confirm > D+1 00:59:59, Coin Log-nya juga masuk D+1.
 //   masuk  = BO confirm D tapi Transaction Date D−1      -> buku udah nyatet di D−1 (Buku − BO minus).
 // listD = BO WD confirm D · listD1 = BO WD confirm D+1 (null kalau D = hari ini)
+// v2.74.0 COIN LOG vs BO PER TID. Coin Log tgl D (01:00:00 – besoknya 00:59:59 jam Coin Log) = BO confirm tgl D (00:00 – 23:59 WIB).
+// BO = Transaction New Record · semua jenis · Confirm · Fund Method ALL (per jam). Credit Log tipe PROMOTION / REACH TO / CASHREBATE / REFCOMM
+// nggak ada di Transaction New Record -> nggak dicocokin (dicek lewat total di kartunya).
+async function bkNRSemua(tgl){
+  const F = await slFormBO(), out = [];
+  let gagal = '';
+  await paralel(slPotong(tgl), SL_PAR_BO, async p => {
+    if(gagal) return;
+    const body = new URLSearchParams();
+    F.pairs.forEach(([k,v]) => {
+      if(k==='_token') v = csrf() || v;
+      else if(k==='daterange') v = slWIB(p.a) + ' - ' + slWIB(p.z - 1000);
+      else if(k==='status') v = F.confirm;
+      else if(k==='form_option') v = 'Search';
+      body.append(k, v);
+    });
+    body.append('fund_methods[]', F.fmAll); body.append('promo_data', '');
+    try{
+      let r, e0;
+      for(let n=0; n<2; n++){
+        try{ r = await fetch(TRX_PAGE.ajax, {method:'POST', credentials:'include', headers:HDR_POST, body:body.toString()}); cekRes(r); break; }
+        catch(e){ e0 = e; r = null; if(/sesi BO habis/.test(e.message)) break; await sleep(800); }
+      }
+      if(!r) throw e0;
+      let s = await r.text(); const i = s.indexOf('<tbody'); if(i < 0) return;
+      let z = s.indexOf('<tfoot', i); if(z < 0) z = s.lastIndexOf('</tbody>');
+      s = s.slice(i, z > i ? z : s.length).replace(/<!--[\s\S]*?-->/g, '');
+      const re = /<tr[^>]*>\s*<td[^>]*>\s*\d+\s*<\/td>/g, pos = []; let m; while((m = re.exec(s))) pos.push(m.index);
+      for(let k=0; k<pos.length; k++){
+        const seg = s.slice(pos[k], k+1 < pos.length ? pos[k+1] : s.length), a = slAmtDari(seg);
+        const um = seg.match(/member_details\/[^"'>]*["'][^>]*>([\s\S]*?)<\/a>/), user = um ? (um[1].replace(/<[^>]+>/g,' ').trim().split(/\s+/).filter(w => !/^new$/i.test(w))[0] || '') : '';
+        const jam = seg.match(/\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/g) || [], tid = slTidAsli(seg);
+        if(!tid || !(a[0] || a[1])) continue;
+        out.push({tid, user, debit:a[0] || 0, credit:a[1] || 0, fm:slFundDari(seg), conf:jam[jam.length - 1] || ''});
+      }
+    }catch(e){ gagal = gagal || e.message; }
+  });
+  if(gagal) throw new Error(gagal);
+  const lihat = new Set();
+  return out.filter(x => { const k = x.tid.toLowerCase(); if(lihat.has(k)) return false; lihat.add(k); return true; });
+}
+function bkLogVsBO(cl, bo){
+  const lewat = /^(promotion|reach to|cashrebate|refcomm)$/i, low = v => String(v || '').trim().toLowerCase();
+  const C = cl.filter(x => x.tid && !lewat.test(x.tipe)), mB = new Map(bo.map(x => [normTid(x.tid), x])), mC = new Map();
+  C.forEach(x => { const k = normTid(x.tid); (mC.get(k) || mC.set(k, []).get(k)).push(x); });
+  const logLebih = [], boLebih = [], beda = [];
+  for(const [k, L] of mC){
+    const b = mB.get(k);
+    if(!b){ logLebih.push(...L); continue; }
+    const tot = L.reduce((t, x) => t + x.amt, 0), nb = b.debit || b.credit;
+    if(Math.abs(tot - nb) > BK_TOL) beda.push({tid:L[0].tid, user:b.user, log:tot, bo:nb, tipe:L[0].tipe, t:L[0].t, fm:b.fm});
+    if(L.length > 1) beda.push({tid:L[0].tid, user:b.user, log:tot, bo:nb, tipe:L.map(x => x.tipe).join(' + '), t:L[0].t, fm:b.fm, dobel:L.length});
+  }
+  for(const [k, b] of mB) if(!mC.has(k)) boLebih.push(b);
+  const efek = x => /^debit$/i.test(x.arah) ? -x.amt : x.amt;   // efek ke saldo coin (Credit Log Credit = coin agent nambah)
+  return {logLebih, boLebih, beda, nLog:C.length, nBO:bo.length,
+    logAmt:logLebih.reduce((t, x) => t + efek(x), 0), boAmt:boLebih.reduce((t, x) => t + (x.debit || 0) - (x.credit || 0), 0)};
+}
 function bkWdCari(r, listD, listD1, wb, tgl, listD0){
   const low = v => String(v == null ? '' : v).trim().toLowerCase(), D0 = stGeser(tgl, -1), D1 = stGeser(tgl, 1), clZ = clAkhir(tgl);
   const wa = r.wdAdj, buang = new Set(wa && wa.pakai ? wa.pakai.filter(x => x.hariIni && !x.netral).map(x => x.wdTid) : []);
@@ -5903,6 +5961,25 @@ function bkRender(){
     ? `<div class="sl-ok">✅ COIN buku ${slEsc(r.tgl)} = Coin Log (${clRp(cb.log.akhir)})</div>`
     : `<div class="sl-ok" style="color:#f87171;border-color:#f87171">❌ COIN buku ${slEsc(r.tgl)} beda sama Coin Log: selisih ${sgn(Math.round(cb.selisih))}${Math.abs(cb.baru) > BK_TOL ? ' (baru di tanggal ini ' + sgn(Math.round(cb.baru)) + ')' : ' (bawaan hari sebelumnya)'}</div>`;
   if(semuaPas) out += `<div class="sl-ok">✓ Semua pas — buku ${slEsc(r.tgl)} sama dengan BO.</div>`;
+  // v2.74.0: Coin Log vs BO per TID
+  if(r.logBOErr) out += `<div class="hint" style="color:#f87171;margin:10px 0 0">⚠ Coin Log vs BO per TID gagal: ${slEsc(r.logBOErr)}</div>`;
+  else if(r.logBO){
+    const L = r.logBO, MX = 300;
+    const ada = L.logLebih.length || L.boLebih.length || L.beda.length;
+    out += `<div class="${ada ? 'hint' : 'sl-ok'}" style="margin:10px 0 0">🪙 Coin Log vs BO per TID (${slEsc(clAwal(r.tgl).slice(5))} – ${slEsc(clAkhir(r.tgl).slice(5))} vs BO confirm ${slEsc(r.tgl)}): Coin Log ${formatRibuan(L.nLog)} trx · BO ${formatRibuan(L.nBO)} trx`
+      + (ada ? ` · <b style="color:#fbbf24">Coin Log lebih ${L.logLebih.length} (${sgn(L.logAmt)})</b> · <b style="color:#f87171">BO lebih ${L.boLebih.length} (${sgn(L.boAmt)})</b>${L.beda.length ? ' · nominal beda ' + L.beda.length : ''}` : ' · ✓ semua TID cocok') + ' <small style="color:#9a96c0">(promo / reach to / rebate / reff dicek lewat total)</small></div>';
+    if(ada){
+      const rows = []
+        .concat(L.logLebih.slice(0, MX).map(x => `<tr><td>Coin Log lebih</td><td class="m">${slEsc(x.tid)}</td><td>${slEsc(x.tipe)} · ${x.arah}</td><td class="n">${stRp(x.amt)}</td><td class="m" style="font-size:11px">${slEsc(x.t)} · oleh ${slEsc(x.by || '-')}</td></tr>`))
+        .concat(L.boLebih.slice(0, MX).map(x => `<tr><td style="color:#f87171">BO lebih</td><td class="m">${slEsc(x.user || '-')}</td><td>${slEsc(x.fm)} · ${x.debit ? 'Debit' : 'Credit'}</td><td class="n">${stRp(x.debit || x.credit)}</td><td class="m" style="font-size:11px">TID ${slEsc(x.tid)} · confirm ${slEsc(x.conf)}</td></tr>`))
+        .concat(L.beda.slice(0, MX).map(x => `<tr><td style="color:#f87171">${x.dobel ? 'Coin Log dobel ×' + x.dobel : 'Nominal beda'}</td><td class="m">${slEsc(x.user || x.tid)}</td><td>${slEsc(x.tipe)} · ${slEsc(x.fm)}</td><td class="n">${stRp(x.log)} vs ${stRp(x.bo)}</td><td class="m" style="font-size:11px">TID ${slEsc(x.tid)} · ${slEsc(x.t)}</td></tr>`));
+      out += `<div class="st-bar"><span class="hint" style="margin:0">Coin Log lebih = TID · BO lebih = ID member.</span><span class="grow"></span><button class="btn sm" type="button" id="bk-copy-log">⧉ Salin</button></div><div class="am-box"><table class="sl-tb"><thead><tr><th>Jenis</th><th>TID / ID</th><th>Tipe</th><th style="text-align:right">Nominal</th><th>Detail</th></tr></thead><tbody>${rows.join('')}</tbody></table></div>`;
+      if(Math.max(L.logLebih.length, L.boLebih.length) > MX) out += `<div class="hint" style="margin:4px 0 0;color:#fbbf24">⚠ Ditampilin max ${MX} per jenis.</div>`;
+      r.salinLog = L.logLebih.map(x => ['Coin Log lebih', x.tid, stRp(x.amt), x.tipe + ' ' + x.arah, x.t].join('\t'))
+        .concat(L.boLebih.map(x => ['BO lebih', x.user || '-', stRp(x.debit || x.credit), x.fm + ' ' + (x.debit ? 'Debit' : 'Credit'), 'TID ' + x.tid + ' ' + x.conf].join('\t')))
+        .concat(L.beda.map(x => [x.dobel ? 'Coin Log dobel' : 'Nominal beda', x.user || x.tid, stRp(x.log) + ' vs ' + stRp(x.bo), x.tipe, 'TID ' + x.tid].join('\t'))).join('\n');
+    }
+  } else if(cb && cb.log && !cb.pas) out += `<div class="hint" style="margin:10px 0 0">⏳ Coin Log vs BO per TID — nunggu…</div>`;
   const baris = [];
   const kTemu = z => z.arah === 'id' ? '<span class="k" style="color:#fbbf24">🔁 ID beda (saling nutup)</span>' : z.arah === 'beda' ? '<span class="k" style="color:#f87171">Nominal beda</span>'
     : `<span class="k" style="color:${z.arah === 'bo' ? '#fbbf24' : '#f87171'}">${z.nyebrang ? '🌙 Nyebrang tengah malam' : z.arah === 'bo' ? 'Ada di BO · buku nggak' : 'Ada di buku · BO nggak'}${z.yakin ? '' : ' <small style="display:inline;color:#9a96c0">(kandidat)</small>'}</span>`;
@@ -6092,6 +6169,13 @@ async function bkHitung(){
       }catch(e){ x.err = e.message; }
       x.cariJalan = false; bkRender();
     }
+    // v2.74.0: COIN vs Coin Log nggak pas -> Coin Log vs BO per TID
+    if(r.cb && r.cb.log && !r.cb.pas && r.coin){
+      st.textContent = '⏳ COIN vs Coin Log nggak pas — cocokin Coin Log vs BO per TID (Transaction New Record ' + tgl + ', per jam)…';
+      try{ const bo = await bkNRSemua(tgl); if(!aktif()) return; r.logBO = bkLogVsBO(r.coin.cl, bo); }
+      catch(e){ r.logBOErr = e.message; }
+      bkRender();
+    }
     if(!aktif()) return;
     const nOk = r.dep.filter(x => x.pas).length, cek = [r.cb.log && ['COIN vs Coin Log', r.cb.pas], r.coinH && ['coin harian', r.coinH.pas], r.wd && ['WD', r.wd.pas || r.wd.pasNyb], r.promo && ['promo', r.promo.pas], r.rebate && ['rebate', r.rebate.pas], r.reff && ['reff', r.reff.pas], r.coin && ['coin', !r.coin.aneh.length]].filter(Boolean);
     st.textContent = '✓ ' + tgl + ' · ' + cek.map(([a,b]) => a + (b ? ' ✓' : ' ✗')).join(' · ') + ' · deposit ' + nOk + '/' + r.dep.length + ' pas · ' + ((Date.now()-t0)/1000).toFixed(1) + ' dtk';
@@ -6152,6 +6236,7 @@ $('#bk-yday').addEventListener('click', () => bkSet(stHariWIB(1)));
 $('#bk-today').addEventListener('click', () => bkSet(stHariWIB(0)));
 $('#bk-go').addEventListener('click', () => bkHitung());
 $('#bk-hasil').addEventListener('click', e => {
+  if(e.target.closest('#bk-copy-log') && bkHasil && bkHasil.salinLog){ salin(bkHasil.salinLog); toast(bkHasil.salinLog.split('\n').length + ' baris Coin Log vs BO disalin'); return; }
   if(!e.target.closest('#bk-copy') || !bkHasil || !bkHasil.salin) return;
   salin(bkHasil.salin); toast(bkHasil.salin.split('\n').length + ' baris selisih buku disalin');
 });
