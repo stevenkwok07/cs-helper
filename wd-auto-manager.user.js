@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.76.0
-// @description  Dashboard auto confirm / reject WD per gateway (jenis bank / e-wallet dibaca dari BO per web) & nominal + Refund Bridge (mode Tab qrishoki: tab mati / ketiduran -> otomatis ambil langsung pakai login qrishoki Chrome ini) + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + NEW MEMBER (WD pertama / "First Time" di BO) bisa ON / OFF: OFF = nggak di-auto confirm / auto reject, dibiarkan pending + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal) + Balance Mutation Report qrishoki (Settlement hari ini, Gross / Nett bisa di-copy) + Selisih Deposit (qrishoki Success per paid date vs BO Transaction New Record Credit Confirm, keluarin ID + nominal + TID yang selisih) + Selisih Withdraw (qrishoki Withdraw Report Success, Total Amount vs BO Debit Confirm yang diproses Payment Gateway) + Cek Buku (COIN buku per tanggal = rumus COIN HISTORY!A3 s/d tanggal itu vs saldo akhir Coin Log 01:00:00 – 00:59:59 besoknya, cek utama + Google Sheet semua tab & semua baris (kecuali tab di-lock) vs BO Transaction Summary per fund method + Withdraw (WD yang di-confirm lalu di-adjust balik nggak dihitung selisih) + Promotion + Rebate, Credit Log ber-ID vs UP / CUT CREDIT, cek ID + nominal kalau nggak pas) + Coin Log (BO Credit Logs per hari 01:00:00 – 00:59:59 besoknya, download Excel + salin saldo akhir). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO + Sesi qrishoki tempel (qrishoki login di profile Chrome lain, tanpa bridge) + Login qrishoki khusus menu Settlement per web (ikut Refund / Chrome ini / Profile lain)
+// @version      2.77.0
+// @description  Dashboard auto confirm / reject WD per gateway (jenis bank / e-wallet dibaca dari BO per web) & nominal + Refund Bridge (mode Tab qrishoki: tab mati / ketiduran -> otomatis ambil langsung pakai login qrishoki Chrome ini) + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + NEW MEMBER (WD pertama / "First Time" di BO) bisa ON / OFF: OFF = nggak di-auto confirm / auto reject, dibiarkan pending + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal) + Balance Mutation Report qrishoki (Settlement hari ini, Gross / Nett bisa di-copy) + Selisih Deposit (qrishoki Success per paid date vs BO Transaction New Record Credit Confirm, keluarin ID + nominal + TID yang selisih) + Selisih Withdraw (qrishoki Withdraw Report Success, Total Amount vs BO Debit Confirm yang diproses Payment Gateway) + Cek Buku BO UG & GIGA (COIN buku per tanggal = rumus COIN HISTORY!A3 s/d tanggal itu vs saldo akhir Coin Log 01:00:00 – 00:59:59 besoknya, cek utama + Google Sheet semua tab & semua baris (kecuali tab di-lock) vs BO Transaction Summary per fund method + Withdraw (WD yang di-confirm lalu di-adjust balik nggak dihitung selisih) + Promotion + Rebate, Credit Log ber-ID vs UP / CUT CREDIT, cek ID + nominal kalau nggak pas) + Coin Log (BO Credit Logs per hari 01:00:00 – 00:59:59 besoknya, download Excel + salin saldo akhir). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO + Sesi qrishoki tempel (qrishoki login di profile Chrome lain, tanpa bridge) + Login qrishoki khusus menu Settlement per web (ikut Refund / Chrome ini / Profile lain)
 // @author       You
 // @include      *instant_transaction*
 // @include      *instanttransaction*
@@ -5339,7 +5339,17 @@ function bkKunci(s){
   let k = bkUp(s).replace(/[^A-Z0-9 \-]/g, '').replace(/^(BANK|E-?WALLET|PULSA|BCA BOT WD|BOT WD)\s+/, '').replace(/\s+\d+$/, '').trim();
   return BK_ALIAS[k] || k;
 }
-const bkKunciBO = label => { const p = label.split(' / ').map(x => x.trim()); return bkKunci(/^(bank|e-?wallet|pulsa|crypto.*)$/i.test(p[0]) ? (p[1] || p[0]) : p[0]); };
+// v2.77.0: BO UG -> "Payment Gateway / NETZPAY", "Promo / …" (GIGA: "Bank / BCA", "E-wallet / DANA")
+const bkKunciBO = label => { const p = label.split(' / ').map(x => x.trim()); return bkKunci(/^(bank|e-?wallet|pulsa|crypto.*|payment gateway|promo)$/i.test(p[0]) ? (p[1] || p[0]) : p[0]); };
+// v2.77.0: label Transaction Summary -> option fund method Transaction New Record.
+//   GIGA: value = label ("Bank / BCA") · UG: value kode (bank1268 / ewallet286 / pg_50), teksnya "BCA" / "OVO E-Wallet" / "ALL NETZPAY"
+function bkOpsiFm(opts, label){
+  const sama = opts.find(x => bkUp(x.value) === bkUp(label)); if(sama) return sama;
+  const k = bkKunciBO(label), pg = /^payment gateway\s*\//i.test(label);
+  const kOpt = o => bkKunci(bkUp(o.text).replace(/^ALL\s+/, '').replace(/\s+(E-?WALLET|PULSA)$/, ''));
+  const cocok = opts.filter(o => !/^all$/i.test(o.value) && !/^\d+$/.test(o.value) && kOpt(o) === k);
+  return cocok.find(o => pg === /^pg_/i.test(o.value)) || cocok[0];
+}
 const bkSama = (a, b) => { a = a.replace(/[\s-]/g,''); b = b.replace(/[\s-]/g,''); return a === b || (a.length >= 3 && b.startsWith(a)) || (b.length >= 3 && a.startsWith(b)); };
 // v2.66.0: tab transaksi = COIN HISTORY + tab yang baris 4-nya ada DATE & USER ID, nggak di-lock, bukan LOGIN / AKUN / NOMOR
 function bkTabTrx(wb){
@@ -5461,12 +5471,12 @@ function bkCoinBuku(coin, rA3, semua, tgl, note){
     a3:bkAngka((coin[2] || [])[0]), a3Hitung:awal + sd('9999-12-31'), mulai:tglList[0] || '', sampai:tglList[tglList.length - 1] || ''};
 }
 // BO Transaction Summary (Confirm) -> {fm:[{label,kunci,n,dep,wd}], tot:{dep,wd,adjDep,adjWd,promo,cancel,rebate}}
-const BK_SUM = BO_GIGA ? {form:'/transactions/transaction', ajax:'/transactions/transaction_ajax'} : null;
+// v2.77.0: BO UG -> /transaction_summary (POST /transaction_summary_ajax), kolom & baris Total (di <tfoot>) sama kayak GIGA
+const BK_SUM = BO_GIGA ? {form:'/transactions/transaction', ajax:'/transactions/transaction_ajax'} : {form:'/transaction_summary', ajax:'/transaction_summary_ajax'};
 async function bkSummary(tgl, dari){
-  if(!BK_SUM) throw new Error('Transaction Summary baru support BO GIGA');
   const r0 = await fetch(BK_SUM.form, {credentials:'include'}); cekRes(r0);
   const d0 = new DOMParser().parseFromString(await r0.text(), 'text/html');
-  const f = [...d0.forms].find(x => /transaction_ajax/.test(x.getAttribute('action')||'')) || d0.getElementById('searchForm');
+  const f = [...d0.forms].find(x => /transaction(_summary)?_ajax/.test(x.getAttribute('action')||'')) || d0.getElementById('searchForm');
   if(!f) throw new Error('form Transaction Summary nggak ketemu');
   const body = new URLSearchParams();
   [...f.elements].forEach(el => {
@@ -5552,7 +5562,7 @@ async function bkNR(tgl, pilihFm, reRecord, namaFm){
 }
 // detail BO: Transaction New Record · Credit · Confirm · fund method <label>
 async function bkDetailBO(tgl, label){
-  const d = await bkNR(tgl, o => o.find(x => bkUp(x.value) === bkUp(label)), /credit/i, label);
+  const d = await bkNR(tgl, o => bkOpsiFm(o, label), /credit/i, label);
   const t = [...d.querySelectorAll('table')].sort((a,b) => b.querySelectorAll('tr').length - a.querySelectorAll('tr').length)[0];
   if(!t) return [];
   const th = [...t.querySelectorAll('thead th')].map(x => x.textContent.trim().toLowerCase());
