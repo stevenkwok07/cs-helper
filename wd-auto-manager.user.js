@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.78.5
+// @version      2.78.6
 // @description  Dashboard auto confirm / reject WD per gateway (jenis bank / e-wallet dibaca dari BO per web) & nominal + Refund Bridge (mode Tab qrishoki: tab mati / ketiduran -> otomatis ambil langsung pakai login qrishoki Chrome ini) + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + NEW MEMBER (WD pertama / "First Time" di BO) bisa ON / OFF: OFF = nggak di-auto confirm / auto reject, dibiarkan pending + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal) + Balance Mutation Report qrishoki (Settlement hari ini, Gross / Nett bisa di-copy) + Selisih Deposit (qrishoki Success per paid date vs BO Transaction New Record Credit Confirm, keluarin ID + nominal + TID yang selisih) + Selisih Withdraw (qrishoki Withdraw Report Success, Total Amount vs BO Debit Confirm yang diproses Payment Gateway) + Cek Buku BO UG & GIGA (COIN buku per tanggal = rumus COIN HISTORY!A3 s/d tanggal itu vs saldo akhir Coin Log 01:00:00 – 00:59:59 besoknya, cek utama + Google Sheet semua tab & semua baris (kecuali tab di-lock) vs BO Transaction Summary per fund method + Withdraw (WD yang di-confirm lalu di-adjust balik nggak dihitung selisih) + Promotion + Rebate, Credit Log ber-ID vs UP / CUT CREDIT, cek ID + nominal kalau nggak pas) + Coin Log (BO Credit Logs per hari 01:00:00 – 00:59:59 besoknya, download Excel + salin saldo akhir). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO + Sesi qrishoki tempel (qrishoki login di profile Chrome lain, tanpa bridge) + Login qrishoki khusus menu Settlement per web (ikut Refund / Chrome ini / Profile lain)
 // @author       You
 // @include      *instant_transaction*
@@ -5414,7 +5414,7 @@ function bkBaca(wb, tgl){
   const kol = {}, upcut = [], info = {rumusA3:rA3, tab:[...new Set(rg.map(x => x.tab))]}, tot = {A:0, bank:0}, cum = {hari:{}}, batas = stGeser(tgl, -16);
   // v2.57.4: coin per tanggal buku (16 hari ke belakang s/d kemarin) -> kumulatif, adjustment / refund yang nyebrang hari jadi impas
   // v2.63.0: cum.semua = SEMUA tanggal di buku (tanpa batas) -> coin buku per tanggal (rumus A3 dipotong s/d tanggal itu)
-  cum.semua = {};
+  cum.semua = {}; const sesudah = [];   // v2.78.6: baris tanggal > tgl (ikut di A3 buku, nggak dihitung coin s/d tgl)
   const kumul = (dt, k, v) => {
     if(!dt) return; const s = cum.semua[dt] || (cum.semua[dt] = {A:0, bank:0}); s[k] += v;
     if(dt < batas || dt > stHariWIB(0)) return; const h = cum.hari[dt] || (cum.hari[dt] = {A:0, bank:0}); h[k] += v;
@@ -5438,7 +5438,7 @@ function bkBaca(wb, tgl){
     for(let i = g.r1; i <= Math.min(g.r2, rows.length - 1); i++){
       const r = rows[i]; if(!r) continue;
       const dt = bkTgl(r[cD]); if(!dt) continue;
-      if(dt !== tgl){ for(let c = g.c1; c <= g.c2; c++){ const v = Math.round(bkAngka(r[c])); if(v) kumul(dt, 'bank', v); } continue; }
+      if(dt !== tgl){ for(let c = g.c1; c <= g.c2; c++){ const v = Math.round(bkAngka(r[c])); if(v){ kumul(dt, 'bank', v); if(dt > tgl) sesudah.push({tab:g.tab, row:i+1, dt, user:String(r[cU] == null ? '' : r[cU]).trim(), coin:-v}); } } continue; }
       const user = String(r[cU] == null ? '' : r[cU]).trim();
       const nama = cNama >= 0 ? String(r[cNama]||'').trim() : String(r.filter(v => String(v).trim()).slice(-1)[0] || '').trim();
       const jam = cT >= 0 ? (typeof r[cT] === 'number' ? new Date(Math.round((r[cT] % 1) * 864e5)).toISOString().slice(11,19) : String(r[cT]||'').trim()) : '';
@@ -5461,7 +5461,7 @@ function bkBaca(wb, tgl){
     for(let i = g.r1; i <= Math.min(g.r2, rows.length - 1); i++){
       const r = rows[i]; if(!r) continue;
       const dt = bkTgl(r[cD]), v = Math.round(bkAngka(r[0])); if(!dt || !v) continue;
-      kumul(dt, 'A', v);
+      kumul(dt, 'A', v); if(dt > tgl) sesudah.push({tab:g.tab, row:i+1, dt, user:String(r[cU] == null ? '' : r[cU]).trim(), coin:v, A:true});
       if(dt !== tgl) continue;
       tot.A += v;
       // UP / CUT yang langsung dipotong kolom bank di baris yang sama (mis. ESPAY DEBIT 10.000) = efek coin 0 -> bukan credit log
@@ -5478,7 +5478,7 @@ function bkBaca(wb, tgl){
     }
   }
   Object.values(kol).forEach(x => { x.akun = [...x.akun].join(' / '); x.tab = [...x.tab].join(', '); });
-  return {kol, upcut, promo, rebate, reff, info, tot, cum, coin:bkCoinBuku(coin, rA3, cum.semua, tgl, (wb.note || {})['COIN HISTORY'] || {})};
+  return {kol, upcut, promo, rebate, reff, info, tot, cum, sesudah, coin:bkCoinBuku(coin, rA3, cum.semua, tgl, (wb.note || {})['COIN HISTORY'] || {})};
 }
 // v2.63.0 COIN BUKU per tanggal = rumus COIN HISTORY!A3 (E1 + A1 − SUM(kolom bank)) tapi cuma baris s/d tanggal itu.
 // Sel di depan tanda '-' pertama selain A1 (biasanya E1 = coin awal periode) = coin awal. Nggak kebaca -> pakai E1.
@@ -5989,6 +5989,11 @@ function bkRender(){
         ? `Selisih ${clRp(cb.selisih)} udah ada dari sebelum ${slEsc(r.tgl)} (bawaan hari sebelumnya) — gerak coin tanggal ini sendiri PAS. Cek tanggal sebelumnya.`
         : `Selisih baru muncul di ${slEsc(r.tgl)}: <b>${clRp(cb.baru)}</b> → cek UP / CUT CREDIT buku & Credit Log tipe nggak dikenal di bawah.`);
       if(k.topup.length) info.push('Top up di note ' + slEsc(k.awalRef) + ': ' + k.topup.map(t => slEsc(t.tgl.slice(5)) + ' ' + clRp(t.amt) + (t.ket ? ' (' + slEsc(t.ket) + ')' : '')).join(' · '));
+      // v2.78.6: A3 buku ngitung SEMUA baris, tool cuma s/d tanggal ini -> tampilin baris tanggal sesudahnya yang ada nominalnya
+      { const S = (r.sesudah || []).filter(x => x.coin), net = S.reduce((t, x) => t + x.coin, 0);
+        if(S.length) info.push(`ℹ Baris buku tanggal <b>sesudah ${slEsc(r.tgl)}</b> (ikut dihitung A3 di sheet, nggak dihitung coin s/d ${slEsc(r.tgl)}): efek coin <b>${sgn(net)}</b> — `
+          + S.slice(0, 15).map(x => slEsc(x.tab) + ' baris ' + x.row + ' ' + slEsc(x.dt.slice(5)) + (x.user ? ' ' + slEsc(x.user) : '') + ' ' + sgn(x.coin) + (x.A ? ' (UP/CUT)' : '')).join(' · ') + (S.length > 15 ? ' · …' : '')
+          + ` → coin A3 sheet = coin s/d ${slEsc(r.tgl)} ${sgn(net)}.`); }
       if(k.a3 != null && Math.abs(k.a3 - k.a3Hitung) > BK_TOL) info.push(`ℹ A3 buku ${clRp(k.a3)} ≠ hitungan script ${clRp(k.a3Hitung)} — rumus A3 di buku nggak nyakup semua baris / tab (script baca semua), atau ada baris tanpa tanggal.`);
       html += kartu('🪙 COIN Buku vs Coin Log', subCb,
         [['Coin buku akhir ' + slEsc(r.tgl.slice(5)), clRp(k.akhir)], ['Coin Log saldo akhir', `${clRp(cb.log.akhir)} <small style="color:#9a96c0">(${slEsc(cb.log.tAkhir.slice(5))})</small>`],
@@ -6181,7 +6186,7 @@ async function bkHitung(){
     const B = bkBaca(wb, tgl), T = sum.tot;
     // v2.78.5: UP / CUT buku kemarin & besok -> adjustment BO tgl ini yang dicatat buku beda tanggal (nyebrang) nggak dihitung selisih
     const upcutLain = [stGeser(tgl, -1), stGeser(tgl, 1)].flatMap(d => { try{ return bkBaca(wb, d).upcut.map(y => Object.assign({tglBuku:d}, y)); }catch(e){ return []; } });
-    const r = {tgl, dep:[], cb:{buku:B.coin, nunggu:true}, upcutLain};   // cb = 🪙 COIN BUKU vs COIN LOG (cek utama)
+    const r = {tgl, dep:[], cb:{buku:B.coin, nunggu:true}, upcutLain, sesudah:B.sesudah};   // cb = 🪙 COIN BUKU vs COIN LOG (cek utama)
     // deposit per kunci
     const dipakai = new Set();
     for(const x of Object.values(B.kol)){
