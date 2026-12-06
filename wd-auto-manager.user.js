@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.80.3
+// @version      2.80.4
 // @description  Dashboard auto confirm / reject WD per gateway (jenis bank / e-wallet dibaca dari BO per web) & nominal + Refund Bridge (mode Tab qrishoki: tab mati / ketiduran -> otomatis ambil langsung pakai login qrishoki Chrome ini) + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + NEW MEMBER (WD pertama / "First Time" di BO) bisa ON / OFF: OFF = nggak di-auto confirm / auto reject, dibiarkan pending + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal) + Balance Mutation Report qrishoki (Settlement hari ini, Gross / Nett bisa di-copy) + Selisih Deposit (qrishoki Success per paid date vs BO Transaction New Record Credit Confirm, keluarin ID + nominal + TID yang selisih) + Selisih Withdraw (qrishoki Withdraw Report Success, Total Amount vs BO Debit Confirm yang diproses Payment Gateway) + Cek Buku BO UG & GIGA (COIN buku per tanggal = rumus COIN HISTORY!A3 s/d tanggal itu vs saldo akhir Coin Log 01:00:00 – 00:59:59 besoknya, cek utama + Google Sheet semua tab & semua baris (kecuali tab di-lock) vs BO Transaction Summary per fund method + Withdraw (WD yang di-confirm lalu di-adjust balik nggak dihitung selisih) + Promotion + Rebate, Credit Log ber-ID vs UP / CUT CREDIT, cek ID + nominal kalau nggak pas) + Coin Log (BO Credit Logs per hari 01:00:00 – 00:59:59 besoknya, download Excel + salin saldo akhir). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO + Sesi qrishoki tempel (qrishoki login di profile Chrome lain, tanpa bridge) + Login qrishoki khusus menu Settlement per web (ikut Refund / Chrome ini / Profile lain)
 // @author       You
 // @include      *instant_transaction*
@@ -4853,6 +4853,7 @@ async function slwTrxUser(user, tgl){
       fund: slFundDari(seg),
       status: ((seg.match(/>\s*(Confirmed|Rejected|Cancelled|In Progress|Pending|Processing)\s*</i)||[])[1] || ''),
       debit: slAmtDari(seg)[0] || 0,
+      jam: ((seg.match(/\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/g) || []).pop() || ''),
       notes: last >= 0 ? txt(seg.slice(last, tr > 0 ? tr : seg.length)) : ''
     };
   });
@@ -4944,6 +4945,18 @@ $('#slw-grid').addEventListener('click', e => {
   try{ localStorage.setItem('wdm_slw_cs', cs); }catch(x){}
   salin(slwBarisSheet(slwHasil, cs)); toast('2 baris WD qrishoki ' + slTglID(slwHasil.tgl) + ' disalin');
 });
+// v2.80.4: WD QRISHOKI di Cek Buku nggak pas -> qrishoki Withdraw Report Success vs BO per TID (cara menu Selisih Withdraw),
+// termasuk cari ID member + cek udah ditarik (Adjustment debit nominal sama, tgl −1 s/d +1)
+async function bkWdQhPerId(tgl){
+  const pot = slPotong(tgl), qh = [], bo = [];
+  await slFormBO();
+  await Promise.all([paralel(pot, SL_PAR_QH, p => slwTarikQH(p, qh)), paralel(pot, SL_PAR_BO, p => slwTarikBO(p, bo))]);
+  const unik = l => { const s = new Set(); return l.filter(x => { if(!x.tid) return true; if(s.has(x.tid)) return false; s.add(x.tid); return true; }); };
+  const c = slwCocok(unik(qh), unik(bo));
+  await paralel(c.qhSaja.slice(0, 200), 4, async q => { try{ await slwCariID(q, tgl); }catch(e){} });
+  c.beres = await slwCekTarik(c, tgl, null);
+  return c;
+}
 async function slwHitung(){
   const tgl = $('#slw-tgl').value, st = $('#slw-st');
   if(!/^\d{4}-\d{2}-\d{2}$/.test(tgl)) return;
@@ -6335,17 +6348,26 @@ function bkRingkas(r){
   // 3) GABUNGAN (total): QRISHOKI, PG (ABCFASTPAY / NETZPAY …), WD QRISHOKI, promo, rebate — ID dicari kalau nggak pas
   const g = [], gId = [];
   r.dep.filter(x => !perIdDep(x) && (x.bo || x.buku)).forEach(x => {
-    g.push([slEsc(x.kunci), x.bo, x.buku, x.buku - x.bo, okB(x.pas, x.pas ? 'PAS' : 'NGGAK PAS')]);
+    const idSum = x.qh ? x.qh.qhSaja.reduce((t, z) => t + z.amt, 0) - x.qh.boSaja.reduce((t, z) => t + z.amt, 0) + x.qh.beda.reduce((t, z) => t + z.q.amt - z.b.amt, 0) : null;
+    const pasId = idSum != null && Math.abs(x.buku - x.bo - idSum) <= BK_TOL;
+    g.push([slEsc(x.kunci), x.bo, x.buku, x.buku - x.bo, okB(x.pas || pasId, x.pas ? 'PAS' : pasId ? 'PAS (kejelasin per ID)' : 'NGGAK PAS')]);
     if(x.pas) return;
     if(x.qh){ x.qh.qhSaja.forEach(z => gId.push([slEsc(x.kunci), slEsc(z.user), z.amt, slEsc(z.asli || z.tid || '-'), 'Qrishoki ada · BO nggak']));
       x.qh.boSaja.forEach(z => gId.push([slEsc(x.kunci), slEsc(z.user), z.amt, slEsc(z.asli || z.tid || '-'), 'BO ada · qrishoki nggak']));
       x.qh.beda.forEach(z => gId.push([slEsc(x.kunci), slEsc(z.b.user), z.b.amt, slEsc(z.b.asli || z.b.tid), 'nominal beda · qrishoki ' + stRp(z.q.amt)])); }
     if(x.cari) x.cari.temuan.forEach(z => gId.push([slEsc(x.kunci), slEsc(z.user || '-'), z.amt, slEsc(tidDari(z) || '-'), slEsc(ketTemu(z))]));
   });
-  if(r.wd){ const w = r.wd, pas = w.pas || w.pasNyb;
-    g.push(['WITHDRAW' + (w.pgQh ? ' (QRISHOKI)' : ''), w.bo, w.buku, w.buku - w.bo, okB(pas, pas ? 'PAS' : 'NGGAK PAS')]);
+  if(r.wd){ const w = r.wd, Q = w.qhId;
+    const idSum = Q ? Q.qhSaja.reduce((t, x) => t + x.amt, 0) + (Q.beres || []).reduce((t, x) => t + (x.sisi === 'qh' ? x.amt : -x.amt), 0) - Q.boSaja.reduce((t, x) => t + x.amt, 0) + Q.beda.reduce((t, x) => t + x.q.amt - x.b.amt, 0) : 0;
+    const pasId = !!Q && Math.abs(w.buku - w.bo - idSum) <= BK_TOL, pas = w.pas || w.pasNyb || pasId;
+    g.push(['WITHDRAW' + (w.pgQh ? ' (QRISHOKI)' : ''), w.bo, w.buku, w.buku - w.bo, okB(pas, w.pas ? 'PAS' : pas ? 'PAS (kejelasin per ID)' : 'NGGAK PAS')]);
+    if(Q){ (Q.beres || []).forEach(x => gId.push(['WITHDRAW', slEsc(x.id || x.user || '-'), x.amt, slEsc(x.asli || x.tid || '-'), slEsc(x.sisi === 'qh' ? `WD sukses di qrishoki, di BO ${x.boSt || 'reject'} → saldo ditarik ${x.tarik.jam || ''} (Adjustment ${x.tarik.tid}${x.tarik.notes ? ' · ' + x.tarik.notes : ''})` : 'BO confirm, qrishoki nggak → ditarik')]));
+      Q.qhSaja.forEach(x => gId.push(['WITHDRAW', slEsc(x.id || '-'), x.amt, slEsc(x.asli || x.tid || '-'), slEsc('qrishoki sukses, BO ' + (x.boSt || 'nggak ada') + ' — belum ditarik')]));
+      Q.boSaja.forEach(x => gId.push(['WITHDRAW', slEsc(x.user || '-'), x.amt, slEsc(x.asli || x.tid || '-'), 'BO confirm, qrishoki nggak sukses']));
+      Q.beda.forEach(x => gId.push(['WITHDRAW', slEsc(x.b.user || '-'), x.b.amt, slEsc(x.b.asli || x.b.tid || '-'), 'nominal beda · qrishoki ' + stRp(x.q.amt)])); }
+    if(w.qhIdErr) gId.push(['WITHDRAW', '-', 0, '-', slEsc('cek per TID gagal: ' + w.qhIdErr)]);
     (w.qhPend || []).forEach(a => gId.push(['WITHDRAW', slEsc(a.user), a.debit, slEsc(a.tid || '-'), 'WD pending dibayar lewat qrishoki (Adjustment "QRISHOKI WD PENDING", nggak di-refund) — ikut dihitung di BO WD QRISHOKI ✓']));
-    if(!pas) ((w.cek && w.cek.temuan) || []).filter(z => z.bagian && /PG/.test(z.bagian)).forEach(z => gId.push(['WITHDRAW', slEsc(z.user || '-'), z.amt, slEsc(tidDari(z) || '-'), slEsc(ketTemu(z))])); }
+    if(!pas && !Q) ((w.cek && w.cek.temuan) || []).filter(z => z.bagian && /PG/.test(z.bagian)).forEach(z => gId.push(['WITHDRAW', slEsc(z.user || '-'), z.amt, slEsc(tidDari(z) || '-'), slEsc(ketTemu(z))])); }
   if(r.promo && (r.promo.bo || r.promo.buku)) g.push(['PROMOTION', r.promo.bo - r.promo.cancel, r.promo.buku, r.promo.buku - (r.promo.bo - r.promo.cancel), okB(r.promo.pas, r.promo.pas ? 'PAS' : 'NGGAK PAS')]);
   if(r.rebate && (r.rebate.bo || r.rebate.buku)) g.push(['REBATE', Math.round(r.rebate.bo), r.rebate.buku, Math.round(r.rebate.buku - r.rebate.bo), okB(r.rebate.pas, r.rebate.pas ? 'PAS' : 'NGGAK PAS')]);
   const tbl = (kol, b) => tabel(kol, b.map(x => x.map((v, i) => typeof v === 'number' && i > 0 && i < 3 ? stRp(v) : v)));
@@ -6504,6 +6526,12 @@ async function bkHitung(){
       try{ x.qh = await bkQhPerId(tgl); }catch(e){ x.qhErr = e.message + (/qrishoki/i.test(e.message) ? '' : ' (login qrishoki di Chrome ini?)'); }
       if(!aktif()) return; bkRender();
     }
+    if(r.wd && r.wd.pgQh && !r.wd.pas){
+      if(!aktif()) return;
+      st.textContent = '⏳ WD QRISHOKI nggak pas — cocokin qrishoki Withdraw vs BO per TID ' + tgl + '…';
+      try{ r.wd.qhId = await bkWdQhPerId(tgl); }catch(e){ r.wd.qhIdErr = e.message; }
+      if(!aktif()) return; bkRender();
+    }
     // v2.74.0: COIN vs Coin Log nggak pas -> Coin Log vs BO per TID
     if(r.cb && r.cb.log && !r.cb.pas && r.coin){
       st.textContent = '⏳ COIN vs Coin Log nggak pas — cocokin Coin Log vs BO per TID (Transaction New Record ' + tgl + ', per jam)…';
@@ -6541,6 +6569,15 @@ async function bkHitung(){
       }
       (sl.tanpaId || []).forEach(x => rinci.push({user:'(Coin Log tanpa TID)', amt:Math.round(x.deb - x.kre), tid:'', ket:`${x.tipe || '-'} · ${x.deb ? 'Debit ' + stRp(x.deb) : 'Credit ' + stRp(x.kre)} · ${x.t} · oleh ${x.by || '-'} — nggak ada di BO, cek ada di buku nggak`}));
       // selisih buku vs BO (Coin harian kumulatif s/d tgl ini) yang bukan WD nyebrang di atas
+      // v2.80.4: WD sukses di qrishoki tapi di BO reject -> buku (AUTOWD) udah nyatet tgl ini, Coin Log baru pas saldo ditarik (Adjustment)
+      if(r.wd && r.wd.qhId){
+        const Q = r.wd.qhId;
+        (Q.beres || []).filter(x => x.sisi === 'qh' && x.tarik && x.tarik.jam && x.tarik.jam.slice(0, 10) > tgl).forEach(x => rinci.push({user:x.id || '-', amt:x.amt, tid:x.asli || x.tid || '',
+          note:'coin masuk tanggal ' + (+x.tarik.jam.slice(8, 10)) + ' ) ( WD sukses di-reject, tarik saldo tanggal ' + (+x.tarik.jam.slice(8, 10)),
+          ket:`WD qrishoki sukses, di BO reject → buku catat tgl ${tgl.slice(8)}; saldo ditarik (Adjustment TID ${x.tarik.tid} · ${x.tarik.notes || ''}) ${x.tarik.jam}`}));
+        Q.qhSaja.forEach(x => rinci.push({user:x.id || '-', amt:x.amt, tid:x.asli || x.tid || '', note:'WD sukses di qrishoki, di BO ' + (x.boSt || 'nggak confirm') + ' ) ( belum ditarik',
+          ket:`WD qrishoki sukses, BO ${x.boSt || '-'} — saldo belum ditarik`}));
+      }
       // v2.79.4: WD yang ada di BO (& Coin Log) tgl ini tapi nggak diinput di buku -> per ID, plus cek di-adjust balik besok
       let wdBoSum = 0;
       { const besok1 = stGeser(tgl, 1), Lbo = ((r.wd && r.wd.cek && r.wd.cek.temuan) || []).filter(z => z.arah === 'bo' && !z.nyebrang);
