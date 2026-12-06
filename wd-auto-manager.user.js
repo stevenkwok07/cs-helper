@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.86.0
+// @version      2.86.1
 // @description  Dashboard auto confirm / reject WD per gateway (jenis bank / e-wallet dibaca dari BO per web) & nominal + Refund Bridge (mode Tab qrishoki: tab mati / ketiduran -> otomatis ambil langsung pakai login qrishoki Chrome ini) + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + NEW MEMBER (WD pertama / "First Time" di BO) bisa ON / OFF: OFF = nggak di-auto confirm / auto reject, dibiarkan pending + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal) + Balance Mutation Report qrishoki (Settlement hari ini, Gross / Nett bisa di-copy) + Selisih Deposit (qrishoki Success per paid date vs BO Transaction New Record Credit Confirm, keluarin ID + nominal + TID yang selisih) + Selisih Withdraw (qrishoki Withdraw Report Success, Total Amount vs BO Debit Confirm yang diproses Payment Gateway) + Cek Buku BO UG & GIGA (COIN buku per tanggal = rumus COIN HISTORY!A3 s/d tanggal itu vs saldo akhir Coin Log 01:00:00 – 00:59:59 besoknya, cek utama + Google Sheet semua tab & semua baris (kecuali tab di-lock) vs BO Transaction Summary per fund method + Withdraw (WD yang di-confirm lalu di-adjust balik nggak dihitung selisih) + Promotion + Rebate, Credit Log ber-ID vs UP / CUT CREDIT, cek ID + nominal kalau nggak pas) + Cek Buku per ID (net coin per ID buku vs BO, QRISHOKI buku vs panel lalu panel vs BO per TID, nyebrang tanggal dipisah dari selisih beneran) + Coin Log (BO Credit Logs per hari 01:00:00 – 00:59:59 besoknya, download Excel + salin saldo akhir). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO + Sesi qrishoki tempel (qrishoki login di profile Chrome lain, tanpa bridge) + Login qrishoki khusus menu Settlement per web (ikut Refund / Chrome ini / Profile lain)
 // @author       You
 // @include      *instant_transaction*
@@ -7010,6 +7010,7 @@ function biRender(){
   });
   for(const [k, judul, sub] of [['qd', 'Deposit QRISHOKI', 'buku vs panel (status ALL · paid date) · panel vs BO per TID'], ['qw', 'WD QRISHOKI', 'buku WD QH vs panel (Success · Total Amount) · panel vs BO per TID']]){
     const x = r[k]; if(!x) continue;
+    if(x.skip){ html += kartu(judul, 'buku = BO → pas, panel qrishoki nggak ditarik', [['Buku', stRp(x.buku)], ['BO', stRp(x.bo) + nn(x.boN)], ['Selisih (Buku − BO)', '0', 1]], true); continue; }
     html += kartu(judul, sub, x.err ? [['', '<span style="color:#f87171">⚠ ' + slEsc(x.err) + '</span>']] :
       [['Buku', stRp(x.buku) + (x.pindah ? ` <small style="color:#9a96c0">(${x.pindah} baris ber-ID dicek per ID)</small>` : '')], ['Panel', x.panel == null ? '⏳' : stRp(x.panel) + nn(x.panelN)], ['Buku − Panel', x.panel == null ? '-' : biSgn(x.buku - x.panel), 1], ['BO', x.bo == null ? '⏳' : stRp(x.bo) + nn(x.boN)]]
       .concat(x.c ? [['TID cocok', formatRibuan(x.c.cocok) || '0', 1], ['Nyebrang keluar (BO besok)', String(x.c.keluar.length), 1], ['Nyebrang masuk (panel kemarin)', String(x.c.masuk.length), 1], ['Selisih beneran', String(x.c.asli.filter(y => !y.lintas && !y.ikutBO).length), 1]] : []),
@@ -7076,10 +7077,6 @@ async function biHitung(){
     const prog = () => { if(aktif()) st.textContent = `⏳ ${tgl} · buku + Summary + BO per jam ${nB}/${nBt} + panel qrishoki (barengan)…`; };
     prog();
     const pBO = biTarikBO(tgl, null, (a, b) => { nB = a; nBt = b; prog(); });
-    const pDep = biPanelDep(tgl).catch(e => e), pWd = biPanelWd(tgl).catch(e => e);
-    // pembanding nyebrang: panel kemarin malam & besok pagi
-    const pDepE = Promise.all([biPanelDep(D0, MALAM), adaD1 ? biPanelDep(D1, PAGI) : []]).then(a => a.flat()).catch(() => []);
-    const pWdE = Promise.all([biPanelWd(D0, MALAM), adaD1 ? biPanelWd(D1, PAGI) : []]).then(a => a.flat()).catch(() => []);
     pBO.catch(() => {});
     const pCl = bkCreditLog(tgl).catch(e => e);   // Coin Log D 01:00:00 – D+1 00:59:59
     const [wb, sum] = await Promise.all([bkFile ? Promise.resolve(bkFile.wb) : sa ? bkWorkbookSA(sid, sa) : bkUnduh('https://docs.google.com/spreadsheets/d/' + sid + '/export?format=xlsx').then(bkWorkbook), bkSummary(tgl)]);
@@ -7133,6 +7130,10 @@ async function biHitung(){
     const oDep = bo.filter(x => x.qhDep), oWd = bo.filter(x => x.qhWd);
     Object.assign(r.qd, {bo:oDep.reduce((t, x) => t + x.credit, 0), boN:oDep.length});
     Object.assign(r.qw, {bo:oWd.reduce((t, x) => t + x.debit, 0), boN:oWd.length});
+    // panel qrishoki cuma ditarik kalau buku vs BO QRISHOKI beda (pas = pas, biar cepat)
+    r.qd.skip = Math.abs(r.qd.buku - r.qd.bo) <= BK_TOL; r.qw.skip = Math.abs(r.qw.buku - r.qw.bo) <= BK_TOL;
+    const ambilPanel = (fn, skip) => skip ? null : {P:fn(tgl).catch(e => e), E:Promise.all([fn(D0, MALAM), adaD1 ? fn(D1, PAGI) : []]).then(a => a.flat()).catch(() => [])};
+    const panD = ambilPanel(biPanelDep, r.qd.skip), panW = ambilPanel(biPanelWd, r.qw.skip);
     biRender();
     // ---- per ID yang selisih: cari nyebrang (buku D−1 / D+1, BO per username tgl −1 s/d +1) ----
     const lain = {}; [D0, D1].forEach(d => { try{ lain[d] = biBuku(wb, d, pgSet).rows; }catch(e){ lain[d] = []; } });
@@ -7160,16 +7161,13 @@ async function biHitung(){
     r.id.ef = beda.reduce((t, g2) => t + g2.sel, 0);
     biRender();
     // ---- QRISHOKI: buku vs panel (total), panel vs BO per TID + nyebrang ----
-    const [Pd, Pw, PdE, PwE] = await Promise.all([pDep, pWd, pDepE, pWdE]); if(!aktif()) return;
-    if(Pd instanceof Error) r.qd.err = 'panel deposit: ' + Pd.message + ' (login qrishoki di Chrome ini?)';
-    else {
-      Object.assign(r.qd, {panel:Pd.reduce((t, x) => t + x.amt, 0), panelN:Pd.length});
-      r.qd.c = await biQhCek('Deposit QRISHOKI', tgl, Pd, PdE, oDep, -1, st, aktif); biIkutBO(r.qd, -1);
-    }
-    if(Pw instanceof Error) r.qw.err = 'panel WD: ' + Pw.message + ' (login qrishoki di Chrome ini?)';
-    else {
-      Object.assign(r.qw, {panel:Pw.reduce((t, x) => t + x.amt, 0), panelN:Pw.length});
-      r.qw.c = await biQhCek('WD QRISHOKI', tgl, Pw, PwE, oWd, 1, st, aktif); biIkutBO(r.qw, 1);
+    for(const [x, pan, nama, P0, arah, oX] of [[r.qd, panD, 'Deposit QRISHOKI', 'panel deposit', -1, oDep], [r.qw, panW, 'WD QRISHOKI', 'panel WD', 1, oWd]]){
+      if(!pan) continue;
+      st.textContent = '⏳ ' + nama + ' buku vs BO beda ' + biSgn(arah * (x.buku - x.bo)) + ' → cek panel qrishoki per TID…';
+      const [P, PE] = await Promise.all([pan.P, pan.E]); if(!aktif()) return;
+      if(P instanceof Error){ x.err = P0 + ': ' + P.message + ' (login qrishoki di Chrome ini?)'; continue; }
+      Object.assign(x, {panel:P.reduce((t, y) => t + y.amt, 0), panelN:P.length});
+      x.c = await biQhCek(nama, tgl, P, PE, oX, arah, st, aktif); biIkutBO(x, arah);
     }
     if(!aktif()) return;
     // ---- 1 ID nutup lintas bagian (mis. WD sukses di panel, BO reject, saldo ditarik Adjustment) -> net 0 = pas ----
