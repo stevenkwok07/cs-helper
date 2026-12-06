@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.85.4
+// @version      2.85.5
 // @description  Dashboard auto confirm / reject WD per gateway (jenis bank / e-wallet dibaca dari BO per web) & nominal + Refund Bridge (mode Tab qrishoki: tab mati / ketiduran -> otomatis ambil langsung pakai login qrishoki Chrome ini) + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + NEW MEMBER (WD pertama / "First Time" di BO) bisa ON / OFF: OFF = nggak di-auto confirm / auto reject, dibiarkan pending + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal) + Balance Mutation Report qrishoki (Settlement hari ini, Gross / Nett bisa di-copy) + Selisih Deposit (qrishoki Success per paid date vs BO Transaction New Record Credit Confirm, keluarin ID + nominal + TID yang selisih) + Selisih Withdraw (qrishoki Withdraw Report Success, Total Amount vs BO Debit Confirm yang diproses Payment Gateway) + Cek Buku BO UG & GIGA (COIN buku per tanggal = rumus COIN HISTORY!A3 s/d tanggal itu vs saldo akhir Coin Log 01:00:00 – 00:59:59 besoknya, cek utama + Google Sheet semua tab & semua baris (kecuali tab di-lock) vs BO Transaction Summary per fund method + Withdraw (WD yang di-confirm lalu di-adjust balik nggak dihitung selisih) + Promotion + Rebate, Credit Log ber-ID vs UP / CUT CREDIT, cek ID + nominal kalau nggak pas) + Cek Buku per ID (net coin per ID buku vs BO, QRISHOKI buku vs panel lalu panel vs BO per TID, nyebrang tanggal dipisah dari selisih beneran) + Coin Log (BO Credit Logs per hari 01:00:00 – 00:59:59 besoknya, download Excel + salin saldo akhir). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO + Sesi qrishoki tempel (qrishoki login di profile Chrome lain, tanpa bridge) + Login qrishoki khusus menu Settlement per web (ikut Refund / Chrome ini / Profile lain)
 // @author       You
 // @include      *instant_transaction*
@@ -7009,7 +7009,7 @@ function biRender(){
     .concat(r.tutup ? [['Nyebrang tanggal (dijelasin)', biSgn(Math.round(r.tutup.nyb)), 1], ['Selisih beneran (ID di tabel)', biSgn(Math.round(r.tutup.asli)), 1], ['Belum kejelasin', biSgn(Math.round(r.tutup.sisa)), 1]] : []),
     r.tutup ? Math.abs(r.tutup.asli) <= BK_TOL && Math.abs(r.tutup.sisa) <= BK_TOL : null);
   if(r.id) html += kartu('🆔 Per ID (selain QRISHOKI)', 'net coin per ID buku vs BO · deposit / WD / UP-CUT ↔ Adjustment',
-    [['ID', formatRibuan(r.id.n) || '0'], ['ID pas', formatRibuan(r.id.pas) || '0'], ['ID nyebrang', String(r.id.nyb.length), 1], ['ID selisih', String(r.id.asli.length), 1], ['Efek ke selisih', biSgn(Math.round(r.id.ef)), 1]], r.id.ef == null ? null : !r.id.asli.length);
+    [['ID', formatRibuan(r.id.n) || '0'], ['ID pas', formatRibuan(r.id.pas) || '0'], ['ID nyebrang', String(r.id.nyb.length), 1], ['ID selisih', String(r.id.asli.length), 1]].concat((r.id.lintas || []).length ? [['Net 0 lintas bagian ✓', String(r.id.lintas.length), 1]] : []).concat((r.id.ketuker || []).length ? [['ID ketuker (coin pas)', String(r.id.ketuker.length), 1]] : []).concat([['Efek ke selisih', biSgn(Math.round(r.id.ef)), 1]]), r.id.ef == null ? null : !r.id.asli.length);
   (r.pg || []).forEach(x => {
     html += kartu('Deposit ' + slEsc(x.kunci), 'Payment Gateway · buku nyatet total → buku vs BO (Transaction Summary)',
       [['Buku', stRp(x.buku) + nn(x.bukuN)], ['BO Summary', stRp(x.sum)], ['Selisih (Buku − BO)', biSgn(Math.round(x.buku - x.sum)), 1]].concat(x.nr && Math.round(x.nr) !== Math.round(x.sum) ? [['BO per trx (Transaction New Record)', stRp(x.nr), 1]] : []),
@@ -7019,8 +7019,8 @@ function biRender(){
     const x = r[k]; if(!x) continue;
     html += kartu(judul, sub, x.err ? [['', '<span style="color:#f87171">⚠ ' + slEsc(x.err) + '</span>']] :
       [['Buku', stRp(x.buku) + (x.pindah ? ` <small style="color:#9a96c0">(${x.pindah} baris ber-ID dicek per ID)</small>` : '')], ['Panel', x.panel == null ? '⏳' : stRp(x.panel) + nn(x.panelN)], ['Buku − Panel', x.panel == null ? '-' : biSgn(x.buku - x.panel), 1], ['BO', x.bo == null ? '⏳' : stRp(x.bo) + nn(x.boN)]]
-      .concat(x.c ? [['TID cocok', formatRibuan(x.c.cocok) || '0', 1], ['Nyebrang keluar (BO besok)', String(x.c.keluar.length), 1], ['Nyebrang masuk (panel kemarin)', String(x.c.masuk.length), 1], ['Selisih beneran', String(x.c.asli.length), 1]] : []),
-      x.err ? false : !x.c ? null : x.ikutBO || (Math.abs(x.buku - x.panel) <= BK_TOL && !x.c.asli.length));
+      .concat(x.c ? [['TID cocok', formatRibuan(x.c.cocok) || '0', 1], ['Nyebrang keluar (BO besok)', String(x.c.keluar.length), 1], ['Nyebrang masuk (panel kemarin)', String(x.c.masuk.length), 1], ['Selisih beneran', String(x.c.asli.filter(y => !y.lintas && !y.ikutBO).length), 1]] : []),
+      x.err ? false : !x.c ? null : x.ikutBO || (Math.abs(x.buku - x.panel) <= BK_TOL && !x.c.asli.filter(y => !y.lintas).length));
   }
   for(const [k, judul] of [['rebate', 'Rebate'], ['promo', 'Promotion'], ['reff', 'Reff Comm']]){
     const x = r[k]; if(!x) continue;
@@ -7033,11 +7033,13 @@ function biRender(){
   if(r.id){
     const rinci = g2 => g2.b.map(y => `buku ${slEsc(y.jenis)} ${biSgn(y.coin)} (${slEsc(y.tab)} ${y.row})`).concat(g2.o.map(o => `BO ${slEsc(o.fm)} ${biSgn(o.coin)} (TID ${slEsc(o.tid)})`)).join('<br>');
     r.id.asli.forEach(g2 => isi('Per ID', '<span style="color:#f87171">Selisih</span>', g2.user || '(tanpa ID)', Math.abs(g2.sel), g2.sel, rinci(g2), g2.ket || (r.jalan ? '⏳' : '-'), 'selisih'));
+    (r.id.ketuker || []).forEach(g2 => isi('Per ID', '<span style="color:#fbbf24">ID ketuker?</span>', g2.user, g2.amt, 0, rinci(g2), g2.ket, 'ID ketuker'));
+    (r.id.lintas || []).forEach(g2 => isi('Per ID', '<span style="color:#fbbf24">Net 0 lintas bagian</span>', g2.user, Math.abs(g2.sel), g2.sel, rinci(g2), g2.ket, 'net 0 lintas bagian'));
     r.id.nyb.forEach(g2 => isi('Per ID', '<span style="color:#fbbf24">Nyebrang</span>', g2.user, Math.abs(g2.sel), g2.sel, rinci(g2), g2.ket, 'nyebrang'));
   }
   for(const [k, nama] of [['qd', 'Deposit QRISHOKI'], ['qw', 'WD QRISHOKI']]){
     const c = r[k] && r[k].c; if(!c) continue;
-    c.asli.forEach(x => isi(nama, `<span style="color:${x.ikutBO ? '#fbbf24' : '#f87171'}">${x.sisi === 'panel' ? 'Panel ada · BO nggak' : x.sisi === 'bo' ? 'BO ada · panel nggak' : 'Nominal beda'}</span>`, x.user, x.amt, x.coin, 'TID ' + slEsc(x.tid) + (x.status ? ' · panel ' + slEsc(x.status) : ''), x.ket, 'selisih'));
+    c.asli.forEach(x => isi(nama, `<span style="color:${x.ikutBO || x.lintas ? '#fbbf24' : '#f87171'}">${x.sisi === 'panel' ? 'Panel ada · BO nggak' : x.sisi === 'bo' ? 'BO ada · panel nggak' : 'Nominal beda'}</span>`, x.user, x.amt, x.coin, 'TID ' + slEsc(x.tid) + (x.status ? ' · panel ' + slEsc(x.status) : ''), x.ket, 'selisih'));
     c.keluar.forEach(x => isi(nama, '<span style="color:#fbbf24">Nyebrang keluar</span>', x.user, x.p.amt, null, 'TID ' + slEsc(x.p.tid || x.p.ntid), `panel tgl ${biTgl(r.tgl)}, BO confirm ${bkTglJam(x.k.conf)} → coin masuk tgl ${biTgl(x.k.conf)}`, 'coin masuk tanggal ' + biTgl(x.k.conf)));
     c.masuk.forEach(x => isi(nama, '<span style="color:#fbbf24">Nyebrang masuk</span>', x.user, x.p.amt, null, 'TID ' + slEsc(x.p.tid || x.p.ntid), x.balik ? `panel tgl ${biTgl(r.tgl)}, BO confirm ${bkTglJam(x.k.conf)} (lebih dulu)` : `BO tgl ${biTgl(r.tgl)} (confirm ${bkTglJam(x.o.conf)}), di panel masuk tgl ${biTgl(stGeser(r.tgl, -1))} malam / ${biTgl(stGeser(r.tgl, 1))} pagi`, 'nyebrang dari tanggal sebelah'));
   }
@@ -7168,6 +7170,27 @@ async function biHitung(){
       r.qw.c = await biQhCek('WD QRISHOKI', tgl, Pw, PwE, oWd, 1, st, aktif); biIkutBO(r.qw, 1);
     }
     if(!aktif()) return;
+    // ---- 1 ID nutup lintas bagian (mis. WD sukses di panel, BO reject, saldo ditarik Adjustment) -> net 0 = pas ----
+    { const qa = [r.qd, r.qw].flatMap(x => ((x.c || {}).asli || []).filter(y => y.user && !y.ikutBO)), byU = {};
+      qa.forEach(y => (byU[biLow(y.user)] || (byU[biLow(y.user)] = [])).push(y));
+      r.id.lintas = [];
+      r.id.asli = r.id.asli.filter(g2 => {
+        const L = byU[g2.user]; if(!L) return true;
+        const t = L.reduce((a, y) => a + y.coin, 0); if(Math.abs(g2.sel + t) > BK_TOL) return true;
+        L.forEach(y => { y.lintas = true; y.ket += ' · ID ini net 0 sama bagian per ID → pas'; });
+        g2.ket = 'net 0 sama QRISHOKI ' + L.map(y => 'TID ' + y.tid + ' ' + biSgn(y.coin)).join(', ') + ' → pas (' + (g2.ket || '') + ')'; r.id.lintas.push(g2); return false;
+      });
+      // ID ketuker: 2 ID, 1 baris masing-masing, nominal sama, satu cuma di buku satu cuma di BO
+      r.id.ketuker = [];
+      const satu = g2 => g2.b.length + g2.o.length === 1;
+      for(const a of r.id.asli.slice()){
+        if(!r.id.asli.includes(a) || !satu(a) || !a.b.length) continue;
+        const b = r.id.asli.find(z => z !== a && satu(z) && z.o.length && Math.abs(z.sel + a.sel) <= BK_TOL); if(!b) continue;
+        r.id.asli.splice(r.id.asli.indexOf(a), 1); r.id.asli.splice(r.id.asli.indexOf(b), 1);
+        const y = a.b[0], o = b.o[0];
+        r.id.ketuker.push({user:a.user + ' / BO ' + b.user, sel:0, amt:Math.abs(a.sel), b:a.b, o:b.o, ket:`buku nyatet ke "${y.user}" (${y.tab} ${y.row}), di BO masuk ke "${o.user}" (${o.fm} TID ${o.tid}) — nominal sama, coin pas, ID di buku perlu dibenerin`});
+      }
+    }
     // ---- cek tiap baris buku: coin baris (UP / CUT − nominal) = yang kebagi ke bagian-bagian? ----
     { const key = y => y.tab + '|' + y.row, raw = new Map(), bag = new Map(), add = (m, y, v) => { const k = key(y); const x = m.get(k) || m.set(k, {tab:y.tab, row:y.row, user:y.user, v:0}).get(k); x.v += v; };
       const tanpa = new Set([...buku.tanpaId, ...buku.qhDep.filter(y => y.tanpaId)].map(key));
@@ -7183,7 +7206,7 @@ async function biHitung(){
     const totLain = [r.rebate, r.promo, r.reff].reduce((t, x) => t - (x ? x.buku - x.bo : 0), 0) + Math.round(T.winlose + T.bonus);
     const qPart = (x, arah) => x.c ? {bp:arah * (x.buku - x.panel), nyb:x.c.efNyb, asli:x.c.efAsli} : {bp:arah * (x.buku - (x.bo || 0)), nyb:0, asli:0};
     const qd = qPart(r.qd, -1), qw = qPart(r.qw, 1);
-    const nybId = r.id.nyb.reduce((t, g2) => t + g2.sel, 0), asliId = r.id.asli.reduce((t, g2) => t + g2.sel, 0);
+    const nybId = r.id.nyb.reduce((t, g2) => t + g2.sel, 0), asliId = [...r.id.asli, ...(r.id.lintas || []), ...(r.id.ketuker || [])].reduce((t, g2) => t + g2.sel, 0);
     const pgPart = -(buku.pg.reduce((t, y) => t + y.amt, 0) - r.pgNR);
     const nyb = nybId + qd.nyb + qw.nyb, asli = asliId + qd.asli + qw.asli + qd.bp + qw.bp + totLain + pgPart;
     r.tutup = {nyb, asli, sisa:r.coin.sel - nyb - asli};
@@ -7196,7 +7219,7 @@ async function biHitung(){
         lewatNR:bo.filter(x => x.lewat).map(x => ({user:x.user, fm:x.fm, amt:x.debit - x.credit, tid:x.tid}))};
     }
     r.jalan = false; biRender();
-    const nAsli = r.id.asli.length + [r.qd, r.qw].reduce((t, x) => t + ((x.c || {}).asli || []).filter(y => !y.ikutBO).length, 0);
+    const nAsli = r.id.asli.length + [r.qd, r.qw].reduce((t, x) => t + ((x.c || {}).asli || []).filter(y => !y.ikutBO && !y.lintas).length, 0);
     st.textContent = `✓ ${tgl} · ${r.id.pas}/${r.id.n} ID pas · ${r.id.nyb.length + ((r.qd.c || {}).keluar || []).length + ((r.qw.c || {}).keluar || []).length} nyebrang · ${nAsli} selisih beneran · ${((Date.now() - t0) / 1000).toFixed(1)} dtk`;
   }catch(e){
     if(!aktif()) return;
