@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.78.2
+// @version      2.78.3
 // @description  Dashboard auto confirm / reject WD per gateway (jenis bank / e-wallet dibaca dari BO per web) & nominal + Refund Bridge (mode Tab qrishoki: tab mati / ketiduran -> otomatis ambil langsung pakai login qrishoki Chrome ini) + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + NEW MEMBER (WD pertama / "First Time" di BO) bisa ON / OFF: OFF = nggak di-auto confirm / auto reject, dibiarkan pending + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal) + Balance Mutation Report qrishoki (Settlement hari ini, Gross / Nett bisa di-copy) + Selisih Deposit (qrishoki Success per paid date vs BO Transaction New Record Credit Confirm, keluarin ID + nominal + TID yang selisih) + Selisih Withdraw (qrishoki Withdraw Report Success, Total Amount vs BO Debit Confirm yang diproses Payment Gateway) + Cek Buku BO UG & GIGA (COIN buku per tanggal = rumus COIN HISTORY!A3 s/d tanggal itu vs saldo akhir Coin Log 01:00:00 – 00:59:59 besoknya, cek utama + Google Sheet semua tab & semua baris (kecuali tab di-lock) vs BO Transaction Summary per fund method + Withdraw (WD yang di-confirm lalu di-adjust balik nggak dihitung selisih) + Promotion + Rebate, Credit Log ber-ID vs UP / CUT CREDIT, cek ID + nominal kalau nggak pas) + Coin Log (BO Credit Logs per hari 01:00:00 – 00:59:59 besoknya, download Excel + salin saldo akhir). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO + Sesi qrishoki tempel (qrishoki login di profile Chrome lain, tanpa bridge) + Login qrishoki khusus menu Settlement per web (ikut Refund / Chrome ini / Profile lain)
 // @author       You
 // @include      *instant_transaction*
@@ -4998,6 +4998,11 @@ const clAwal = t => t + ' 01:00:00', clAkhir = t => stGeser(t, 1) + ' 00:59:59';
 // v2.77.1: BO UG (ug-admin3) nolak POST /agent_credit_logs (500 Method Not Allowed) -> halamannya sendiri POST ke
 // /agent_credit_logs/<ID agent>. ID dibaca dari halaman GET /agent_credit_logs (sekali, diingat). BO lain tetap /agent_credit_logs.
 let clUrlCache = null;
+// v2.78.3: BO UG (/agent_credit_logs/<ID>) 1 tanggal = D 12:00:00 – D+1 11:59:59 -> buat D 01:00:00 – D+1 00:59:59 tarik D−1 s/d D.
+// (sebelumnya date D s/d D+1 -> mulai D 12:00, jam 01:00–11:59 hilang). BO lain tetap D s/d D+1.
+async function clRange(tgl){
+  return /\/agent_credit_logs\/\d+$/.test(await clUrl()) ? { date: stGeser(tgl, -1), date_end: tgl } : { date: tgl, date_end: stGeser(tgl, 1) };
+}
 async function clUrl(){
   if(clUrlCache) return clUrlCache;
   let u = location.origin + '/agent_credit_logs';
@@ -5013,7 +5018,7 @@ async function clTarik(tgl){
   const tok = csrf() || ((document.querySelector('input[name="_token"]') || {}).value) || '';
   const r = await fetch(await clUrl(), { method:'POST', credentials:'same-origin',
     headers:{ 'Content-Type':'application/x-www-form-urlencoded; charset=UTF-8', 'X-Requested-With':'XMLHttpRequest' },
-    body: new URLSearchParams({ _token: tok, date: tgl, date_end: stGeser(tgl, 1) }).toString() });
+    body: new URLSearchParams(Object.assign({ _token: tok }, await clRange(tgl))).toString() });
   if(!r.ok) throw new Error('BO HTTP ' + r.status);
   const doc = new DOMParser().parseFromString(await r.text(), 'text/html');
   const tb = doc.querySelector('#credit-logs') || doc.querySelector('table');
@@ -5546,7 +5551,7 @@ async function bkSummary(tgl, dari){
 async function bkCreditLog(tgl){
   const tok = csrf() || ((document.querySelector('input[name="_token"]') || {}).value) || '';
   const r = await fetch(await clUrl(), { method:'POST', credentials:'same-origin', headers:HDR_POST,
-    body: new URLSearchParams({ _token: tok, date: tgl, date_end: stGeser(tgl, 1) }).toString() });
+    body: new URLSearchParams(Object.assign({ _token: tok }, await clRange(tgl))).toString() });
   if(!r.ok) throw new Error('Credit Logs HTTP ' + r.status);
   const s = await r.text(), out = [], a = clAwal(tgl), z = clAkhir(tgl);
   // v2.63.0: saldo Coin Log (sama kayak menu Coin Log): akhir = Balance baris paling baru <= D+1 00:59:59 (BO urut paling baru di atas),
