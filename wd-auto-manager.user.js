@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.79.3
+// @version      2.79.4
 // @description  Dashboard auto confirm / reject WD per gateway (jenis bank / e-wallet dibaca dari BO per web) & nominal + Refund Bridge (mode Tab qrishoki: tab mati / ketiduran -> otomatis ambil langsung pakai login qrishoki Chrome ini) + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + NEW MEMBER (WD pertama / "First Time" di BO) bisa ON / OFF: OFF = nggak di-auto confirm / auto reject, dibiarkan pending + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal) + Balance Mutation Report qrishoki (Settlement hari ini, Gross / Nett bisa di-copy) + Selisih Deposit (qrishoki Success per paid date vs BO Transaction New Record Credit Confirm, keluarin ID + nominal + TID yang selisih) + Selisih Withdraw (qrishoki Withdraw Report Success, Total Amount vs BO Debit Confirm yang diproses Payment Gateway) + Cek Buku BO UG & GIGA (COIN buku per tanggal = rumus COIN HISTORY!A3 s/d tanggal itu vs saldo akhir Coin Log 01:00:00 – 00:59:59 besoknya, cek utama + Google Sheet semua tab & semua baris (kecuali tab di-lock) vs BO Transaction Summary per fund method + Withdraw (WD yang di-confirm lalu di-adjust balik nggak dihitung selisih) + Promotion + Rebate, Credit Log ber-ID vs UP / CUT CREDIT, cek ID + nominal kalau nggak pas) + Coin Log (BO Credit Logs per hari 01:00:00 – 00:59:59 besoknya, download Excel + salin saldo akhir). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO + Sesi qrishoki tempel (qrishoki login di profile Chrome lain, tanpa bridge) + Login qrishoki khusus menu Settlement per web (ikut Refund / Chrome ini / Profile lain)
 // @author       You
 // @include      *instant_transaction*
@@ -6108,6 +6108,7 @@ function bkRender(){
         cb.pas, (info.length ? `<div class="hint" style="margin:6px 0 0">${info.join('<br>')}</div>` : '')
         + (!cb.pas && cb.rinci ? `<div class="hint" style="margin:8px 0 0;color:#e7e5ff"><b>🔎 Rincian selisih ${sgn(Math.round(cb.selisih))}:</b><br>`
           + (cb.rinci.length ? cb.rinci.slice(0, 30).map(x => `${x.amt > 0 ? '+' : '−'}${stRp(Math.abs(x.amt))} · <b>${slEsc(x.user || '-')}</b>${x.tid ? ' · TID ' + slEsc(x.tid) : ''}<br><small style="color:#9a96c0">${slEsc(x.ket)}</small>`).join('<br>') + (cb.rinci.length > 30 ? '<br>… ' + (cb.rinci.length - 30) + ' lagi' : '') : 'nggak ada transaksi nyebrang yang ketemu')
+          + (cb.rinci.some(x => x.note) ? ` <button class="btn sm ghost" type="button" id="bk-note-copy" style="padding:0 8px;margin-top:4px">⧉ Salin note ID</button>` : '')
           + `<br>Total ${sgn(cb.rinciTot)} · <b style="color:${Math.abs(cb.selisih - cb.rinciTot) <= BK_TOL ? '#4ade80' : '#f87171'}">sisa ${sgn(Math.round(cb.selisih - cb.rinciTot))}${Math.abs(cb.selisih - cb.rinciTot) <= BK_TOL ? ' ✓ semua kejelasin (cuma beda tanggal, balik pas besok)' : ' belum kejelasin'}</b></div>` : !cb.pas && !r.logBOErr ? '<div class="hint" style="margin:6px 0 0">⏳ nyari ID selisih…</div>' : ''));
     }
   }
@@ -6432,6 +6433,7 @@ async function bkHitung(){
       });
       const nybSum = rinci.reduce((t, x) => t + x.amt, 0);   // bagian buku vs BO yang udah kejelasin (WD nyebrang)
       if(r.logBO) r.logBO.boLebih.filter(x => !tidPakai.has(low(x.tid))).forEach(x => rinci.push({user:x.user, amt:(x.debit || 0) - (x.credit || 0), tid:x.tid,
+        note:'coin masuk tanggal ' + (+(x.conf.slice(8, 10) || stGeser(tgl, 1).slice(8))),
         ket:x.fm + ' · confirm ' + bkTglJam(x.conf) + ' → buku & BO tgl ' + tgl.slice(8) + ', Coin Log baru tgl ' + (x.conf.slice(8, 10) || 'besok')}));
       // v2.75.3: jenis yang nggak dicocokin per TID (promo / rebate / reff) -> bandingin total Credit Log vs BO Summary
       //   coin keluar dari agent: buku ikut BO (−BO), Coin Log (−Log) -> efek ke Buku − Coin Log = Log − BO
@@ -6452,8 +6454,20 @@ async function bkHitung(){
       }
       (sl.tanpaId || []).forEach(x => rinci.push({user:'(Coin Log tanpa TID)', amt:Math.round(x.deb - x.kre), tid:'', ket:`${x.tipe || '-'} · ${x.deb ? 'Debit ' + stRp(x.deb) : 'Credit ' + stRp(x.kre)} · ${x.t} · oleh ${x.by || '-'} — nggak ada di BO, cek ada di buku nggak`}));
       // selisih buku vs BO (Coin harian kumulatif s/d tgl ini) yang bukan WD nyebrang di atas
+      // v2.79.4: WD yang ada di BO (& Coin Log) tgl ini tapi nggak diinput di buku -> per ID, plus cek di-adjust balik besok
+      let wdBoSum = 0;
+      { const besok1 = stGeser(tgl, 1), Lbo = ((r.wd && r.wd.cek && r.wd.cek.temuan) || []).filter(z => z.arah === 'bo' && !z.nyebrang);
+        let adjB = [];
+        if(Lbo.length && besok1 <= stHariWIB(0)){ try{ adjB = (await bkNR(besok1, o => o.find(x => /^all adjustment$/i.test(x.text.trim())), /^all$/i, 'ALL Adjustment').then(bkParseNR)).filter(a => a.credit > 0); }catch(e){} }
+        Lbo.forEach(z => {
+          const tid = (String(z.detail).match(/TID (\S+)/) || [])[1] || '', fm = String(z.detail).split(' · ').pop();
+          const j = adjB.findIndex(a => low(a.user) === low(z.user) && a.credit === z.amt), a = j >= 0 ? adjB.splice(j, 1)[0] : null;
+          rinci.push({user:z.user, amt:-z.amt, tid, note:'coin masuk tanggal ' + (+tgl.slice(8)) + (a ? ' ) ( adjust tanggal ' + (+besok1.slice(8)) : '') + ' ) ( tidak di input di buku',
+            ket:`WD ${fm} confirm tgl ${tgl.slice(8)} (BO & Coin Log tgl ${tgl.slice(8)}), nggak ada di buku` + (a ? ` · di-adjust balik tgl ${besok1.slice(8)} (TID ${a.tid}${a.notes ? ' · ' + a.notes : ''})` : '')});
+          wdBoSum -= z.amt;
+        }); }
       const cum = ((r.coinH || {}).cum || []).find(x => x.z === tgl), bvb = cum ? cum.selisih : r.coinH && !r.coinH.harian ? r.coinH.selisih : 0;
-      const sisaBvb = Math.round(bvb - nybSum);
+      const sisaBvb = Math.round(bvb - nybSum - wdBoSum);
       if(Math.abs(sisaBvb) > BK_TOL) rinci.push({user:'(buku vs BO)', amt:sisaBvb, tid:'', ket:'selisih buku vs BO Transaction Summary ' + (cum ? 'kumulatif ' + cum.awal.slice(5) + ' s/d ' + tgl.slice(5) : 'tgl ini') + ' yang belum kejelasin — lihat kartu Coin harian / Withdraw / tabel di bawah'});
       r.cb.rinci = rinci; r.cb.rinciTot = rinci.reduce((t, x) => t + x.amt, 0);
       bkRender();
@@ -6517,6 +6531,12 @@ $('#bk-next').addEventListener('click', () => bkSet(stGeser($('#bk-tgl').value |
 $('#bk-yday').addEventListener('click', () => bkSet(stHariWIB(1)));
 $('#bk-today').addEventListener('click', () => bkSet(stHariWIB(0)));
 $('#bk-go').addEventListener('click', () => bkHitung());
+// v2.79.4: salin note per ID rincian selisih COIN, mis. "ogiputra ( coin masuk tanggal 6 )"
+$('#bk-grid').addEventListener('click', e => {
+  if(!e.target.closest('#bk-note-copy') || !bkHasil || !bkHasil.cb || !bkHasil.cb.rinci) return;
+  const t = bkHasil.cb.rinci.filter(x => x.note).map(x => `${x.user} ( ${x.note} )\t${x.amt < 0 ? '-' : ''}${formatRibuan(Math.abs(x.amt))}\t${x.tid || ''}`).join('\n');
+  salin(t); toast(t.split('\n').length + ' note ID disalin');
+});
 $('#bk-hasil').addEventListener('click', e => {
   if(e.target.closest('#bk-copy-log') && bkHasil && bkHasil.salinLog){ salin(bkHasil.salinLog); toast(bkHasil.salinLog.split('\n').length + ' baris Coin Log vs BO disalin'); return; }
   if(!e.target.closest('#bk-copy') || !bkHasil || !bkHasil.salin) return;
