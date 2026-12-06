@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.82.1
+// @version      2.82.2
 // @description  Dashboard auto confirm / reject WD per gateway (jenis bank / e-wallet dibaca dari BO per web) & nominal + Refund Bridge (mode Tab qrishoki: tab mati / ketiduran -> otomatis ambil langsung pakai login qrishoki Chrome ini) + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + NEW MEMBER (WD pertama / "First Time" di BO) bisa ON / OFF: OFF = nggak di-auto confirm / auto reject, dibiarkan pending + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal) + Balance Mutation Report qrishoki (Settlement hari ini, Gross / Nett bisa di-copy) + Selisih Deposit (qrishoki Success per paid date vs BO Transaction New Record Credit Confirm, keluarin ID + nominal + TID yang selisih) + Selisih Withdraw (qrishoki Withdraw Report Success, Total Amount vs BO Debit Confirm yang diproses Payment Gateway) + Cek Buku BO UG & GIGA (COIN buku per tanggal = rumus COIN HISTORY!A3 s/d tanggal itu vs saldo akhir Coin Log 01:00:00 – 00:59:59 besoknya, cek utama + Google Sheet semua tab & semua baris (kecuali tab di-lock) vs BO Transaction Summary per fund method + Withdraw (WD yang di-confirm lalu di-adjust balik nggak dihitung selisih) + Promotion + Rebate, Credit Log ber-ID vs UP / CUT CREDIT, cek ID + nominal kalau nggak pas) + Coin Log (BO Credit Logs per hari 01:00:00 – 00:59:59 besoknya, download Excel + salin saldo akhir). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO + Sesi qrishoki tempel (qrishoki login di profile Chrome lain, tanpa bridge) + Login qrishoki khusus menu Settlement per web (ikut Refund / Chrome ini / Profile lain)
 // @author       You
 // @include      *instant_transaction*
@@ -6423,6 +6423,7 @@ async function bkHitung(detail){
   try{
     st.textContent = '⏳ Download buku + BO Transaction Summary + Credit Log ' + tgl + ' (barengan)…';
     const pCl = bkCreditLog(tgl).catch(e => e);
+    const pNR0 = bkNRSemua(tgl).catch(e => e);   // v2.82.2: BO 24 jam (Coin Log vs BO per TID) ditarik dari awal, barengan buku + Coin Log
     const sa = bkSaBaca();   // ada kunci robot -> baca lewat Sheets API (nggak perlu login Google di profile ini)
     // v2.59.0: file .xlsx yang dibuka manual didahulukan (nggak perlu login Google / robot)
     const [wb, sum] = await Promise.all([bkFile ? Promise.resolve(bkFile.wb) : sa ? bkWorkbookSA(sid, sa) : bkUnduh('https://docs.google.com/spreadsheets/d/' + sid + '/export?format=xlsx').then(bkWorkbook), bkSummary(tgl)]);
@@ -6516,7 +6517,7 @@ async function bkHitung(detail){
     const depCari = r.dep.filter(x => !x.pas && (x.fmLabels || []).length && x.bo), depQh = detail ? r.dep.filter(x => !x.pas && /QRISHOKI/i.test(x.kunci)) : [];
     st.textContent = '⏳ Cari ID selisih (WD · deposit · QRISHOKI · Coin Log) barengan…';
     if(perlu.wd || perlu.wdQh || perlu.adj){ bkWdBOc(tgl); if(perlu.wd){ if(adaBesok) bkWdBOc(besok); bkWdBOc(stGeser(tgl, -1)); } }   // prefetch
-    const pNR = perlu.log ? bkNRSemua(tgl).catch(e => e) : null;
+    const pNR = perlu.log ? pNR0 : null;
     depCari.forEach(x => { x.cariJalan = true; });
     bkRender();
     const kerjaDep = Promise.all(depCari.map(async x => {
