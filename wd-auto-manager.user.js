@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.85.5
+// @version      2.86.0
 // @description  Dashboard auto confirm / reject WD per gateway (jenis bank / e-wallet dibaca dari BO per web) & nominal + Refund Bridge (mode Tab qrishoki: tab mati / ketiduran -> otomatis ambil langsung pakai login qrishoki Chrome ini) + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + NEW MEMBER (WD pertama / "First Time" di BO) bisa ON / OFF: OFF = nggak di-auto confirm / auto reject, dibiarkan pending + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal) + Balance Mutation Report qrishoki (Settlement hari ini, Gross / Nett bisa di-copy) + Selisih Deposit (qrishoki Success per paid date vs BO Transaction New Record Credit Confirm, keluarin ID + nominal + TID yang selisih) + Selisih Withdraw (qrishoki Withdraw Report Success, Total Amount vs BO Debit Confirm yang diproses Payment Gateway) + Cek Buku BO UG & GIGA (COIN buku per tanggal = rumus COIN HISTORY!A3 s/d tanggal itu vs saldo akhir Coin Log 01:00:00 – 00:59:59 besoknya, cek utama + Google Sheet semua tab & semua baris (kecuali tab di-lock) vs BO Transaction Summary per fund method + Withdraw (WD yang di-confirm lalu di-adjust balik nggak dihitung selisih) + Promotion + Rebate, Credit Log ber-ID vs UP / CUT CREDIT, cek ID + nominal kalau nggak pas) + Cek Buku per ID (net coin per ID buku vs BO, QRISHOKI buku vs panel lalu panel vs BO per TID, nyebrang tanggal dipisah dari selisih beneran) + Coin Log (BO Credit Logs per hari 01:00:00 – 00:59:59 besoknya, download Excel + salin saldo akhir). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO + Sesi qrishoki tempel (qrishoki login di profile Chrome lain, tanpa bridge) + Login qrishoki khusus menu Settlement per web (ikut Refund / Chrome ini / Profile lain)
 // @author       You
 // @include      *instant_transaction*
@@ -2073,7 +2073,7 @@ root.innerHTML=`
   </section>
 
   <section class="view" data-view="selisih">
-    <div class="am-modes" id="sl-modes"><button type="button" data-sl="dep" class="act">💰 Selisih Deposit</button><button type="button" data-sl="wd">💳 Selisih Withdraw</button><button type="button" data-sl="cl">🪙 Coin Log</button><button type="button" data-sl="bk">📒 Cek Buku</button><button type="button" data-sl="bi">🆔 Cek Buku per ID</button><button type="button" data-sl="tx">⬇ Transaction</button></div>
+    <div class="am-modes" id="sl-modes"><button type="button" data-sl="dep" class="act">💰 Selisih Deposit</button><button type="button" data-sl="wd">💳 Selisih Withdraw</button><button type="button" data-sl="cl">🪙 Coin Log</button><button type="button" data-sl="bk">📒 Cek Buku</button><button type="button" data-sl="tx">⬇ Transaction</button></div>
     <div class="pnl am" id="sl-p-dep">
       <div class="ph"><div><h3>⚖️ Selisih Deposit</h3><small>Qrishoki Deposit Report <b>Success</b> (Transaction Date bulan ini · <b>Paid Date</b> = tanggal dipilih) vs BO <b>Transaction New Record</b> (Credit · Confirm · Show Promotion OFF · semua Bank + E-Wallet + QRISHOKI · Bank Details <b>Admin Deposit Transfer - QRISHOKI / QRISHOKI</b>) · dicocokin per TID / Ref No, sisanya ID + nominal</small></div><span class="grow"></span>
         <button class="btn sm ghost" type="button" id="sl-prev" title="Hari sebelumnya">‹</button>
@@ -2125,7 +2125,7 @@ root.innerHTML=`
       <div id="tx-hasil"></div>
     </div>
     <div class="pnl am" id="sl-p-bk" style="display:none">
-      <div class="ph"><div><h3>📒 Cek Buku</h3><small><b>🪙 Cek utama: COIN buku</b> (rumus A3 s/d tanggal dipilih) vs <b>saldo akhir Coin Log</b> (01:00:00 – besoknya 00:59:59) · Semua tab buku (kolom sesuai <b>rumus coin</b> COIN HISTORY!A3) vs BO <b>Transaction Summary</b> (Confirm): deposit per bank / e-wallet / PG · withdraw (+ Adj) · promotion · rebate · <b>Credit Log ber-ID</b> vs UP / CUT CREDIT · baris tanpa User ID nggak dihitung · bank manual yang nggak pas dicek per <b>ID + nominal</b></small></div><span class="grow"></span>
+      <div class="ph"><div><h3>📒 Cek Buku</h3><small><b>Coin buku vs Coin Log</b> dipecah: buku vs BO <b>per ID</b> (ID tabrak ID) + QRISHOKI buku vs panel vs BO per TID + BO vs Coin Log per TID (jam 01:00 – 00:59) + top up · nyebrang tanggal dipisah dari selisih beneran</small></div><span class="grow"></span>
         <button class="btn sm ghost" type="button" id="bk-prev" title="Hari sebelumnya">‹</button>
         <input class="txt" type="date" id="bk-tgl" style="width:150px">
         <button class="btn sm ghost" type="button" id="bk-next" title="Hari berikutnya">›</button>
@@ -2144,19 +2144,6 @@ root.innerHTML=`
       <div class="am-st" id="bk-st"></div>
       <div class="st-grid" id="bk-grid"></div>
       <div id="bk-hasil"></div>
-    </div>
-    <div class="pnl am" id="sl-p-bi" style="display:none">
-      <div class="ph"><div><h3>🆔 Cek Buku per ID</h3><small><b>Net coin per ID</b> buku vs BO (ID tabrak ID, net sama = pas) · <b>QRISHOKI</b>: buku vs panel (deposit status ALL · paid date, WD Success) lalu panel vs BO per TID · nyebrang tanggal dipisah dari selisih beneran · rebate / promo / reff vs Summary · link buku ikut menu 📒 Cek Buku</small></div><span class="grow"></span>
-        <button class="btn sm ghost" type="button" id="bi-prev" title="Hari sebelumnya">‹</button>
-        <input class="txt" type="date" id="bi-tgl" style="width:150px">
-        <button class="btn sm ghost" type="button" id="bi-next" title="Hari berikutnya">›</button>
-        <button class="btn sm ghost" type="button" id="bi-today">Hari ini</button>
-        <button class="btn sm ghost" type="button" id="bi-yday">Kemarin</button>
-        <button class="btn sm" type="button" id="bi-go">🆔 Cek per ID</button>
-      </div>
-      <div class="am-st" id="bi-st"></div>
-      <div class="st-grid" id="bi-grid"></div>
-      <div id="bi-hasil"></div>
     </div>
   </section>
 
@@ -5027,7 +5014,6 @@ $('#sl-modes').addEventListener('click', e => {
   $('#sl-p-wd').style.display = b.dataset.sl === 'wd' ? '' : 'none';
   $('#sl-p-cl').style.display = b.dataset.sl === 'cl' ? '' : 'none';
   $('#sl-p-bk').style.display = b.dataset.sl === 'bk' ? '' : 'none';
-  $('#sl-p-bi').style.display = b.dataset.sl === 'bi' ? '' : 'none';
   $('#sl-p-tx').style.display = b.dataset.sl === 'tx' ? '' : 'none';
   if(b.dataset.sl === 'tx') txIsiFilter();
 });
@@ -6457,7 +6443,7 @@ function bkRingkas(r){
   return `<div class="st-grid">${html}</div>`;
 }
 // v2.82.0: detail = false (default, cepat): total + Coin Log vs BO per TID aja. detail = true (tombol 🔎): semua cari ID.
-async function bkHitung(detail){
+async function bkHitungLama(detail){
   detail = detail === true;
   const tgl = $('#bk-tgl').value, st = $('#bk-st');
   if(!/^\d{4}-\d{2}-\d{2}$/.test(tgl)) return;
@@ -6801,6 +6787,7 @@ $('#bk-prev').addEventListener('click', () => bkSet(stGeser($('#bk-tgl').value |
 $('#bk-next').addEventListener('click', () => bkSet(stGeser($('#bk-tgl').value || stHariWIB(1), 1)));
 $('#bk-yday').addEventListener('click', () => bkSet(stHariWIB(1)));
 $('#bk-today').addEventListener('click', () => bkSet(stHariWIB(0)));
+function bkHitung(){ return biHitung(); }
 $('#bk-go').addEventListener('click', () => bkHitung());
 $('#bk-hasil').addEventListener('click', e => { if(e.target.closest('#bk-detail')) bkHitung(true); });
 // v2.79.4: salin note per ID rincian selisih COIN, mis. "ogiputra ( coin masuk tanggal 6 )"
@@ -6997,12 +6984,18 @@ function biIkutBO(x, arah){
   if(c.asli.length && Math.abs(bp + asli) <= BK_TOL){ c.asli.forEach(y => { y.ikutBO = true; y.ket += ' · buku ikut BO (buku = BO), selisihnya cuma panel vs BO'; }); x.ikutBO = true; }
 }
 function biRender(){
-  const g = $('#bi-grid'), h = $('#bi-hasil'); if(!g || !h) return;
+  const g = $('#bk-grid'), h = $('#bk-hasil'); if(!g || !h) return;
   const r = biHasil; if(!r){ g.innerHTML = ''; h.innerHTML = ''; return; }
   const ok = x => x == null ? '<b style="color:#9a96c0">⏳</b>' : x ? '<b style="color:#4ade80">✅ PAS</b>' : '<b style="color:#f87171">❌ ADA SELISIH</b>';
   const kartu = (judul, sub, lines, pas) => `<div class="st-c${pas === false ? ' tot' : ''}"><h4>${judul}</h4><small>${sub}</small>${lines.map(([a,b,kc]) => `<div class="ln${kc?' kc':''}"><span>${a}</span><b>${b}</b></div>`).join('')}<div class="ln"><span></span>${ok(pas)}</div></div>`;
   const nn = v => ` <small style="color:#9a96c0">(${formatRibuan(v)||0})</small>`;
   let html = '';
+  const lg = r.log;
+  if(lg && lg.err) html += kartu('🪙 COIN buku vs Coin Log', '', [['Coin Log', '<span style="color:#f87171">⚠ ' + slEsc(lg.err) + '</span>']], false);
+  else if(lg) html += kartu('🪙 COIN buku vs Coin Log', 'coin buku (rumus A3 s/d tgl ini) vs saldo akhir Coin Log ' + slEsc(lg.a.slice(5)) + ' – ' + slEsc(lg.z.slice(5)),
+    [['Coin buku akhir', clRp(lg.akhirBuku)], ['Coin Log saldo akhir', clRp(lg.akhirLog)], ['Selisih (Buku − Coin Log)', biSgn(Math.round(lg.sel)), 1], ['└ bawaan hari sebelumnya', biSgn(Math.round(lg.awal)), 1], ['└ baru tanggal ini', biSgn(Math.round(lg.baru)), 1],
+     ['   ├ nyebrang (besok saling nutup)', biSgn(Math.round(lg.nyb)), 1], ['   ├ lainnya (rincian di tabel Coin Log)', biSgn(Math.round(lg.baru - lg.nyb - lg.sisa)), 1], ['   └ belum kejelasin', biSgn(Math.round(lg.sisa)), 1]],
+    Math.abs(lg.sel) <= BK_TOL ? true : Math.abs(lg.sisa) <= BK_TOL && Math.abs(lg.baru - lg.nyb - lg.sisa) <= 1 && Math.abs(lg.awal) <= BK_TOL);
   if(r.coin) html += kartu('🪙 Selisih coin (Buku − BO)', 'semua bagian di bawah dijumlah = selisih ini',
     [['Buku (saldo ±)', biSgn(Math.round(r.coin.buku))], ['BO (saldo ±)', biSgn(Math.round(r.coin.bo))], ['Selisih', biSgn(Math.round(r.coin.sel)), 1]]
     .concat(r.tutup && r.tutup.rinci && Math.abs(r.tutup.sisa) > BK_TOL ? [['└ sisa dari baris buku', biSgn(Math.round(r.tutup.rinci.bukuSisa)), 1], ['└ sisa dari baris BO', biSgn(Math.round(-r.tutup.rinci.boSisa)), 1], ['└ ID beda ≤ 5 (pembulatan)', biSgn(Math.round(r.tutup.rinci.idKecil)), 1]] : [])
@@ -7051,6 +7044,14 @@ function biRender(){
       + L.map((x, i) => `<tr><td>${i+1}</td><td>${slEsc(x.bag)}</td><td>${x.jenis}</td><td class="m">${slEsc(x.user || '-')}</td><td class="n">${stRp(x.amt)}</td><td class="n">${x.ef == null ? '-' : biSgn(x.ef)}</td><td style="font-size:11px;color:#9a96c0">${x.det}</td><td style="font-size:11px">${slEsc(x.ket)}</td></tr>`).join('')
       + '</tbody></table></div>';
   }
+  if(lg && !lg.err && lg.it.length){
+    const T2 = lg.it.filter(x => x.grp !== 'Buku vs BO');
+    if(T2.length) out += `<div class="st-bar" style="margin-top:14px"><span class="hint" style="margin:0"><b>🪙 Coin Log</b> · baru tgl ini ${biSgn(Math.round(lg.baru))} = buku vs BO ${biSgn(Math.round(lg.it.filter(x => x.grp === 'Buku vs BO').reduce((t, x) => t + x.amt, 0)))} + rincian di bawah · efek = ke selisih Buku − Coin Log</span><span class="grow"></span><button class="btn sm ghost" type="button" id="bi-note">⧉ Salin note ID</button></div>
+      <div class="am-box"><table class="sl-tb"><thead><tr><th>#</th><th>Bagian</th><th>ID</th><th style="text-align:right">Efek coin</th><th>TID</th><th>Keterangan</th></tr></thead><tbody>`
+      + T2.slice(0, 300).map((x, i) => `<tr><td>${i+1}</td><td>${slEsc(x.grp)}</td><td class="m">${slEsc(x.user || '-')}</td><td class="n" style="${x.nyb ? 'color:#fbbf24' : ''}">${biSgn(Math.round(x.amt))}</td><td class="m">${slEsc(x.tid || '')}</td><td style="font-size:11px">${slEsc(x.ket)}</td></tr>`).join('')
+      + '</tbody></table></div>';
+    r.salinNote = T2.filter(x => x.note && x.user).map(x => `${x.user} ( ${x.note} )\t${x.amt < 0 ? '-' : ''}${formatRibuan(Math.abs(Math.round(x.amt)))}\t${x.tid || ''}`).join('\n');
+  }
   r.salin = L.map(x => [x.user || '', stRp(x.amt), x.bag, x.salinKet + (x.ket ? ' — ' + x.ket : '')].join('\t')).join('\n');
   const info = [];
   if(r.id && r.id.viaPromo.length) info.push(`🎁 ${r.id.viaPromo.length} ID pas karena bonus di buku dicatat PROMO / REFF tapi di BO lewat Adjustment: ` + r.id.viaPromo.map(slEsc).join(', '));
@@ -7063,12 +7064,12 @@ function biRender(){
   h.innerHTML = out;
 }
 async function biHitung(){
-  const tgl = $('#bi-tgl').value, st = $('#bi-st');
+  const tgl = $('#bk-tgl').value, st = $('#bk-st');
   if(!/^\d{4}-\d{2}-\d{2}$/.test(tgl)) return;
-  const sid = bkSheetId(bkLinkBaca()), sa = bkSaBaca();
-  if(!sid && !bkFile){ st.style.color = '#f87171'; st.textContent = '⚠ Simpan link buku dulu di menu 📒 Cek Buku (atau buka file buku di sana)'; return; }
+  const sid = bkSheetId(($('#bk-link').value || '').trim() || bkLinkBaca()), sa = bkSaBaca();
+  if(!sid && !bkFile){ st.style.color = '#f87171'; st.textContent = '⚠ Paste link Google Sheet buku dulu (https://docs.google.com/spreadsheets/d/…), lalu Simpan — atau 📂 Buka file buku'; return; }
   const id = ++biRun, aktif = () => !appStop && id === biRun, t0 = Date.now();
-  biHasil = null; biRender(); $('#bi-go').disabled = true; st.style.color = '';
+  biHasil = null; biRender(); $('#bk-go').disabled = true; st.style.color = '';
   try{
     const D0 = stGeser(tgl, -1), D1 = stGeser(tgl, 1), adaD1 = D1 <= stHariWIB(0), MALAM = [18,19,20,21,22,23], PAGI = [0,1,2,3,4,5];
     let nB = 0, nBt = 24;
@@ -7080,6 +7081,7 @@ async function biHitung(){
     const pDepE = Promise.all([biPanelDep(D0, MALAM), adaD1 ? biPanelDep(D1, PAGI) : []]).then(a => a.flat()).catch(() => []);
     const pWdE = Promise.all([biPanelWd(D0, MALAM), adaD1 ? biPanelWd(D1, PAGI) : []]).then(a => a.flat()).catch(() => []);
     pBO.catch(() => {});
+    const pCl = bkCreditLog(tgl).catch(e => e);   // Coin Log D 01:00:00 – D+1 00:59:59
     const [wb, sum] = await Promise.all([bkFile ? Promise.resolve(bkFile.wb) : sa ? bkWorkbookSA(sid, sa) : bkUnduh('https://docs.google.com/spreadsheets/d/' + sid + '/export?format=xlsx').then(bkWorkbook), bkSummary(tgl)]);
     if(!aktif()) return;
     // kolom PG (selain QRISHOKI) dari Transaction Summary "Payment Gateway / X"
@@ -7218,22 +7220,61 @@ async function biHitung(){
       r.tutup.rinci = {bukuSisa:buku.coin - bukuBag, boSisa:boCoin - boBag, idKecil:pas,
         lewatNR:bo.filter(x => x.lewat).map(x => ({user:x.user, fm:x.fm, amt:x.debit - x.credit, tid:x.tid}))};
     }
+    // ---- COIN BUKU vs COIN LOG: selisih baru hari ini = (buku − BO) + (BO − Coin Log per TID) + top up − baris buku + tanpa ID ----
+    st.textContent = '⏳ ' + tgl + ' · Coin Log vs BO per TID…';
+    const cl = await pCl; if(!aktif()) return;
+    if(cl instanceof Error || !cl || !cl.saldo) r.log = {err:cl instanceof Error ? 'Coin Log gagal: ' + cl.message : 'nggak ada transaksi di Coin Log periode ini'};
+    else {
+      const k = B.coin, s2 = cl.saldo, a = cl.a, z = cl.z, it = [];
+      const L = {akhirBuku:k.akhir, akhirLog:s2.akhir, tAkhir:s2.tAkhir, a, z, jalan:cl.jalan, it};
+      L.sel = k.akhir - s2.akhir; L.awal = k.kmrn - s2.awal; L.baru = L.sel - L.awal;
+      const add = (grp, amt, o) => { if(Math.abs(amt) >= 0.5) it.push(Object.assign({grp, amt}, o)); };
+      add('Buku vs BO', r.tutup.nyb, {ket:'nyebrang tanggal buku vs BO (rincian di tabel)', nyb:true});
+      add('Buku vs BO', r.tutup.asli, {ket:'selisih buku vs BO (rincian di tabel)'});
+      add('Buku vs BO', r.tutup.sisa, {ket:'belum kejelasin buku vs BO'});
+      const tanpa = [...buku.tanpaId, ...buku.qhDep.filter(y => y.tanpaId)];
+      tanpa.forEach(y => add('Buku', -y.amt, {user:'(tanpa ID)', ket:`baris nominal + tanpa USER ID (${y.kunci} · ${y.tab} baris ${y.row}) — ikut rumus coin buku, nggak dihitung ke BO`}));
+      // BO vs Coin Log per TID
+      const lc = x => x.arah === 'Credit' ? x.amt : -x.amt, PROMO = /^(promotion|reach to|turnover reached|cashrebate|refcomm)$/i;
+      const mB = new Map(bo.filter(x => !x.lewat).map(x => [x.ntid, x])), mL = new Map();
+      cl.rows.forEach(x => { const kk2 = normTid(x.tid); (mL.get(kk2) || mL.set(kk2, []).get(kk2)).push(x); });
+      for(const [kk2, o] of mB){
+        const Ls = mL.get(kk2), e = (o.debit - o.credit) - (Ls ? Ls.reduce((t, x) => t + lc(x), 0) : 0); if(Math.abs(e) < 0.5) continue;
+        if(!Ls){ const dL = o.conf > z ? stGeser(o.conf.slice(0, 10), o.conf.slice(11) <= '00:59:59' ? -1 : 0) : o.conf < a ? stGeser(tgl, -1) : '';
+          add('BO vs Coin Log', e, {user:o.user, tid:o.tid, nyb:true, note:'coin masuk tanggal ' + (dL ? biTgl(dL) : '?'), ket:`${o.fm} · Transaction Date ${bkTglJam(o.trxT)}, confirm ${bkTglJam(o.conf)} → buku & BO tgl ${biTgl(tgl)}, Coin Log tgl ${dL ? biTgl(dL) : '(nggak ada)'}`}); }
+        else add('BO vs Coin Log', e, {user:o.user, tid:o.tid, ket:`nominal beda: BO ${biSgn(o.debit - o.credit)}, Coin Log ${biSgn(Ls.reduce((t, x) => t + lc(x), 0))} (${o.fm})`});
+      }
+      let promoLog = 0, promoN = 0;
+      for(const [kk2, Ls] of mL){
+        if(mB.has(kk2)) continue;
+        for(const x of Ls){
+          if(PROMO.test(x.tipe)){ promoLog -= lc(x); promoN++; continue; }
+          add('BO vs Coin Log', -lc(x), {user:'', tid:x.tid, nyb:true, note:'coin masuk tanggal ' + biTgl(tgl) + ' ) ( BO tanggal lain', ket:`Coin Log ${x.t} ${x.tipe} ${x.arah} ${stRp(x.amt)} — TID nggak ada di BO Transaction Date ${biTgl(tgl)} (trx tanggal lain / jenis yang nggak ada di Transaction New Record)`});
+        }
+      }
+      const sumP = T.promo - T.cancel + T.rebate + T.winlose + T.reff + T.bonus;
+      add('BO vs Coin Log', -sumP + promoLog, {user:'(promo / rebate / reff)', ket:`Coin Log PROMOTION / REACH TO / CASHREBATE / REFCOMM ${formatRibuan(promoN)} trx Rp ${stRp(promoLog)} vs BO Summary Rp ${stRp(Math.round(sumP))} (pembulatan sen / beda jam)`});
+      (s2.tanpaId || []).forEach(x => add('Coin Log', -(x.kre - x.deb), {user:'(Coin Log tanpa TID)', ket:`${x.t} · ${x.tipe || '-'} · ${x.deb ? 'Debit ' + stRp(x.deb) : 'Credit ' + stRp(x.kre)} · oleh ${x.by || '-'}`}));
+      // top up: note E1 buku vs saldo loncat di Coin Log
+      const lom = (s2.lompat || []).slice();
+      for(let i = 0; i < lom.length - 1; i++) if(Math.abs(lom[i].amt + lom[i + 1].amt) < 1){ lom.splice(i, 2); i = Math.max(-1, i - 2); }
+      const ujung = lom.filter(x => x.t === s2.tAkhir), naik = lom.filter(x => x.t !== s2.tAkhir), tTop = naik.reduce((t, x) => t + x.amt, 0);
+      add('Top up', (k.topupHari || 0) - tTop, {user:'(top up)', ket:`top up note ${k.awalRef || 'E1'} tgl ini Rp ${stRp(k.topupHari || 0)} vs top up masuk Coin Log Rp ${stRp(Math.round(tTop))}` + (naik.length ? ': ' + naik.slice(0, 8).map(x => x.t.slice(11) + ' ' + biSgn(Math.round(x.amt))).join(' · ') : '')});
+      ujung.forEach(x => add('Coin Log', -x.amt, {user:'(urutan Coin Log)', nyb:true, ket:`saldo akhir Coin Log diambil dari baris ${x.t.slice(11)} yang urutannya kebalik sama trx lain di detik yang sama — bukan selisih beneran`}));
+      L.sisa = L.baru - it.reduce((t, x) => t + x.amt, 0);
+      L.nyb = it.filter(x => x.nyb).reduce((t, x) => t + x.amt, 0);
+      r.log = L;
+    }
     r.jalan = false; biRender();
     const nAsli = r.id.asli.length + [r.qd, r.qw].reduce((t, x) => t + ((x.c || {}).asli || []).filter(y => !y.ikutBO && !y.lintas).length, 0);
     st.textContent = `✓ ${tgl} · ${r.id.pas}/${r.id.n} ID pas · ${r.id.nyb.length + ((r.qd.c || {}).keluar || []).length + ((r.qw.c || {}).keluar || []).length} nyebrang · ${nAsli} selisih beneran · ${((Date.now() - t0) / 1000).toFixed(1)} dtk`;
   }catch(e){
     if(!aktif()) return;
     st.style.color = '#f87171'; st.textContent = '⚠ Gagal: ' + e.message + (/qrishoki/i.test(e.message) ? ' (login qrishoki di Chrome ini)' : '');
-  }finally{ if(id === biRun) $('#bi-go').disabled = false; }
+  }finally{ if(id === biRun) $('#bk-go').disabled = false; }
 }
-$('#bi-tgl').value = stHariWIB(1);
-const biSet = t => { if(t > stHariWIB(0)) t = stHariWIB(0); $('#bi-tgl').value = t; biHitung(); };
-$('#bi-prev').addEventListener('click', () => biSet(stGeser($('#bi-tgl').value || stHariWIB(1), -1)));
-$('#bi-next').addEventListener('click', () => biSet(stGeser($('#bi-tgl').value || stHariWIB(1), 1)));
-$('#bi-yday').addEventListener('click', () => biSet(stHariWIB(1)));
-$('#bi-today').addEventListener('click', () => biSet(stHariWIB(0)));
-$('#bi-go').addEventListener('click', () => biHitung());
-$('#bi-hasil').addEventListener('click', e => {
+$('#bk-hasil').addEventListener('click', e => {
+  if(e.target.closest('#bi-note') && biHasil && biHasil.salinNote){ salin(biHasil.salinNote); toast(biHasil.salinNote.split('\n').length + ' note ID disalin'); return; }
   if(!e.target.closest('#bi-copy') || !biHasil || !biHasil.salin) return;
   salin(biHasil.salin); toast(biHasil.salin.split('\n').length + ' baris disalin');
 });
