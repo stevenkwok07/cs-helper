@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.78.6
+// @version      2.79.0
 // @description  Dashboard auto confirm / reject WD per gateway (jenis bank / e-wallet dibaca dari BO per web) & nominal + Refund Bridge (mode Tab qrishoki: tab mati / ketiduran -> otomatis ambil langsung pakai login qrishoki Chrome ini) + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + NEW MEMBER (WD pertama / "First Time" di BO) bisa ON / OFF: OFF = nggak di-auto confirm / auto reject, dibiarkan pending + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal) + Balance Mutation Report qrishoki (Settlement hari ini, Gross / Nett bisa di-copy) + Selisih Deposit (qrishoki Success per paid date vs BO Transaction New Record Credit Confirm, keluarin ID + nominal + TID yang selisih) + Selisih Withdraw (qrishoki Withdraw Report Success, Total Amount vs BO Debit Confirm yang diproses Payment Gateway) + Cek Buku BO UG & GIGA (COIN buku per tanggal = rumus COIN HISTORY!A3 s/d tanggal itu vs saldo akhir Coin Log 01:00:00 – 00:59:59 besoknya, cek utama + Google Sheet semua tab & semua baris (kecuali tab di-lock) vs BO Transaction Summary per fund method + Withdraw (WD yang di-confirm lalu di-adjust balik nggak dihitung selisih) + Promotion + Rebate, Credit Log ber-ID vs UP / CUT CREDIT, cek ID + nominal kalau nggak pas) + Coin Log (BO Credit Logs per hari 01:00:00 – 00:59:59 besoknya, download Excel + salin saldo akhir). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO + Sesi qrishoki tempel (qrishoki login di profile Chrome lain, tanpa bridge) + Login qrishoki khusus menu Settlement per web (ikut Refund / Chrome ini / Profile lain)
 // @author       You
 // @include      *instant_transaction*
@@ -2073,7 +2073,7 @@ root.innerHTML=`
   </section>
 
   <section class="view" data-view="selisih">
-    <div class="am-modes" id="sl-modes"><button type="button" data-sl="dep" class="act">💰 Selisih Deposit</button><button type="button" data-sl="wd">💳 Selisih Withdraw</button><button type="button" data-sl="cl">🪙 Coin Log</button><button type="button" data-sl="bk">📒 Cek Buku</button></div>
+    <div class="am-modes" id="sl-modes"><button type="button" data-sl="dep" class="act">💰 Selisih Deposit</button><button type="button" data-sl="wd">💳 Selisih Withdraw</button><button type="button" data-sl="cl">🪙 Coin Log</button><button type="button" data-sl="bk">📒 Cek Buku</button><button type="button" data-sl="tx">⬇ Transaction</button></div>
     <div class="pnl am" id="sl-p-dep">
       <div class="ph"><div><h3>⚖️ Selisih Deposit</h3><small>Qrishoki Deposit Report <b>Success</b> (Transaction Date bulan ini · <b>Paid Date</b> = tanggal dipilih) vs BO <b>Transaction New Record</b> (Credit · Confirm · Show Promotion OFF · semua Bank + E-Wallet + QRISHOKI · Bank Details <b>Admin Deposit Transfer - QRISHOKI / QRISHOKI</b>) · dicocokin per TID / Ref No, sisanya ID + nominal</small></div><span class="grow"></span>
         <button class="btn sm ghost" type="button" id="sl-prev" title="Hari sebelumnya">‹</button>
@@ -2111,6 +2111,18 @@ root.innerHTML=`
       </div>
       <div class="am-st" id="cl-st"></div>
       <div id="cl-hasil"></div>
+    </div>
+    <div class="pnl am" id="sl-p-tx" style="display:none">
+      <div class="ph"><div><h3>⬇ Transaction (Excel)</h3><small>BO <b>Transaction New Record</b> ditarik per jam (00:00:00 – 23:59:59 WIB tanggal dipilih) · semua kolom tabel BO · langsung jadi file Excel</small></div><span class="grow"></span></div>
+      <div class="st-bar" style="flex-wrap:wrap;gap:6px">
+        <input class="txt" type="date" id="tx-dari" style="width:150px" title="Dari tanggal"><span>s/d</span><input class="txt" type="date" id="tx-sampai" style="width:150px" title="Sampai tanggal">
+        <select class="txt" id="tx-rt" title="Record Type"></select>
+        <select class="txt" id="tx-status" title="Status"></select>
+        <select class="txt" id="tx-fm" title="Fund Method" style="max-width:220px"></select>
+        <button class="btn sm" type="button" id="tx-go">⬇ Tarik &amp; Download Excel</button>
+      </div>
+      <div class="am-st" id="tx-st"></div>
+      <div id="tx-hasil"></div>
     </div>
     <div class="pnl am" id="sl-p-bk" style="display:none">
       <div class="ph"><div><h3>📒 Cek Buku</h3><small><b>🪙 Cek utama: COIN buku</b> (rumus A3 s/d tanggal dipilih) vs <b>saldo akhir Coin Log</b> (01:00:00 – besoknya 00:59:59) · Semua tab buku (kolom sesuai <b>rumus coin</b> COIN HISTORY!A3) vs BO <b>Transaction Summary</b> (Confirm): deposit per bank / e-wallet / PG · withdraw (+ Adj) · promotion · rebate · <b>Credit Log ber-ID</b> vs UP / CUT CREDIT · baris tanpa User ID nggak dihitung · bank manual yang nggak pas dicek per <b>ID + nominal</b></small></div><span class="grow"></span>
@@ -4984,7 +4996,95 @@ $('#sl-modes').addEventListener('click', e => {
   $('#sl-p-wd').style.display = b.dataset.sl === 'wd' ? '' : 'none';
   $('#sl-p-cl').style.display = b.dataset.sl === 'cl' ? '' : 'none';
   $('#sl-p-bk').style.display = b.dataset.sl === 'bk' ? '' : 'none';
+  $('#sl-p-tx').style.display = b.dataset.sl === 'tx' ? '' : 'none';
+  if(b.dataset.sl === 'tx') txIsiFilter();
 });
+// ==========================================================
+// ⬇ TRANSACTION -> EXCEL (v2.79.0)
+// BO Transaction New Record (filter Record Type / Status / Fund Method) per jam per tanggal, semua kolom tabel -> .xlsx
+// ==========================================================
+let txOpsi = null, txRun = 0;
+async function txIsiFilter(){
+  if(txOpsi) return;
+  const st = $('#tx-st');
+  if(!$('#tx-dari').value){ $('#tx-dari').value = stHariWIB(1); $('#tx-sampai').value = stHariWIB(1); }
+  try{
+    const r = await fetch(TRX_PAGE.form, {credentials:'include'}); cekRes(r);
+    const f = new DOMParser().parseFromString(await r.text(), 'text/html').getElementById('searchForm');
+    if(!f) throw new Error('form Transaction New Record nggak ketemu');
+    const opsi = n => [...((f.querySelector(`[name="${n}"]`) || {}).options || [])].map(o => [o.value, o.text.trim()]);
+    txOpsi = {rt:opsi('recordType'), st:opsi('status'), fm:opsi('fund_methods[]')};
+    const isi = (sel, L, pilih) => { sel.innerHTML = L.map(([v, t]) => `<option value="${slEsc(v)}">${slEsc(t)}</option>`).join(''); const k = L.find(([v, t]) => pilih.test(t)); if(k) sel.value = k[0]; };
+    isi($('#tx-rt'), txOpsi.rt, /^all$/i); isi($('#tx-status'), txOpsi.st, /^confirm/i); isi($('#tx-fm'), txOpsi.fm, /^all$/i);
+  }catch(e){ st.style.color = '#f87171'; st.textContent = '⚠ Filter BO nggak kebaca: ' + e.message; }
+}
+async function txTarikJam(p, F, pil){
+  const body = new URLSearchParams();
+  F.pairs.forEach(([k, v]) => {
+    if(k === '_token') v = csrf() || v;
+    else if(k === 'daterange') v = slWIB(p.a) + ' - ' + slWIB(p.z - 1000);
+    else if(k === 'recordType') v = pil.rt;
+    else if(k === 'status') v = pil.st;
+    else if(k === 'form_option') v = 'Search';
+    body.append(k, v);
+  });
+  body.append('fund_methods[]', pil.fm); body.append('promo_data', '');
+  let r, e0;
+  for(let n = 0; n < 3; n++){
+    try{ r = await fetch(TRX_PAGE.ajax, {method:'POST', credentials:'include', headers:HDR_POST, body:body.toString()}); cekRes(r); break; }
+    catch(e){ e0 = e; r = null; if(/sesi BO habis/.test(e.message)) break; await sleep(1000); }
+  }
+  if(!r) throw e0;
+  const d = new DOMParser().parseFromString(await r.text(), 'text/html');
+  const t = [...d.querySelectorAll('table')].sort((a, b) => b.querySelectorAll('tr').length - a.querySelectorAll('tr').length)[0];
+  if(!t) return {kolom:null, baris:[]};
+  const bersih = el => (el ? el.textContent : '').replace(/\s+/g, ' ').trim();
+  const kolom = [...t.querySelectorAll('thead th')].map(bersih);
+  const baris = [...t.querySelectorAll('tbody tr')].filter(tr => tr.children.length > 5 && /^\d+$/.test(bersih(tr.children[0]))).map(tr => [...tr.children].map(bersih));
+  return {kolom, baris};
+}
+async function txJalan(){
+  const dari = $('#tx-dari').value, sampai = $('#tx-sampai').value || dari, st = $('#tx-st'), h = $('#tx-hasil');
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(dari) || sampai < dari){ st.textContent = '⚠ Isi tanggal dulu'; return; }
+  const id = ++txRun, aktif = () => !appStop && id === txRun, t0 = Date.now();
+  const pil = {rt:$('#tx-rt').value, st:$('#tx-status').value, fm:$('#tx-fm').value};
+  const lbl = sel => (sel.options[sel.selectedIndex] || {}).text || '';
+  const tgls = []; for(let d = dari; d <= sampai && tgls.length < 31; d = stGeser(d, 1)) tgls.push(d);
+  const pot = tgls.flatMap(slPotong);
+  st.style.color = ''; h.innerHTML = ''; $('#tx-go').disabled = true;
+  let kolom = null, semua = [], n = 0, gagal = '';
+  try{
+    const F = await slFormBO();
+    await paralel(pot, 4, async p => {
+      if(!aktif() || gagal) return;
+      try{ const x = await txTarikJam(p, F, pil); if(x.kolom && x.kolom.length && !kolom) kolom = x.kolom; semua.push(...x.baris); }
+      catch(e){ gagal = gagal || e.message; }
+      n++; if(aktif()) st.textContent = `⏳ ${dari}${sampai !== dari ? ' s/d ' + sampai : ''} · ${n}/${pot.length} jam · ${formatRibuan(semua.length) || 0} trx…`;
+    });
+  }catch(e){ gagal = e.message; }
+  if(!aktif()) return;
+  $('#tx-go').disabled = false;
+  if(gagal){ st.style.color = '#f87171'; st.textContent = '⚠ Gagal: ' + gagal + ' — klik lagi'; return; }
+  if(!semua.length){ st.textContent = `✓ Nggak ada transaksi (${lbl($('#tx-rt'))} · ${lbl($('#tx-status'))} · ${lbl($('#tx-fm'))})`; return; }
+  kolom = kolom || semua[0].map((_, i) => 'Kolom ' + (i + 1));
+  const iT = kolom.findIndex(k => /transaction id/i.test(k)), iD = kolom.findIndex(k => /transaction date/i.test(k));
+  // dobel (potongan jam nempel) dibuang, urut waktu
+  const lihat = new Set();
+  semua = semua.filter(b => { const k = iT >= 0 ? b[iT] : b.join('|'); if(lihat.has(k)) return false; lihat.add(k); return true; });
+  const jamDari = v => (String(v).match(/\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/) || [''])[0];
+  if(iD >= 0) semua.sort((a, b) => jamDari(a[iD]).localeCompare(jamDari(b[iD])));
+  const uang = kolom.map((k, i) => /^(debit|credit|amount|nominal|bonus|fee)/i.test(k) ? i : -1).filter(i => i >= 0);
+  const baris = semua.map((b, j) => b.map((v, i) => i === 0 ? j + 1 : uang.includes(i) && /^-?[\d,]+(\.\d+)?$/.test(v) ? parseFloat(v.replace(/,/g, '')) : v));
+  const tot = uang.map(i => baris.reduce((t, b) => t + (typeof b[i] === 'number' ? b[i] : 0), 0));
+  if(uang.length){ const T = kolom.map(() => ''); T[Math.max(0, uang[0] - 1)] = 'Total:'; uang.forEach((i, k) => T[i] = Math.round(tot[k] * 100) / 100); baris.push(T); }
+  const nama = `Transaction ${dari}${sampai !== dari ? ' sd ' + sampai : ''} ${lbl($('#tx-rt'))} ${lbl($('#tx-status'))} ${lbl($('#tx-fm'))}`.replace(/[\\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const blob = xlsxBuat([{nama:'Transaction', kolom, lebar:kolom.map(k => /date|time/i.test(k) ? 20 : /details|name|remark/i.test(k) ? 28 : 16), uang, baris}]);
+  xlsxUnduh(blob, nama + '.xlsx');
+  h.innerHTML = `<div class="sl-ok">✓ ${formatRibuan(semua.length)} transaksi · ${uang.map((i, k) => slEsc(kolom[i]) + ' ' + stRp(Math.round(tot[k]))).join(' · ')} <button class="btn sm" type="button" id="tx-ulang" style="margin-left:8px">⬇ Download lagi</button></div>`;
+  $('#tx-ulang').onclick = () => xlsxUnduh(blob, nama + '.xlsx');
+  st.textContent = `✓ selesai ${((Date.now() - t0) / 1000).toFixed(1)} dtk`;
+}
+$('#tx-go').addEventListener('click', () => txJalan());
 
 // ==========================================================
 // 🪙 COIN LOG (v2.53.0)
