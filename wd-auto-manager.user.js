@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.80.0
+// @version      2.80.1
 // @description  Dashboard auto confirm / reject WD per gateway (jenis bank / e-wallet dibaca dari BO per web) & nominal + Refund Bridge (mode Tab qrishoki: tab mati / ketiduran -> otomatis ambil langsung pakai login qrishoki Chrome ini) + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + NEW MEMBER (WD pertama / "First Time" di BO) bisa ON / OFF: OFF = nggak di-auto confirm / auto reject, dibiarkan pending + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal) + Balance Mutation Report qrishoki (Settlement hari ini, Gross / Nett bisa di-copy) + Selisih Deposit (qrishoki Success per paid date vs BO Transaction New Record Credit Confirm, keluarin ID + nominal + TID yang selisih) + Selisih Withdraw (qrishoki Withdraw Report Success, Total Amount vs BO Debit Confirm yang diproses Payment Gateway) + Cek Buku BO UG & GIGA (COIN buku per tanggal = rumus COIN HISTORY!A3 s/d tanggal itu vs saldo akhir Coin Log 01:00:00 – 00:59:59 besoknya, cek utama + Google Sheet semua tab & semua baris (kecuali tab di-lock) vs BO Transaction Summary per fund method + Withdraw (WD yang di-confirm lalu di-adjust balik nggak dihitung selisih) + Promotion + Rebate, Credit Log ber-ID vs UP / CUT CREDIT, cek ID + nominal kalau nggak pas) + Coin Log (BO Credit Logs per hari 01:00:00 – 00:59:59 besoknya, download Excel + salin saldo akhir). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO + Sesi qrishoki tempel (qrishoki login di profile Chrome lain, tanpa bridge) + Login qrishoki khusus menu Settlement per web (ikut Refund / Chrome ini / Profile lain)
 // @author       You
 // @include      *instant_transaction*
@@ -5774,6 +5774,16 @@ function bkWdSel(w){
 }
 function bkWdPakaiAdjust(r, wa){
   const w = r.wd; if(!w) return;
+  // v2.80.1: WD pending yang diproses manual lewat qrishoki = Adjustment debit "QRISHOKI WD PENDING". Kalau nggak di-refund,
+  // duitnya keluar lewat qrishoki (masuk AUTOWD buku) -> ditambahin ke BO WD QRISHOKI, per ID.
+  if(w.pgQh && !w.qhPend){
+    const low = v => String(v == null ? '' : v).trim().toLowerCase(), A = wa.adj || [];
+    const refund = A.filter(a => a.credit > 0 && /refund/i.test(a.notes || ''));
+    w.qhPend = A.filter(a => a.debit > 0 && /qrishoki wd pending/i.test(a.notes || '')).filter(a => {
+      const j = refund.findIndex(b => low(b.user) === low(a.user) && b.credit === a.debit); if(j < 0) return true; refund.splice(j, 1); return false; });
+    w.qhPendAmt = w.qhPend.reduce((t, a) => t + a.debit, 0);
+    w.bo += w.qhPendAmt;
+  }
   const upcut = ((r.coinH || {}).upcut || []).slice(), low = v => String(v == null ? '' : v).trim().toLowerCase();
   for(const p of wa.pairs){
     const i = upcut.findIndex(y => Math.abs(y.amt) === p.amt && low(y.user) === low(p.user));
@@ -6288,7 +6298,7 @@ function bkRingkas(r){
   const sek = (judul, isi) => `<div class="st-c" style="grid-column:1/-1;margin-bottom:10px"><h4>${judul}</h4>${isi}</div>`;
   const tidDari = z => (String(z.detail || '').match(/TID (\S+)/) || [])[1] || '';
   const ketTemu = z => (z.nyebrang ? '🌙 nyebrang tengah malam · ' : z.arah === 'bo' ? 'Ada di BO · buku nggak · ' : z.arah === 'buku' ? 'Ada di buku · BO nggak · ' : z.arah === 'beda' ? 'Nominal beda · ' : '') + (z.alasan || '');
-  const perIdDep = x => (x.fmLabels || []).some(l => /^(bank|e-?wallet|pulsa) \//i.test(l) && !/qris/i.test(l)) && (x.bukuRows || []).length > 0 && !(x.cari && x.cari.perId === false);
+  const perIdDep = x => (x.fmLabels || []).some(l => /^(bank|e-?wallet|pulsa) \//i.test(l) && !/qris/i.test(l)) && !(x.cari && x.cari.perId === false);
   let html = '';
   // 1) TOTAL COIN
   const cb = r.cb || {};
@@ -6296,9 +6306,9 @@ function bkRingkas(r){
     let isi = `<div class="ln"><span>Coin buku ${slEsc(r.tgl.slice(5))}</span><b>${clRp(cb.buku.akhir)}</b></div><div class="ln"><span>Coin Log saldo akhir</span><b>${clRp(cb.log.akhir)}</b></div><div class="ln kc"><span>Selisih (Buku − Coin Log)</span><b>${sgn(cb.selisih)}</b></div>`
       + `<div style="margin-top:6px">${okB(cb.pas, cb.pas ? 'PAS' : 'NGGAK PAS')}</div>`;
     if(!cb.pas && cb.rinci){
-      const sisa = Math.round(cb.selisih - cb.rinciTot), beres = Math.abs(sisa) <= BK_TOL;
+      const sisa = Math.round(cb.selisih - cb.rinciTot), beres = Math.abs(sisa) <= 500;   // sisa ≤ 500 = pembulatan sen rebate
       isi += tabel(['ID', 'TID', 'Nominal', 'Note'], cb.rinci.map(x => [slEsc(x.user || '-'), slEsc(x.tid || '-'), x.amt, slEsc(x.note ? x.user + ' ( ' + x.note + ' )' : x.ket)]))
-        + `<div style="margin-top:6px">${okB(beres, beres ? 'semua kejelasin (cuma beda tanggal) — sisa 0' : 'sisa ' + sgn(sisa) + ' belum kejelasin')}${cb.rinci.some(x => x.note) ? ' <button class="btn sm ghost" type="button" id="bk-note-copy2" style="padding:0 8px">⧉ Salin note ID</button>' : ''}</div>`;
+        + `<div style="margin-top:6px">${okB(beres, beres ? 'semua kejelasin (cuma beda tanggal)' + (sisa ? ' — sisa ' + sgn(sisa) + ' pembulatan sen' : ' — sisa 0') : 'sisa ' + sgn(sisa) + ' belum kejelasin')}${cb.rinci.some(x => x.note) ? ' <button class="btn sm ghost" type="button" id="bk-note-copy2" style="padding:0 8px">⧉ Salin note ID</button>' : ''}</div>`;
     } else if(!cb.pas) isi += '<div class="hint">⏳ nyari ID…</div>';
     html += sek('🪙 Total coin · Buku vs Coin Log', isi);
   } else if(cb.err) html += sek('🪙 Total coin · Buku vs Coin Log', `<small style="color:#f87171">⚠ ${slEsc(cb.err)}</small>`);
@@ -6326,6 +6336,7 @@ function bkRingkas(r){
   });
   if(r.wd){ const w = r.wd, pas = w.pas || w.pasNyb;
     g.push(['WITHDRAW' + (w.pgQh ? ' (QRISHOKI)' : ''), w.bo, w.buku, w.buku - w.bo, okB(pas, pas ? 'PAS' : 'NGGAK PAS')]);
+    (w.qhPend || []).forEach(a => gId.push(['WITHDRAW', slEsc(a.user), a.debit, slEsc(a.tid || '-'), 'WD pending dibayar lewat qrishoki (Adjustment "QRISHOKI WD PENDING", nggak di-refund) — ikut dihitung di BO WD QRISHOKI ✓']));
     if(!pas) ((w.cek && w.cek.temuan) || []).filter(z => z.bagian && /PG/.test(z.bagian)).forEach(z => gId.push(['WITHDRAW', slEsc(z.user || '-'), z.amt, slEsc(tidDari(z) || '-'), slEsc(ketTemu(z))])); }
   if(r.promo && (r.promo.bo || r.promo.buku)) g.push(['PROMOTION', r.promo.bo - r.promo.cancel, r.promo.buku, r.promo.buku - (r.promo.bo - r.promo.cancel), okB(r.promo.pas, r.promo.pas ? 'PAS' : 'NGGAK PAS')]);
   if(r.rebate && (r.rebate.bo || r.rebate.buku)) g.push(['REBATE', Math.round(r.rebate.bo), r.rebate.buku, Math.round(r.rebate.buku - r.rebate.bo), okB(r.rebate.pas, r.rebate.pas ? 'PAS' : 'NGGAK PAS')]);
@@ -6467,7 +6478,7 @@ async function bkHitung(){
     // v2.71.0 (web v1.1.0): deposit nggak pas -> cari ID + alasan (Transaction New Record tgl ini & besoknya)
     for(const x of r.dep.filter(x => !x.pas && (x.fmLabels || []).length && x.bo)){
       if(!aktif()) return;
-      const perId = (x.fmLabels || []).some(l => /^(bank|e-?wallet|pulsa) \//i.test(l) && !/qris/i.test(l)) && x.bukuRows.length > 0;
+      const perId = (x.fmLabels || []).some(l => /^(bank|e-?wallet|pulsa) \//i.test(l) && !/qris/i.test(l));   // v2.80.1: buku kosong juga per ID
       x.cariJalan = true; bkRender();
       st.textContent = '⏳ ' + x.kunci + ' nggak pas — cari ID selisih di Transaction New Record ' + tgl + (adaBesok ? ' & ' + besok : '') + '…';
       try{
@@ -6506,7 +6517,7 @@ async function bkHitung(){
       //   coin keluar dari agent: buku ikut BO (−BO), Coin Log (−Log) -> efek ke Buku − Coin Log = Log − BO
       [['Promotion + Reach To', /^(promotion|reach to|turnover reached)$/i, T.promo - T.cancel], ['Commission Rebate', /^cashrebate$/i, T.rebate], ['Reff Comm', /^refcomm$/i, T.reff]].forEach(([nm, re, bo]) => {
         const L = r.coin.cl.filter(x => re.test(x.tipe)), log = L.reduce((t, x) => t + (/^debit$/i.test(x.arah) ? x.amt : -x.amt), 0), d = Math.round(log - bo);
-        if(Math.abs(d) > BK_TOL) rinci.push({user:'(total ' + nm + ')', amt:d, tid:'', ket:`Credit Log ${nm} ${formatRibuan(L.length)} trx Rp ${stRp(log)} vs BO Summary Rp ${stRp(Math.round(bo))} — beda total (pembulatan sen / ada yang nggak masuk Coin Log / beda jam)`});
+        if(Math.abs(d) > 500) rinci.push({user:'(total ' + nm + ')', amt:d, tid:'', ket:`Credit Log ${nm} ${formatRibuan(L.length)} trx Rp ${stRp(log)} vs BO Summary Rp ${stRp(Math.round(bo))} — beda total (pembulatan sen / ada yang nggak masuk Coin Log / beda jam)`});
       });
       // v2.75.4: top up asli di Coin Log (saldo loncat tanpa baris) vs top up note E1 tgl ini · baris Credit Log tanpa TID
       const sl = r.cb.log || {}, kb = r.cb.buku || {};
@@ -6535,7 +6546,8 @@ async function bkHitung(){
         }); }
       const cum = ((r.coinH || {}).cum || []).find(x => x.z === tgl), bvb = cum ? cum.selisih : r.coinH && !r.coinH.harian ? r.coinH.selisih : 0;
       const sisaBvb = Math.round(bvb - nybSum - wdBoSum);
-      if(Math.abs(sisaBvb) > BK_TOL) rinci.push({user:'(buku vs BO)', amt:sisaBvb, tid:'', ket:'selisih buku vs BO Transaction Summary ' + (cum ? 'kumulatif ' + cum.awal.slice(5) + ' s/d ' + tgl.slice(5) : 'tgl ini') + ' yang belum kejelasin — lihat kartu Coin harian / Withdraw / tabel di bawah'});
+      const sisaTanpa = Math.round((r.cb.selisih || 0) - rinci.reduce((t, x) => t + x.amt, 0));
+      if(Math.abs(sisaBvb) > BK_TOL && Math.abs(sisaTanpa - sisaBvb) < Math.abs(sisaTanpa)) rinci.push({user:'(buku vs BO)', amt:sisaBvb, tid:'', ket:'selisih buku vs BO Transaction Summary ' + (cum ? 'kumulatif ' + cum.awal.slice(5) + ' s/d ' + tgl.slice(5) : 'tgl ini') + ' yang belum kejelasin — lihat kartu Coin harian / Withdraw / tabel di bawah'});
       r.cb.rinci = rinci; r.cb.rinciTot = rinci.reduce((t, x) => t + x.amt, 0);
       bkRender();
     }
