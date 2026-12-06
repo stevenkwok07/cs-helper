@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.86.1
+// @version      2.86.2
 // @description  Dashboard auto confirm / reject WD per gateway (jenis bank / e-wallet dibaca dari BO per web) & nominal + Refund Bridge (mode Tab qrishoki: tab mati / ketiduran -> otomatis ambil langsung pakai login qrishoki Chrome ini) + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + NEW MEMBER (WD pertama / "First Time" di BO) bisa ON / OFF: OFF = nggak di-auto confirm / auto reject, dibiarkan pending + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal) + Balance Mutation Report qrishoki (Settlement hari ini, Gross / Nett bisa di-copy) + Selisih Deposit (qrishoki Success per paid date vs BO Transaction New Record Credit Confirm, keluarin ID + nominal + TID yang selisih) + Selisih Withdraw (qrishoki Withdraw Report Success, Total Amount vs BO Debit Confirm yang diproses Payment Gateway) + Cek Buku BO UG & GIGA (COIN buku per tanggal = rumus COIN HISTORY!A3 s/d tanggal itu vs saldo akhir Coin Log 01:00:00 – 00:59:59 besoknya, cek utama + Google Sheet semua tab & semua baris (kecuali tab di-lock) vs BO Transaction Summary per fund method + Withdraw (WD yang di-confirm lalu di-adjust balik nggak dihitung selisih) + Promotion + Rebate, Credit Log ber-ID vs UP / CUT CREDIT, cek ID + nominal kalau nggak pas) + Cek Buku per ID (net coin per ID buku vs BO, QRISHOKI buku vs panel lalu panel vs BO per TID, nyebrang tanggal dipisah dari selisih beneran) + Coin Log (BO Credit Logs per hari 01:00:00 – 00:59:59 besoknya, download Excel + salin saldo akhir). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO + Sesi qrishoki tempel (qrishoki login di profile Chrome lain, tanpa bridge) + Login qrishoki khusus menu Settlement per web (ikut Refund / Chrome ini / Profile lain)
 // @author       You
 // @include      *instant_transaction*
@@ -6986,8 +6986,10 @@ function biIkutBO(x, arah){
 function biRender(){
   const g = $('#bk-grid'), h = $('#bk-hasil'); if(!g || !h) return;
   const r = biHasil; if(!r){ g.innerHTML = ''; h.innerHTML = ''; return; }
-  const ok = x => x == null ? '<b style="color:#9a96c0">⏳</b>' : x ? '<b style="color:#4ade80">✅ PAS</b>' : '<b style="color:#f87171">❌ ADA SELISIH</b>';
-  const kartu = (judul, sub, lines, pas) => `<div class="st-c${pas === false ? ' tot' : ''}"><h4>${judul}</h4><small>${sub}</small>${lines.map(([a,b,kc]) => `<div class="ln${kc?' kc':''}"><span>${a}</span><b>${b}</b></div>`).join('')}<div class="ln"><span></span>${ok(pas)}</div></div>`;
+  const ok = x => x == null ? '<b style="color:#9a96c0">⏳</b>' : x === 'nyb' ? '<b style="color:#fbbf24">🟡 SELISIH NYEBRANG</b>' : x ? '<b style="color:#4ade80">✅ PAS</b>' : '<b style="color:#f87171">❌ SELISIH</b>';
+  // status: 0 = PAS · selisih yang alasannya ketahuan (nyebrang) = 🟡 · selisih yang nggak ketahuan = ❌
+  const st3 = (sel, asli, sisa) => Math.abs(sel) <= BK_TOL ? true : Math.abs(asli) <= BK_TOL && Math.abs(sisa) <= BK_TOL ? 'nyb' : false;
+  const kartu = (judul, sub, lines, pas) => `<div class="st-c${pas === false || pas === 'nyb' ? ' tot' : ''}"><h4>${judul}</h4><small>${sub}</small>${lines.map(([a,b,kc]) => `<div class="ln${kc?' kc':''}"><span>${a}</span><b>${b}</b></div>`).join('')}<div class="ln"><span></span>${ok(pas)}</div></div>`;
   const nn = v => ` <small style="color:#9a96c0">(${formatRibuan(v)||0})</small>`;
   let html = '';
   const lg = r.log;
@@ -6995,14 +6997,14 @@ function biRender(){
   else if(lg) html += kartu('🪙 COIN buku vs Coin Log', 'coin buku (rumus A3 s/d tgl ini) vs saldo akhir Coin Log ' + slEsc(lg.a.slice(5)) + ' – ' + slEsc(lg.z.slice(5)),
     [['Coin buku akhir', clRp(lg.akhirBuku)], ['Coin Log saldo akhir', clRp(lg.akhirLog)], ['Selisih (Buku − Coin Log)', biSgn(Math.round(lg.sel)), 1], ['└ bawaan hari sebelumnya', biSgn(Math.round(lg.awal)), 1], ['└ baru tanggal ini', biSgn(Math.round(lg.baru)), 1],
      ['   ├ nyebrang (besok saling nutup)', biSgn(Math.round(lg.nyb)), 1], ['   ├ lainnya (rincian di tabel Coin Log)', biSgn(Math.round(lg.baru - lg.nyb - lg.sisa)), 1], ['   └ belum kejelasin', biSgn(Math.round(lg.sisa)), 1]],
-    Math.abs(lg.sel) <= BK_TOL ? true : Math.abs(lg.sisa) <= BK_TOL && Math.abs(lg.baru - lg.nyb - lg.sisa) <= 1 && Math.abs(lg.awal) <= BK_TOL);
+    st3(lg.sel, lg.baru - lg.nyb - lg.sisa + (Math.abs(lg.awal) > BK_TOL ? lg.awal : 0), lg.sisa));
   if(r.coin) html += kartu('🪙 Selisih coin (Buku − BO)', 'semua bagian di bawah dijumlah = selisih ini',
     [['Buku (saldo ±)', biSgn(Math.round(r.coin.buku))], ['BO (saldo ±)', biSgn(Math.round(r.coin.bo))], ['Selisih', biSgn(Math.round(r.coin.sel)), 1]]
     .concat(r.tutup && r.tutup.rinci && Math.abs(r.tutup.sisa) > BK_TOL ? [['└ sisa dari baris buku', biSgn(Math.round(r.tutup.rinci.bukuSisa)), 1], ['└ sisa dari baris BO', biSgn(Math.round(-r.tutup.rinci.boSisa)), 1], ['└ ID beda ≤ 5 (pembulatan)', biSgn(Math.round(r.tutup.rinci.idKecil)), 1]] : [])
     .concat(r.tutup ? [['Nyebrang tanggal (dijelasin)', biSgn(Math.round(r.tutup.nyb)), 1], ['Selisih beneran (ID di tabel)', biSgn(Math.round(r.tutup.asli)), 1], ['Belum kejelasin', biSgn(Math.round(r.tutup.sisa)), 1]] : []),
-    r.tutup ? Math.abs(r.tutup.asli) <= BK_TOL && Math.abs(r.tutup.sisa) <= BK_TOL : null);
+    r.tutup ? st3(r.coin.sel, r.tutup.asli, r.tutup.sisa) : null);
   if(r.id) html += kartu('🆔 Per ID (selain QRISHOKI)', 'net coin per ID buku vs BO · deposit / WD / UP-CUT ↔ Adjustment',
-    [['ID', formatRibuan(r.id.n) || '0'], ['ID pas', formatRibuan(r.id.pas) || '0'], ['ID nyebrang', String(r.id.nyb.length), 1], ['ID selisih', String(r.id.asli.length), 1]].concat((r.id.lintas || []).length ? [['Net 0 lintas bagian ✓', String(r.id.lintas.length), 1]] : []).concat((r.id.ketuker || []).length ? [['ID ketuker (coin pas)', String(r.id.ketuker.length), 1]] : []).concat([['Efek ke selisih', biSgn(Math.round(r.id.ef)), 1]]), r.id.ef == null ? null : !r.id.asli.length);
+    [['ID', formatRibuan(r.id.n) || '0'], ['ID pas', formatRibuan(r.id.pas) || '0'], ['ID nyebrang', String(r.id.nyb.length), 1], ['ID selisih', String(r.id.asli.length), 1]].concat((r.id.lintas || []).length ? [['Net 0 lintas bagian ✓', String(r.id.lintas.length), 1]] : []).concat((r.id.ketuker || []).length ? [['ID ketuker (coin pas)', String(r.id.ketuker.length), 1]] : []).concat([['Efek ke selisih', biSgn(Math.round(r.id.ef)), 1]]), r.id.ef == null ? null : r.id.asli.length ? false : r.id.nyb.length ? 'nyb' : true);
   (r.pg || []).forEach(x => {
     html += kartu('Deposit ' + slEsc(x.kunci), 'Payment Gateway · buku nyatet total → buku vs BO (Transaction Summary)',
       [['Buku', stRp(x.buku) + nn(x.bukuN)], ['BO Summary', stRp(x.sum)], ['Selisih (Buku − BO)', biSgn(Math.round(x.buku - x.sum)), 1]].concat(x.nr && Math.round(x.nr) !== Math.round(x.sum) ? [['BO per trx (Transaction New Record)', stRp(x.nr), 1]] : []),
@@ -7010,11 +7012,12 @@ function biRender(){
   });
   for(const [k, judul, sub] of [['qd', 'Deposit QRISHOKI', 'buku vs panel (status ALL · paid date) · panel vs BO per TID'], ['qw', 'WD QRISHOKI', 'buku WD QH vs panel (Success · Total Amount) · panel vs BO per TID']]){
     const x = r[k]; if(!x) continue;
+    if(x.viaId && x.c){ html += kartu(judul, 'buku ber-ID vs BO per ID + nominal (panel nggak ditarik)', [['Buku', stRp(x.buku)], ['BO', stRp(x.bo) + nn(x.boN)], ['Selisih (Buku − BO)', biSgn(x.buku - x.bo), 1], ['ID cocok', formatRibuan(x.c.cocok) || '0', 1], ['Nyebrang tanggal', String(x.c.keluar.length + x.c.masuk.length), 1], ['Selisih beneran', String(x.c.asli.filter(y => !y.lintas).length), 1]], x.c.asli.filter(y => !y.lintas).length ? false : x.c.keluar.length + x.c.masuk.length ? 'nyb' : true); continue; }
     if(x.skip){ html += kartu(judul, 'buku = BO → pas, panel qrishoki nggak ditarik', [['Buku', stRp(x.buku)], ['BO', stRp(x.bo) + nn(x.boN)], ['Selisih (Buku − BO)', '0', 1]], true); continue; }
     html += kartu(judul, sub, x.err ? [['', '<span style="color:#f87171">⚠ ' + slEsc(x.err) + '</span>']] :
       [['Buku', stRp(x.buku) + (x.pindah ? ` <small style="color:#9a96c0">(${x.pindah} baris ber-ID dicek per ID)</small>` : '')], ['Panel', x.panel == null ? '⏳' : stRp(x.panel) + nn(x.panelN)], ['Buku − Panel', x.panel == null ? '-' : biSgn(x.buku - x.panel), 1], ['BO', x.bo == null ? '⏳' : stRp(x.bo) + nn(x.boN)]]
       .concat(x.c ? [['TID cocok', formatRibuan(x.c.cocok) || '0', 1], ['Nyebrang keluar (BO besok)', String(x.c.keluar.length), 1], ['Nyebrang masuk (panel kemarin)', String(x.c.masuk.length), 1], ['Selisih beneran', String(x.c.asli.filter(y => !y.lintas && !y.ikutBO).length), 1]] : []),
-      x.err ? false : !x.c ? null : x.ikutBO || (Math.abs(x.buku - x.panel) <= BK_TOL && !x.c.asli.filter(y => !y.lintas).length));
+      x.err ? false : !x.c ? null : !(x.ikutBO || (Math.abs(x.buku - x.panel) <= BK_TOL && !x.c.asli.filter(y => !y.lintas).length)) ? false : Math.abs(x.buku - x.bo) <= BK_TOL ? true : 'nyb');
   }
   for(const [k, judul] of [['rebate', 'Rebate'], ['promo', 'Promotion'], ['reff', 'Reff Comm']]){
     const x = r[k]; if(!x) continue;
@@ -7034,6 +7037,11 @@ function biRender(){
   for(const [k, nama] of [['qd', 'Deposit QRISHOKI'], ['qw', 'WD QRISHOKI']]){
     const c = r[k] && r[k].c; if(!c) continue;
     c.asli.forEach(x => isi(nama, `<span style="color:${x.ikutBO || x.lintas ? '#fbbf24' : '#f87171'}">${x.sisi === 'panel' ? 'Panel ada · BO nggak' : x.sisi === 'bo' ? 'BO ada · panel nggak' : 'Nominal beda'}</span>`, x.user, x.amt, x.coin, 'TID ' + slEsc(x.tid) + (x.status ? ' · panel ' + slEsc(x.status) : ''), x.ket, 'selisih'));
+    if(c.viaId){
+      c.asli.forEach(x => isi(nama, `<span style="color:${x.lintas ? '#fbbf24' : '#f87171'}">${x.sisi === 'buku' ? 'Buku ada · BO nggak' : 'BO ada · buku nggak'}</span>`, x.user, x.amt, x.coin, x.tid ? 'TID ' + slEsc(x.tid) : '', x.ket, 'selisih'));
+      [...c.keluar.map(x => ['Nyebrang keluar', x]), ...c.masuk.map(x => ['Nyebrang masuk', x])].forEach(([j, x]) => isi(nama, '<span style="color:#fbbf24">' + j + '</span>', x.user, x.amt, x.ef, x.tid ? 'TID ' + slEsc(x.tid) : '', x.ket, x.conf ? 'coin masuk tanggal ' + biTgl(x.conf) : 'nyebrang tanggal'));
+      continue;
+    }
     c.keluar.forEach(x => isi(nama, '<span style="color:#fbbf24">Nyebrang keluar</span>', x.user, x.p.amt, null, 'TID ' + slEsc(x.p.tid || x.p.ntid), `panel tgl ${biTgl(r.tgl)}, BO confirm ${bkTglJam(x.k.conf)} → coin masuk tgl ${biTgl(x.k.conf)}`, 'coin masuk tanggal ' + biTgl(x.k.conf)));
     c.masuk.forEach(x => isi(nama, '<span style="color:#fbbf24">Nyebrang masuk</span>', x.user, x.p.amt, null, 'TID ' + slEsc(x.p.tid || x.p.ntid), x.balik ? `panel tgl ${biTgl(r.tgl)}, BO confirm ${bkTglJam(x.k.conf)} (lebih dulu)` : `BO tgl ${biTgl(r.tgl)} (confirm ${bkTglJam(x.o.conf)}), di panel masuk tgl ${biTgl(stGeser(r.tgl, -1))} malam / ${biTgl(stGeser(r.tgl, 1))} pagi`, 'nyebrang dari tanggal sebelah'));
   }
@@ -7133,7 +7141,16 @@ async function biHitung(){
     // panel qrishoki cuma ditarik kalau buku vs BO QRISHOKI beda (pas = pas, biar cepat)
     r.qd.skip = Math.abs(r.qd.buku - r.qd.bo) <= BK_TOL; r.qw.skip = Math.abs(r.qw.buku - r.qw.bo) <= BK_TOL;
     const ambilPanel = (fn, skip) => skip ? null : {P:fn(tgl).catch(e => e), E:Promise.all([fn(D0, MALAM), adaD1 ? fn(D1, PAGI) : []]).then(a => a.flat()).catch(() => [])};
-    const panD = ambilPanel(biPanelDep, r.qd.skip), panW = ambilPanel(biPanelWd, r.qw.skip);
+    // Deposit QRISHOKI beda: buku ber-ID -> cocokin ID + nominal buku vs BO (lokal, cepat). Sisa sedikit -> nggak perlu panel.
+    let qdId = null;
+    if(!r.qd.skip){
+      const bq = buku.qhDep.filter(y => !y.tanpaId && y.user), mo = new Map(), sisaB = [];
+      oDep.forEach(o => { const k2 = biLow(o.user) + '|' + o.credit; (mo.get(k2) || mo.set(k2, []).get(k2)).push(o); });
+      bq.forEach(y => { const l = mo.get(biLow(y.user) + '|' + y.amt); if(l && l.length) l.shift(); else sisaB.push(y); });
+      const sisaO = [...mo.values()].flat();
+      if(bq.length >= oDep.length * 0.8 && sisaB.length + sisaO.length <= 80) qdId = {sisaB, sisaO, cocok:bq.length - sisaB.length};
+    }
+    const panD = ambilPanel(biPanelDep, r.qd.skip || !!qdId), panW = ambilPanel(biPanelWd, r.qw.skip);
     biRender();
     // ---- per ID yang selisih: cari nyebrang (buku D−1 / D+1, BO per username tgl −1 s/d +1) ----
     const lain = {}; [D0, D1].forEach(d => { try{ lain[d] = biBuku(wb, d, pgSet).rows; }catch(e){ lain[d] = []; } });
@@ -7161,6 +7178,27 @@ async function biHitung(){
     r.id.ef = beda.reduce((t, g2) => t + g2.sel, 0);
     biRender();
     // ---- QRISHOKI: buku vs panel (total), panel vs BO per TID + nyebrang ----
+    if(qdId){
+      st.textContent = '⏳ Deposit QRISHOKI beda ' + biSgn(-(r.qd.buku - r.qd.bo)) + ' → cek ' + (qdId.sisaB.length + qdId.sisaO.length) + ' ID di BO / buku tanggal sebelah…';
+      const c = {cocok:qdId.cocok, keluar:[], masuk:[], asli:[], viaId:true};
+      const lain = {}; [D0, D1].forEach(d => { try{ lain[d] = biBuku(wb, d, pgSet).qhDep; }catch(e){ lain[d] = []; } });
+      for(const o of qdId.sisaO){   // BO tgl D, buku nggak -> buku tgl sebelah?
+        const d = [D0, D1].find(d => lain[d].some(y => biLow(y.user) === biLow(o.user) && y.amt === o.credit));
+        if(d) c.masuk.push({user:o.user, amt:o.credit, tid:o.tid, ef:o.credit, ket:`BO tgl ${biTgl(tgl)} (confirm ${bkTglJam(o.conf)}), buku catat tgl ${biTgl(d)}`});
+        else c.asli.push({sisi:'bo', user:o.user, amt:o.credit, tid:o.tid, coin:o.credit, ket:`BO ${o.fm} · confirm ${bkTglJam(o.conf)} — nggak ada di buku QRISHOKI tgl ${biTgl(D0)}–${biTgl(D1)}`});
+      }
+      await paralel(qdId.sisaB, 5, async y => {   // buku tgl D, BO tgl D nggak -> BO tanggal lain / reject?
+        if(!aktif()) return;
+        let L = []; try{ L = (await slwTrxUser(y.user, tgl)).filter(t => biLow(t.user) === biLow(y.user) && t.credit === y.amt && !tidD.has(t.tid)); }catch(e){}
+        const k = L.find(t => /^confirm/i.test(t.status)) || L[0], tg = k && (k.jam || '').slice(0, 10);
+        if(k && /^confirm/i.test(k.status) && tg && tg !== tgl) (tg > tgl ? c.keluar : c.masuk).push({user:y.user, amt:y.amt, tid:k.tid, ef:-y.amt, conf:k.jam,
+          ket:`buku tgl ${biTgl(tgl)} (${y.tab} ${y.row}${y.jam ? ' · ' + y.jam : ''}), BO ${k.fund} confirm ${k.jam} → coin masuk tgl ${biTgl(tg)}`});
+        else c.asli.push({sisi:'buku', user:y.user, amt:y.amt, tid:k ? k.tid : '', coin:-y.amt, ket:k ? `BO: ${k.fund} · ${k.status} · ${k.jam} · TID ${k.tid} → nggak Confirm / tanggal sama` : `nggak ada di BO tgl ${biTgl(D0)}–${biTgl(D1)} (${y.tab} ${y.row})`});
+      });
+      if(!aktif()) return;
+      c.efNyb = [...c.keluar, ...c.masuk].reduce((t, x) => t + x.ef, 0); c.efAsli = c.asli.reduce((t, x) => t + x.coin, 0);
+      r.qd.c = c; r.qd.panel = r.qd.buku; r.qd.viaId = true;
+    }
     for(const [x, pan, nama, P0, arah, oX] of [[r.qd, panD, 'Deposit QRISHOKI', 'panel deposit', -1, oDep], [r.qw, panW, 'WD QRISHOKI', 'panel WD', 1, oWd]]){
       if(!pan) continue;
       st.textContent = '⏳ ' + nama + ' buku vs BO beda ' + biSgn(arah * (x.buku - x.bo)) + ' → cek panel qrishoki per TID…';
