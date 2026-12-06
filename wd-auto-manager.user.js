@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.84.1
+// @version      2.84.2
 // @description  Dashboard auto confirm / reject WD per gateway (jenis bank / e-wallet dibaca dari BO per web) & nominal + Refund Bridge (mode Tab qrishoki: tab mati / ketiduran -> otomatis ambil langsung pakai login qrishoki Chrome ini) + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + NEW MEMBER (WD pertama / "First Time" di BO) bisa ON / OFF: OFF = nggak di-auto confirm / auto reject, dibiarkan pending + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal) + Balance Mutation Report qrishoki (Settlement hari ini, Gross / Nett bisa di-copy) + Selisih Deposit (qrishoki Success per paid date vs BO Transaction New Record Credit Confirm, keluarin ID + nominal + TID yang selisih) + Selisih Withdraw (qrishoki Withdraw Report Success, Total Amount vs BO Debit Confirm yang diproses Payment Gateway) + Cek Buku BO vs BUKU UG & GIGA (v3: Rebate / Promotion / Reff dari Transaction Summary, WD QRISHOKI dari qrishoki Withdraw Report + qrishoki vs BO per TID, Deposit QRISHOKI + qrishoki vs BO per TID, semua deposit / WD lain / UP-CUT vs Adjustment dicocokin ID + nominal buku vs BO Transaction New Record, yang nggak ketemu dicari lintas kategori, buku tgl −1/+1 & BO per username -> keterangan masuk besok / reject / belum diinput) + Coin Log (BO Credit Logs per hari 01:00:00 – 00:59:59 besoknya, download Excel + salin saldo akhir). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO + Sesi qrishoki tempel (qrishoki login di profile Chrome lain, tanpa bridge) + Login qrishoki khusus menu Settlement per web (ikut Refund / Chrome ini / Profile lain)
 // @author       You
 // @include      *instant_transaction*
@@ -5610,6 +5610,19 @@ const bkJarak = (a, b) => {
 // ==========================================================
 const BK3_LEWAT = /rebate|commission|promo|bonus|reff?\b|refer|refcomm|reach/i;
 const BK3_QH = /QRISHOKI|AUTO ?WD|WD ?QH|^QH\b/;
+const BK3_BANK = 'BANK + E-WALLET';
+const BK3_PG = new Set(['QRISHOKI','NETZPAY','ABCFASTPY','OASISPAY','QRISANDA','ESPAY','QRISSUPER','QRISMVP','PAYHOKI','FLASHPAY']);
+// ID TABRAK ID: sisa yang nggak ketemu pasangannya dijumlah per ID (buku vs BO, semua kategori). Net 0 = pas
+// (mis. WD di-confirm lalu di-adjust balik: BO WD + Adjustment credit, buku nggak nyatet apa-apa -> net 0).
+function bk3NetId(P){
+  const m = new Map(), add = (u, v, x) => { u = bk3Low(u); if(!u) return false; const g = m.get(u) || m.set(u, {user:u, net:0, L:[]}).get(u); g.net += v; g.L.push(x); return true; };
+  P.bukuSaja.forEach(b => add(b.user, b.coin, b));
+  P.boSaja.forEach(o => add(o.user, -o.coin, o));
+  P.beda.filter(x => x.tipe === 'nominal').forEach(x => add(x.b.user, x.b.coin - x.o.coin, x));
+  const ok = [...m.values()].filter(g => Math.abs(g.net) <= BK_TOL), buang = new Set(ok.flatMap(g => g.L));
+  P.bukuSaja = P.bukuSaja.filter(x => !buang.has(x)); P.boSaja = P.boSaja.filter(x => !buang.has(x)); P.beda = P.beda.filter(x => !buang.has(x));
+  P.netral = ok;
+}
 const bk3Low = v => String(v == null ? '' : v).trim().toLowerCase();
 const bk3Sgn = v => (v > 0 ? '+' : v < 0 ? '−' : '') + stRp(Math.abs(v));
 const bk3UserWd = u => !u || /^(wd|transaksi|total|auto ?wd)\b/i.test(String(u).trim());
@@ -5797,14 +5810,22 @@ function bk3Render(){
     [['Buku (saldo ±)', bk3Sgn(Math.round(r.coin.buku))], ['BO (saldo ±)', bk3Sgn(Math.round(r.coin.bo))], ['Selisih (Buku − BO)', bk3Sgn(Math.round(r.coin.buku - r.coin.bo)), 1]]
       .concat(r.efekId != null ? [['Ketemu per ID di bawah', bk3Sgn(Math.round(r.efekId)), 1], ['Dari total (rebate / promo / reff / WD QH)', bk3Sgn(Math.round(r.efekTot)), 1]] : []),
     Math.abs(r.coin.buku - r.coin.bo) <= BK_TOL);
-  for(const [kat, judul, sub] of [['dep', 'Deposit (semua)', 'buku: nominal + ber-ID semua kolom · BO: Credit Confirm semua bank / e-wallet / PG'],
-    ['wd', 'Withdraw (selain QRISHOKI)', 'buku: nominal − per ID · BO: Debit Confirm bukan Payment Gateway'],
-    ['adj', 'UP / CUT ↔ Adjustment', 'buku: UP + / CUT − (selain rebate / promo / reff) · BO: Adjustment Debit + / Credit −']]){
-    const b = r.buku.it.filter(x => x.kat === kat), o = r.bo.it.filter(x => x.kat === kat), tb = kat === 'adj' ? sum(b, 'coin') : sum(b), to = kat === 'adj' ? sum(o, 'coin') : sum(o);
-    const sel = r.P ? [...r.P.bukuSaja, ...r.P.boSaja].filter(x => x.kat === kat).length + r.P.beda.filter(x => x.b.kat === kat).length : null;
-    html += kartu(judul, sub, [['Buku', (kat === 'adj' ? bk3Sgn(tb) : stRp(tb)) + n(b)], ['BO', (kat === 'adj' ? bk3Sgn(to) : stRp(to)) + n(o)], ['Selisih (Buku − BO)', bk3Sgn(tb - to), 1]].concat(sel == null ? [] : [['Baris selisih', String(sel), 1]]),
-      r.P ? !sel : null, kat === 'dep' ? `<div class="hint" style="margin:6px 0 0">Buku: ${Object.entries(b.reduce((m, x) => (m[x.kunci] = (m[x.kunci] || 0) + x.amt, m), {})).map(([k, v]) => slEsc(k) + ' ' + stRp(v)).join(' · ') || '-'}</div>` : '');
-  }
+  // deposit dipisah: Bank + E-Wallet digabung, tiap PG sendiri (QRISHOKI punya kartu sendiri)
+  const grpDep = [...new Set([...r.buku.it, ...r.bo.it].filter(x => x.kat === 'dep' && !x.qh).map(x => x.grp || BK3_BANK))].sort((a, b) => a === BK3_BANK ? -1 : b === BK3_BANK ? 1 : a.localeCompare(b));
+  const kartuKat = (judul, sub, pilih, isDep, extra) => {
+    const b = r.buku.it.filter(pilih), o = r.bo.it.filter(pilih), tb = isDep ? sum(b) : sum(b, 'coin'), to = isDep ? sum(o) : sum(o, 'coin'), fmt = v => isDep ? stRp(v) : bk3Sgn(v);
+    const sel = r.P ? [...r.P.bukuSaja, ...r.P.boSaja].filter(pilih).length + r.P.beda.filter(x => pilih(x.b)).length : null;
+    const net = r.P && r.P.netral ? r.P.netral.reduce((t, g) => t + g.L.filter(x => pilih(x.b || x)).length, 0) : 0;
+    return kartu(judul, sub, [['Buku', fmt(tb) + n(b)], ['BO', fmt(to) + n(o)], ['Selisih (Buku − BO)', bk3Sgn(isDep ? tb - to : tb - to), 1]]
+      .concat(net ? [['Tabrak ID (net 0) ✓', String(net), 1]] : []).concat(sel == null ? [] : [['Baris selisih', String(sel), 1]]), r.P ? !sel : null, extra);
+  };
+  grpDep.forEach(gk => {
+    const pilih = x => x.kat === 'dep' && !x.qh && (x.grp || BK3_BANK) === gk, b = r.buku.it.filter(pilih);
+    html += kartuKat('Deposit ' + gk, gk === BK3_BANK ? 'semua bank (BCA, MANDIRI, BRI, …) + e-wallet digabung · ID + nominal' : 'Payment Gateway ' + gk + ' · ID + nominal', pilih, true,
+      gk === BK3_BANK && b.length ? `<div class="hint" style="margin:6px 0 0">Buku: ${Object.entries(b.reduce((m, x) => (m[x.kunci] = (m[x.kunci] || 0) + x.amt, m), {})).map(([k, v]) => slEsc(k) + ' ' + stRp(v)).join(' · ')}</div>` : '');
+  });
+  html += kartuKat('Withdraw (selain QRISHOKI)', 'buku: nominal − per ID · BO: Debit Confirm bukan Payment Gateway (saldo +)', x => x.kat === 'wd', false);
+  html += kartuKat('UP / CUT ↔ Adjustment', 'buku: UP + / CUT − (selain rebate / promo / reff) · BO: Adjustment Debit + / Credit −', x => x.kat === 'adj', false);
   const q = r.qhDep, nQ = c => c ? c.qhSaja.length + c.boSaja.length + c.beda.length : 0;
   if(q) html += kartu('Deposit QRISHOKI', 'buku kolom QRISHOKI vs BO · pas = pas · selisih → baru cek qrishoki vs BO per TID (cara Selisih Deposit)',
     [['Buku', stRp(q.buku) + ` <small style="color:#9a96c0">(${q.bukuN})</small>`], ['BO', q.pas == null ? '⏳' : stRp(q.bo) + ` <small style="color:#9a96c0">(${q.boN})</small>`], ['Selisih (Buku − BO)', q.pas == null ? '-' : bk3Sgn(q.buku - q.bo), 1]]
@@ -5853,6 +5874,7 @@ function bk3Render(){
   if(r.buku.nol.length) info.push(`↔ ${r.buku.nol.length} baris diinput kiri kanan (UP / CUT = nominal, coin 0): ` + r.buku.nol.slice(0, 15).map(y => `${slEsc(y.user || '-')} ${slEsc(y.ket)} (${slEsc(y.tab)} ${y.row})`).join(' · '));
   if(r.buku.tanpaId.length) info.push(`⊘ ${r.buku.tanpaId.length} baris nominal + tanpa USER ID nggak dihitung (Rp ${stRp(sum(r.buku.tanpaId))}): ` + r.buku.tanpaId.slice(0, 15).map(y => `${slEsc(y.kunci)} ${stRp(y.amt)} (${slEsc(y.tab)} ${y.row})`).join(' · '));
   if(r.P){ const lin = r.P.pas.filter(p => p.tipe !== 'sama'); if(lin.length) info.push(`🔁 ${lin.length} pasang ketemu beda kolom / gabungan (nggak dihitung selisih): ` + lin.slice(0, 15).map(p => `${slEsc(p.b.user || '-')} ${stRp(p.b.amt)} buku ${KAT[p.b.kat]} ↔ BO ${slEsc(p.o.fm)}${p.gab ? ' ×' + p.gab.length : ''}`).join(' · ')); }
+  if(r.P && r.P.netral && r.P.netral.length) info.push(`🆔 ${r.P.netral.length} ID tabrak ID net 0 (dianggap pas): ` + r.P.netral.slice(0, 25).map(g => `<b>${slEsc(g.user)}</b> (` + g.L.map(x => x.b ? 'nominal beda ' + stRp(x.b.amt) + ' / BO ' + stRp(x.o.amt) : (x.tab ? 'buku ' : 'BO ' + (x.fm || '') + ' ') + bk3Sgn(x.coin)).join(', ') + ')').join(' · '));
   if(info.length) out += info.map(t => `<div class="hint" style="margin:8px 0 0">${t}</div>`).join('');
   h.innerHTML = out;
 }
@@ -5891,6 +5913,10 @@ async function bk3Hitung(){
     // BO per jam -> per ID
     const rows = await pBO; if(!aktif()) return;
     r.bo = bk3ItemBO(rows);
+    // grup deposit: tiap PG sendiri, sisanya Bank + E-Wallet
+    const pgSet = new Set(BK3_PG); r.bo.it.forEach(x => { if(x.kat === 'dep' && /payment gateway|^pg[_ ]/i.test(x.fm)) pgSet.add(bkKunciBO(x.fm)); });
+    r.bo.it.forEach(x => { if(x.kat === 'dep'){ const k = bkKunciBO(x.fm); x.grp = pgSet.has(k) ? k : BK3_BANK; } });
+    buku.it.forEach(x => { if(x.kat === 'dep') x.grp = pgSet.has(x.kunci) ? x.kunci : BK3_BANK; });
     const boQh = r.bo.it.filter(x => x.kat === 'dep' && x.qh);
     Object.assign(r.qhDep, {bo:boQh.reduce((t, x) => t + x.amt, 0), boN:boQh.length});
     Object.assign(r.qhWd, {bo:r.bo.wdQh.reduce((t, x) => t + x.amt, 0), boN:r.bo.wdQh.length});
@@ -5908,6 +5934,7 @@ async function bk3Hitung(){
         r[k].buku -= Math.abs(y.amt); r[k].pas = Math.abs(r[k].buku - r[k].bo) <= BK_TOL;
       }
     }
+    bk3NetId(r.P);
     bk3Render();
     // QRISHOKI cuma ditabrak kalau selisih: deposit (buku ≠ BO) -> cara Selisih Deposit · WD (buku ≠ qrishoki) -> cara Selisih Withdraw
     const unik = l => { const s = new Set(); return l.filter(x => { const k = x.tid || x.ref; if(!k) return true; if(s.has(k)) return false; s.add(k); return true; }); };
