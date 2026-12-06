@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.82.0
+// @version      2.82.1
 // @description  Dashboard auto confirm / reject WD per gateway (jenis bank / e-wallet dibaca dari BO per web) & nominal + Refund Bridge (mode Tab qrishoki: tab mati / ketiduran -> otomatis ambil langsung pakai login qrishoki Chrome ini) + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + NEW MEMBER (WD pertama / "First Time" di BO) bisa ON / OFF: OFF = nggak di-auto confirm / auto reject, dibiarkan pending + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal) + Balance Mutation Report qrishoki (Settlement hari ini, Gross / Nett bisa di-copy) + Selisih Deposit (qrishoki Success per paid date vs BO Transaction New Record Credit Confirm, keluarin ID + nominal + TID yang selisih) + Selisih Withdraw (qrishoki Withdraw Report Success, Total Amount vs BO Debit Confirm yang diproses Payment Gateway) + Cek Buku BO UG & GIGA (COIN buku per tanggal = rumus COIN HISTORY!A3 s/d tanggal itu vs saldo akhir Coin Log 01:00:00 – 00:59:59 besoknya, cek utama + Google Sheet semua tab & semua baris (kecuali tab di-lock) vs BO Transaction Summary per fund method + Withdraw (WD yang di-confirm lalu di-adjust balik nggak dihitung selisih) + Promotion + Rebate, Credit Log ber-ID vs UP / CUT CREDIT, cek ID + nominal kalau nggak pas) + Coin Log (BO Credit Logs per hari 01:00:00 – 00:59:59 besoknya, download Excel + salin saldo akhir). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO + Sesi qrishoki tempel (qrishoki login di profile Chrome lain, tanpa bridge) + Login qrishoki khusus menu Settlement per web (ikut Refund / Chrome ini / Profile lain)
 // @author       You
 // @include      *instant_transaction*
@@ -6360,7 +6360,10 @@ function bkRingkas(r){
   for(let i = rows.length - 1; i >= 0; i--) if(rows[i][5] && nutupID.includes(String(rows[i][5]).toLowerCase())) rows.splice(i, 1);
   rows.forEach(b => b.length = 5);
   const jalan = r.dep.some(x => x.cariJalan);
-  html += sek('📋 BO vs BUKU per ID', rows.length ? tabel(['Bagian', 'ID', 'Selisih coin (Buku − BO)', 'TID', 'Keterangan'], rows)
+  if(!r.detail) html += sek('📋 BO vs BUKU per ID', (rows.length ? tabel(['Bagian', 'ID', 'Selisih coin (Buku − BO)', 'TID', 'Keterangan'], rows) : (jalan ? '<div class="hint">⏳ nyari ID…</div>' : okB(true, 'bank manual: semua ID cocok')))
+      + (salahBank.length ? `<div class="hint" style="margin-top:6px">✓ Salah jenis bank aja (ID + nominal sama, PAS): ${salahBank.join(' · ')}</div>` : '')
+      + '<div class="hint" style="margin-top:6px">WD manual &amp; adjustment per ID dicek di 🔎 Cari ID detail.</div>');
+  else html += sek('📋 BO vs BUKU per ID', rows.length ? tabel(['Bagian', 'ID', 'Selisih coin (Buku − BO)', 'TID', 'Keterangan'], rows)
     : (jalan ? '<div class="hint">⏳ nyari ID…</div>' : okB(true, 'semua ID cocok (bank manual · WD · adjustment)'))
     + (A && A.ada && A.ada.length ? `<div class="hint" style="margin-top:6px">✓ ID ada di BO / buku bagian lain (PAS): ${A.ada.map(slEsc).join(' · ')}</div>` : '')
     + (nutupNama.length ? `<div class="hint" style="margin-top:6px">✓ PAS per ID (saling nutup antar bagian): ${nutupNama.join(' · ')}</div>` : '')
@@ -6505,7 +6508,7 @@ async function bkHitung(detail){
     const besok = stGeser(tgl, 1), adaBesok = besok <= stHariWIB(0);
     bkMemoWd = new Map();
     const perlu = {
-      adj: T.adjDep > 0 || T.adjWd > 0 || r.coinH.upcut.length,
+      adj: detail && (T.adjDep > 0 || T.adjWd > 0 || r.coinH.upcut.length),
       wd: detail && r.wd && (!r.wd.pas || (r.wd.pgQh && sum.fm.some(f => f.wd && !/qrishoki/i.test(f.label) && !/adjust/i.test(f.label)))),
       wdQh: detail && r.wd && r.wd.pgQh && !r.wd.pas,
       log: r.cb && r.cb.log && !r.cb.pas && r.coin
