@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.86.7
+// @version      2.87.0
 // @description  Dashboard auto confirm / reject WD per gateway (jenis bank / e-wallet dibaca dari BO per web) & nominal + Refund Bridge (mode Tab qrishoki: tab mati / ketiduran -> otomatis ambil langsung pakai login qrishoki Chrome ini) + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + NEW MEMBER (WD pertama / "First Time" di BO) bisa ON / OFF: OFF = nggak di-auto confirm / auto reject, dibiarkan pending + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal) + Balance Mutation Report qrishoki (Settlement hari ini, Gross / Nett bisa di-copy) + Selisih Deposit (qrishoki Success per paid date vs BO Transaction New Record Credit Confirm, keluarin ID + nominal + TID yang selisih) + Selisih Withdraw (qrishoki Withdraw Report Success, Total Amount vs BO Debit Confirm yang diproses Payment Gateway) + Cek Buku BO UG & GIGA (COIN buku per tanggal = rumus COIN HISTORY!A3 s/d tanggal itu vs saldo akhir Coin Log 01:00:00 – 00:59:59 besoknya, cek utama + Google Sheet semua tab & semua baris (kecuali tab di-lock) vs BO Transaction Summary per fund method + Withdraw (WD yang di-confirm lalu di-adjust balik nggak dihitung selisih) + Promotion + Rebate, Credit Log ber-ID vs UP / CUT CREDIT, cek ID + nominal kalau nggak pas) + Coin Log (BO Credit Logs per hari 01:00:00 – 00:59:59 besoknya, download Excel + salin saldo akhir). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO + Sesi qrishoki tempel (qrishoki login di profile Chrome lain, tanpa bridge) + Login qrishoki khusus menu Settlement per web (ikut Refund / Chrome ini / Profile lain)
 // @author       You
 // @include      *instant_transaction*
@@ -57,6 +57,7 @@ const QH_LIMIT = 100, QH_MAX_PAGE = 20, QH_FULL_MS = 30000, QH_FEED_BASI = 12000
 const QH_STAT_LIST = ['Pending','Waiting','Scheduled','Draft','Pre-Processing','Processing'];
 const K_PING = 'wdm_qh_ping';   // v2.69.0: tab BO nyolek tab qrishoki tiap detik (anti throttle tab belakang)
 const K_FEED = 'wdm_qh_feed', K_BOSTAT = 'wdm_bo_stat', K_BOREQ = 'wdm_bo_req', K_BOHOSTS = 'wdm_bo_hosts';
+const K_BOADJ = 'wdm_bo_adj';   // v2.87.0: WD Refund qrishoki yang di BO udah Confirmed -> tab BO cek udah di-adjust (WD REFUND) belum
 // v2.31.0: beberapa BO kebuka barengan (UG + GIGA) -> status BO disimpan per BO (K_BOSTAT@host), daftar BO di K_BOHOSTS
 function bacaSemuaBO(){
   let reg = {}; try{ reg = GM_getValue(K_BOHOSTS, {}) || {}; }catch(e){}
@@ -162,17 +163,20 @@ function workerQH(){
   css.textContent = `.wdm-bo{display:inline-block;margin:0 0 3px;padding:2px 8px;border-radius:999px;font:800 10px/1.4 system-ui,sans-serif;letter-spacing:.3px;color:#fff;white-space:nowrap}
 .wdm-bo.rej{background:#0369a1}.wdm-bo.ok{background:#16a34a}.wdm-bo.wait{background:#a16207}.wdm-bo.unk{background:#64748b}
 .wdm-bo.bahaya{background:#dc2626;animation:wdmb 1s infinite}@keyframes wdmb{50%{opacity:.45}}
+.wdm-rf{display:flex;gap:4px;align-items:center;flex-wrap:wrap;margin-top:4px}
+.wdm-rf button{border:0;border-radius:6px;padding:3px 8px;font:800 10px/1.4 system-ui,sans-serif;color:#fff;background:#ea580c;cursor:pointer;white-space:nowrap}
+.wdm-rf button.done{background:#475569}.wdm-rf .wdm-bo{margin:0}
 tr.wdm-bahaya > td{background:#fee2e2 !important}`;
   (document.head || document.documentElement).appendChild(css);
   // v2.37.0: status BO yang PERNAH kebaca diingat. Pengecekan ulang jalan di belakang; badge cuma berubah kalau statusnya berubah.
   const INGAT = new Map();   // id -> {st, user, t}
   function badgeBO(bo){
-    const segar = bo && Date.now() - bo.t < 10000, map = (bo && bo.map) || {}, minta = new Set();
+    const segar = bo && Date.now() - bo.t < 10000, map = (bo && bo.map) || {}, minta = new Set(), adjMinta = new Set();
     Object.entries(map).forEach(([id, x]) => { const l = INGAT.get(id); if(x && x.st && (!l || (x.t||0) >= (l.t||0))) INGAT.set(id, x); });
     if(INGAT.size > 5000) [...INGAT.keys()].slice(0, 1000).forEach(k => INGAT.delete(k));
     document.querySelectorAll('table').forEach(t => {
       const ths = [...t.querySelectorAll('thead th')].map(th => th.textContent.replace(/\s+/g,' ').trim().toLowerCase());
-      const iW = ths.findIndex(x => /whitelabel transaction id/.test(x)), iS = ths.findIndex(x => /^status$/.test(x));
+      const iW = ths.findIndex(x => /whitelabel transaction id/.test(x)), iS = ths.findIndex(x => /^status$/.test(x)), iA = ths.findIndex(x => /^(total )?amount$/.test(x));
       if(iW < 0 || iS < 0) return;
       t.querySelectorAll('tbody tr').forEach(tr => {
         const cW = tr.children[iW], cS = tr.children[iS]; if(!cW || !cS) return;
@@ -185,7 +189,7 @@ tr.wdm-bahaya > td{background:#fee2e2 !important}`;
         const id = qhTid(asli);
         if(!id || id.length < 8) return;
         let el = cS.querySelector('.wdm-bo');
-        const isi = [...cS.childNodes].filter(n => !(n.nodeType === 1 && n.classList.contains('wdm-bo'))).map(n => n.textContent).join(' ');
+        const isi = [...cS.childNodes].filter(n => !(n.nodeType === 1 && (n.classList.contains('wdm-bo') || n.classList.contains('wdm-rf')))).map(n => n.textContent).join(' ');
         const stQH = (isi.match(/\b(Draft|Scheduled|Pending|Waiting|Pre-Processing|Processing|Success|Failed|Expired|Refund)\b/i) || ['',''])[1];
         const x = map[id] || INGAT.get(id);   // belum ada di kiriman terbaru -> pakai status terakhir yang diketahui
         const jenisId = /[A-Za-z]/.test(asli) ? 'GIGA' : 'UG';
@@ -204,8 +208,31 @@ tr.wdm-bahaya > td{background:#fee2e2 !important}`;
         if(!el){ el = document.createElement('span'); cS.insertBefore(el, cS.firstChild); cS.insertBefore(document.createElement('br'), el.nextSibling); }
         if(el.className !== 'wdm-bo ' + kls) el.className = 'wdm-bo ' + kls;
         if(el.textContent !== teks) el.textContent = teks;
+        // v2.87.0: qrishoki REFUND tapi di BO udah CONFIRMED (approve) -> tombol copy buat adjust balik (WD REFUND).
+        //   ID (username) dicari tab BO dari Transaction New Record pakai TID. Udah ada Adjustment kredit -> DONE ADJUST.
+        let rf = cS.querySelector('.wdm-rf');
+        if(/^refund$/i.test(stQH) && kls === 'ok'){
+          adjMinta.add(asli);
+          if(!rf){ rf = document.createElement('div'); rf.className = 'wdm-rf'; cS.appendChild(rf); }
+          let amt = Math.round(Number(x.amt) || 0);
+          if(!amt && iA >= 0 && tr.children[iA]) amt = Math.round(parseFloat(String(tr.children[iA].textContent).replace(/[^\d.,]/g,'').replace(/[.,](?=\d{3}(\D|$))/g,'').replace(',','.')) || 0);
+          const user = String(x.user || '').trim();
+          const salin = user ? 'ID : ' + user + '\nNOMINAL : ' + amt.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',') + '\nWD REFUND\nTID : ' + asli : '';
+          const htm = !user ? '<span class="wdm-bo unk">… cari ID di BO</span>'
+            : x.adj ? '<span class="wdm-bo ok" title="Adjustment ' + String(x.adj.trx||'').replace(/"/g,'') + ' ' + String(x.adj.jam||'').replace(/"/g,'') + '">✓ DONE ADJUST</span><button class="done" data-wdm-salin="1">⧉ Copy</button>'
+            : '<button data-wdm-salin="1">⧉ Copy WD REFUND</button>';
+          if(rf.dataset.h !== htm){ rf.dataset.h = htm; rf.innerHTML = htm; }
+          rf.dataset.salin = salin;
+        } else if(rf) rf.remove();
       });
     });
+    try{
+      const now = Date.now(); let lama = {}; try{ lama = GM_getValue(K_BOADJ, {}) || {}; }catch(e){}
+      const req = (lama && lama.map && typeof lama.map === 'object') ? lama.map : {};
+      Object.keys(req).forEach(k => { if(now - req[k] > 20000) delete req[k]; });
+      [...adjMinta].slice(0,60).forEach(id => { req[id] = now; });
+      if(adjMinta.size || Object.keys(lama.map || {}).length !== Object.keys(req).length) GM_setValue(K_BOADJ, {t:now, map:req});
+    }catch(e){}
     // gabung sama permintaan tab qrishoki lain (UG / GIGA) -> nggak saling nimpa
     try{
       const now = Date.now(); let lama = {}; try{ lama = GM_getValue(K_BOREQ, {}) || {}; }catch(e){}
@@ -306,6 +333,15 @@ tr.wdm-bahaya > td{background:#fee2e2 !important}`;
   }
   const sbTick = () => { if(!sbHal()){ sbRender(); return; } if(!sbEl) sbRender(); if(Date.now() - sbT > 10000) sbAmbil(); };
 
+  // v2.87.0: klik tombol Copy WD REFUND
+  const onSalin = e => {
+    const b = e.target.closest && e.target.closest('.wdm-rf [data-wdm-salin]'); if(!b) return;
+    e.preventDefault(); e.stopPropagation();
+    const v = (b.closest('.wdm-rf').dataset.salin) || ''; if(!v) return;
+    const ok = () => { const t = b.textContent; b.textContent = '✓ Disalin'; setTimeout(() => { b.textContent = t; }, 1200); };
+    (navigator.clipboard ? navigator.clipboard.writeText(v) : Promise.reject()).then(ok).catch(() => { const ta = document.createElement('textarea'); ta.value = v; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove(); ok(); });
+  };
+  document.addEventListener('click', onSalin, true);
   tick();
   const iv = setInterval(tick, 1000);
   // v2.69.0: Chrome cuma bangunin timer tab BELAKANG 1x / menit -> feed refund putus ~45 dtk tiap menit.
@@ -315,7 +351,7 @@ tr.wdm-bahaya > td{background:#fee2e2 !important}`;
   // v2.40.0: panel Settlement berjalan pindah ke dashboard WD Manager di tab BO (nggak ditampilin di tab qrishoki lagi)
   const ivSb = 0; void sbTick;
   // v2.33.0: bisa dicopot (ganti versi tanpa reload)
-  return { stop(){ clearInterval(iv); clearInterval(ivSb); try{ if(pingLst != null && typeof GM_removeValueChangeListener === 'function') GM_removeValueChangeListener(pingLst); }catch(e){} try{ badge && badge.remove(); }catch(e){} try{ sbEl && sbEl.remove(); }catch(e){} try{ css.remove(); }catch(e){} } };
+  return { stop(){ clearInterval(iv); clearInterval(ivSb); document.removeEventListener('click', onSalin, true); document.querySelectorAll('.wdm-rf').forEach(n => n.remove()); try{ if(pingLst != null && typeof GM_removeValueChangeListener === 'function') GM_removeValueChangeListener(pingLst); }catch(e){} try{ badge && badge.remove(); }catch(e){} try{ sbEl && sbEl.remove(); }catch(e){} try{ css.remove(); }catch(e){} } };
 }
 
 // ===== UPDATE TANPA REFRESH (v2.22.0) =====
@@ -4221,6 +4257,8 @@ function terbitBoStat(){
   [...BOST.entries()].sort((a,b)=>b[1].t-a[1].t).slice(0,600).forEach(([id,x])=>{ map[id]=x; });
   // + semua ID yang lagi tampil di report qrishoki (biar langsung keluar walau nggak masuk 600 terbaru)
   try{ const req=GM_getValue(K_BOREQ, null); if(req && req.map) Object.keys(req.map).forEach(id=>{ const k=normTid(id), x=BOST.get(k); if(x) map[k]=x; }); }catch(e){}
+  // v2.87.0: tanda DONE ADJUST (WD REFUND) ditempel ke status (BOST bisa ketimpa tarikan borongan)
+  ADJ_DONE.forEach((a,k)=>{ const x=map[k]||BOST.get(k); if(x) map[k]=Object.assign({}, x, {adj:a, t:Math.max(x.t||0, a.t||0)}); });
   const now=Date.now(), mode=cfg.refundOn?cfg.refundSrc:'off';
   try{ GM_setValue(K_BOSTAT+'@'+location.host, {t:now, origin:location.origin, mode, map}); }catch(e){}
   try{ GM_setValue(K_BOSTAT, {t:now, origin:location.origin, mode:'tab', map}); }catch(e){}   // format lama (tab qrishoki versi lama): selalu 'tab' biar feed nggak putus-nyambung
@@ -4330,6 +4368,44 @@ const bulkLoop=setInterval(()=>{
   if(appStop) return;
   if(Date.now()-bulkLengkapT>BULK_LENGKAP_MS) bulkBO(true);
   else if(Date.now()-bulkCepatT>BULK_CEPAT_MS) bulkBO(false);
+}, 3000);
+
+// v2.87.0 CEK DONE ADJUST: WD yang di qrishoki REFUND tapi di BO udah Confirmed -> saldo member dibalikin pakai
+// Adjustment KREDIT (Confirmed). Dicari di Transaction New Record per username (2 hari lalu s/d besok):
+// notes ada TID-nya, atau notes ada "REFUND" + nominal sama -> DONE ADJUST (dikirim ke tab qrishoki).
+const ADJ_DONE=new Map(), ADJ_CEK=new Map(), ADJ_PAKAI=new Set();
+async function cekAdjRefund(user, amt, tid){
+  const low=s=>String(s||'').toLowerCase();
+  const list=(await cariTransaksi('user_name', user))
+    .filter(x=>low(x.user)===low(user) && /adjust/i.test(x.fund) && /^confirm/i.test(x.status) && x.credit>0 && !ADJ_PAKAI.has(x.trx));
+  return (tid && list.find(x=>low(x.notes).includes(low(tid))))
+    || list.find(x=>/refund/i.test(x.notes) && Math.round(x.credit)===Math.round(amt||0))
+    || null;
+}
+let adjRfJalan=false;
+const adjLoop=setInterval(async ()=>{
+  if(appStop || adjRfJalan) return;
+  adjRfJalan=true;
+  try{
+    let req=null; try{ req=GM_getValue(K_BOADJ, null); }catch(e){}
+    const now=Date.now();
+    const ids=(req && req.map ? Object.keys(req.map).filter(id=>now-req.map[id]<20000) : []).filter(id=>idMilikSini(id));
+    const todo=ids.map(id=>normTid(id)).filter(k=>{
+      const x=BOST.get(k);
+      return !ADJ_DONE.has(k) && x && x.user && /^(confirm|approved|success|completed)/i.test(x.st) && now-(ADJ_CEK.get(k)||0)>45000;
+    }).slice(0,4);
+    let ubah=false;
+    for(const k of todo){
+      if(appStop) break;
+      const x=BOST.get(k); ADJ_CEK.set(k, Date.now());
+      try{
+        const a=await cekAdjRefund(x.user, x.amt, idAsli(k));
+        if(a){ ADJ_PAKAI.add(a.trx); ADJ_DONE.set(k, {trx:a.trx, jam:a.jam, notes:a.notes, t:Date.now()}); ubah=true; }
+      }catch(e){ if(/sesi BO habis/.test(e.message)) break; }
+    }
+    if(ADJ_CEK.size>3000) [...ADJ_CEK.keys()].slice(0,1000).forEach(k=>ADJ_CEK.delete(k));
+    if(ubah) terbitBoStat();
+  } finally { adjRfJalan=false; }
 }, 3000);
 
 const K_SUSDONE='wdm_sus_done';
@@ -7979,7 +8055,7 @@ env.stop = ()=>{
   appStop = true;
   env.terbuka = !root.classList.contains('hide');   // v2.54.0: versi baru (update tanpa refresh) buka dashboard kalau tadi kebuka
   runId++; scriptActive=false; isRunning=false;
-  clearTimeout(timer); clearInterval(tickNext); clearTimeout(toastT); clearTimeout(rtT); rtObs.disconnect(); clearInterval(qhLoop); clearInterval(stLoop); clearInterval(sbLoop); clearInterval(boLoop); clearInterval(susLoop); clearInterval(bulkLoop);
+  clearTimeout(timer); clearInterval(tickNext); clearTimeout(toastT); clearTimeout(rtT); rtObs.disconnect(); clearInterval(qhLoop); clearInterval(stLoop); clearInterval(sbLoop); clearInterval(boLoop); clearInterval(susLoop); clearInterval(bulkLoop); clearInterval(adjLoop);
   try{ if(feedLst!=null && typeof GM_removeValueChangeListener==='function') GM_removeValueChangeListener(feedLst); }catch(e){}
   try{ if(am.frame) am.frame.remove(); }catch(e){}
   try{ csBuang(); }catch(e){}

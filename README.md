@@ -32,6 +32,15 @@ Reset Password, Buka Kunci / Kunci, Reset PIN, Ganti Nama, Bank Helper.
 
 Auto Confirm / Reject WD di Instant Transaction (UG & GIGA) + cek refund & status qrishoki + auto suspend + Account Management + Adjust Deposit / Withdrawal.
 
+**Copy WD REFUND (v2.87.0):** di Withdraw Report qrishoki, baris status **Refund** yang di BO udah **CONFIRMED** dapet tombol `⧉ Copy WD REFUND` di kolom Status. ID dicari tab BO dari Transaction New Record pakai TID. Isi yang disalin:
+```
+ID : username
+NOMINAL : 1,250,000
+WD REFUND
+TID : BACADAFZ2ED
+```
+Kalau udah ada Adjustment kredit (Confirmed, notes ada TID-nya / ada "REFUND" + nominal sama) → badge **✓ DONE ADJUST**. Tab BO web-nya harus kebuka.
+
 **Install (pakai loader, ~100 baris):** buka https://raw.githubusercontent.com/stevenkwok07/cs-helper/main/wd-auto-manager.loader.user.js lalu klik Install di Tampermonkey. Script lengkap yang lama (`wd-auto-manager.user.js`) **matikan / uninstall** dari Tampermonkey.
 
 Loader cuma isi header + pengambil kode. Kode lengkapnya tetap di `wd-auto-manager.user.js` di repo ini: diambil sekali, disimpan di browser, lalu dijalankan tiap halaman dibuka (nggak nunggu GitHub).
