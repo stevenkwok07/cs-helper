@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.86.6
+// @version      2.86.7
 // @description  Dashboard auto confirm / reject WD per gateway (jenis bank / e-wallet dibaca dari BO per web) & nominal + Refund Bridge (mode Tab qrishoki: tab mati / ketiduran -> otomatis ambil langsung pakai login qrishoki Chrome ini) + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + NEW MEMBER (WD pertama / "First Time" di BO) bisa ON / OFF: OFF = nggak di-auto confirm / auto reject, dibiarkan pending + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal) + Balance Mutation Report qrishoki (Settlement hari ini, Gross / Nett bisa di-copy) + Selisih Deposit (qrishoki Success per paid date vs BO Transaction New Record Credit Confirm, keluarin ID + nominal + TID yang selisih) + Selisih Withdraw (qrishoki Withdraw Report Success, Total Amount vs BO Debit Confirm yang diproses Payment Gateway) + Cek Buku BO UG & GIGA (COIN buku per tanggal = rumus COIN HISTORY!A3 s/d tanggal itu vs saldo akhir Coin Log 01:00:00 – 00:59:59 besoknya, cek utama + Google Sheet semua tab & semua baris (kecuali tab di-lock) vs BO Transaction Summary per fund method + Withdraw (WD yang di-confirm lalu di-adjust balik nggak dihitung selisih) + Promotion + Rebate, Credit Log ber-ID vs UP / CUT CREDIT, cek ID + nominal kalau nggak pas) + Coin Log (BO Credit Logs per hari 01:00:00 – 00:59:59 besoknya, download Excel + salin saldo akhir). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO + Sesi qrishoki tempel (qrishoki login di profile Chrome lain, tanpa bridge) + Login qrishoki khusus menu Settlement per web (ikut Refund / Chrome ini / Profile lain)
 // @author       You
 // @include      *instant_transaction*
@@ -6037,7 +6037,7 @@ function bkQhIdRinci(r){
   const out = [];
   (r.dep || []).forEach(x => (x.idQh || []).forEach(z => {
     if(!z.nyb || !z.jam) return;
-    const dl = bkTglLog(z.jam);
+    const dl = String(z.jam).slice(0, 10);   // QRISHOKI: masuk Coin Log tanggal confirm BO (data 3 Des: confirm 4 Des 00:00:01 = Coin Log tgl 4)
     if(!z.masuk){ if(dl === r.tgl) return;   // deposit buku tgl ini, Coin Log tgl lain -> coin buku turun duluan
       out.push({user:z.y.user, amt:-z.y.amt, tid:z.tid || '', note:'coin masuk tanggal ' + (+dl.slice(8)), ket:'QRISHOKI ' + z.ket}); }
     else { if(dl !== r.tgl) return;            // buku tgl lain, Coin Log tgl ini
@@ -6807,6 +6807,11 @@ async function bkHitung(detail){
     const nOk = r.dep.filter(x => x.pas).length, cek = [r.cb.log && ['COIN vs Coin Log', r.cb.pas], r.coinH && ['coin harian', r.coinH.pas], r.wd && ['WD', r.wd.pas || r.wd.pasNyb], r.promo && ['promo', r.promo.pas], r.rebate && ['rebate', r.rebate.pas], r.reff && ['reff', r.reff.pas], r.coin && ['coin', !r.coin.aneh.length]].filter(Boolean);
     r.detail = detail;
     st.textContent = (detail ? '✓ detail · ' : '✓ cepat · ') + tgl + ' · ' + cek.map(([a,b]) => a + (b ? ' ✓' : ' ✗')).join(' · ') + ' · deposit ' + nOk + '/' + r.dep.length + ' pas · ' + ((Date.now()-t0)/1000).toFixed(1) + ' dtk';
+    // v2.86.7: mode cepat belum nutup selisih COIN vs Coin Log -> otomatis lanjut cari ID detail (nggak perlu klik)
+    if(!detail && r.cb && r.cb.log && !r.cb.pas && !(r.cb.rinci && r.cb.rinci.length && Math.abs(r.cb.selisih - r.cb.rinciTot) <= 500)){
+      st.textContent += ' · belum nutup → otomatis cari ID detail…';
+      setTimeout(() => { if(id === bkRun && !appStop) bkHitung(true); }, 100);
+    }
   }catch(e){
     if(!aktif()) return;
     st.style.color = '#f87171'; st.textContent = '⚠ Gagal: ' + e.message;
