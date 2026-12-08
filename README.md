@@ -47,3 +47,19 @@ Loader cuma isi header + pengambil kode. Kode lengkapnya tetap di `wd-auto-manag
 
 **Revisi:** edit `wd-auto-manager.user.js`, naikin `@version` (mis. `2.32.0` → `2.32.1`), commit. Semua komputer: klik `⬆ Update` di dashboard (langsung kepasang **tanpa refresh**), atau otomatis kepakai waktu halaman dibuka lagi.
 Loader (`wd-auto-manager.loader.user.js`) cuma perlu diubah & di-install ulang kalau ada domain / izin baru (`@include`, `@match`, `@grant`, `@connect`).
+
+---
+
+# Coin Log vs BO per TID (script terpisah, sementara)
+
+Dipisah dari WD Auto Manager biar revisinya nggak numpuk. Tombol **🪙 Coin Log vs BO** di kiri bawah halaman Instant Transaction.
+
+**Install:** buka https://raw.githubusercontent.com/stevenkwok07/cs-helper/main/coin-log-vs-bo.user.js lalu klik Install di Tampermonkey. Jalan bareng WD Auto Manager (nggak bentrok).
+
+- Coin Log: cara narik sama kayak menu 🪙 Coin Log (D 01:00:00 – D+1 00:59:59, jam Coin Log = jam BO + 1 jam).
+- BO: Transaction New Record · Confirm · Fund Method ALL, jam **confirm** D 00:00 – 23:59 WIB (ditarik tgl D + kemarin jam 20–23).
+- Dicocokin per TID, arah harus **kebalik**: BO Credit = Coin Log Debit, BO Debit = Coin Log Credit.
+- Hasil: Cocok · Arah nggak kebalik · Nominal beda / dobel · Coin Log saja (dicari lagi per TID di BO 7 hari) · BO saja · BO confirm besok (info). Salin tabel / Excel.
+
+**Revisi:** edit `coin-log-vs-bo.user.js`, naikin `@version`, commit. Tampermonkey update otomatis (atau Utilities → Check for updates).
+
