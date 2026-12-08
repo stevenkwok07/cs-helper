@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Coin Log vs BO (per TID)
 // @namespace    http://tampermonkey.net/
-// @version      0.1.0
+// @version      0.1.1
 // @description  Script terpisah (sementara) dari WD Auto Manager. Coin Log (BO Credit Logs, 1 hari = D 01:00:00 – D+1 00:59:59) dicocokin ke BO Transaction New Record (Confirm, confirm D 00:00 – 23:59 WIB) per TID. Arah harus KEBALIK: BO Credit = Coin Log Debit, BO Debit = Coin Log Credit.
 // @author       You
 // @include      *instant_transaction*
@@ -24,7 +24,8 @@
  *                  Nominal beda = TID ada di dua-duanya, nominal lain (termasuk TID dobel di Coin Log)
  *                  Coin Log saja / BO saja
  * 4. Coin Log saja (maks 60 TID) dicari lagi di BO per TID (7 hari ke belakang, semua status) -> ketahuan statusnya / tanggal confirm-nya.
- * Tipe Coin Log yang nggak ada di Transaction New Record (PROMOTION, TURNOVER REACHED, REACH TO, CASHREBATE, REFCOMM) dilewati, totalnya ditampilin.
+ * v0.1.1: PROMOTION / TURNOVER REACHED / CASHREBATE ternyata punya TID yang sama di BO -> ikut dicocokin. Yang dilewati cuma baris Coin Log tanpa TID.
+ * Saldo: Credit = coin agent naik. Saldo akhir − awal ≠ total trx (Credit − Debit) -> sisanya top up / mutasi di luar trx ber-TID.
  */
 (() => {
 'use strict';
@@ -183,12 +184,11 @@ async function cariTidBO(tid, tgl){
 }
 
 // ---------- 3. COCOKIN ----------
-const LEWAT = /^(promotion|reach to|turnover reached|cashrebate|refcomm|cash rebate|rebate|referral)$/i;
 function cocokin(tgl, cl, bo){
   const wA = tgl + ' 00:00:00', wZ = tgl + ' 23:59:59';    // jam confirm BO = jam Coin Log − 1 jam
   const lewat = {}, C = new Map();
   for(const x of cl){
-    if(!x.tid || LEWAT.test(x.tipe)){ const o = lewat[x.tipe] || (lewat[x.tipe] = {n: 0, deb: 0, kre: 0}); o.n++; o.deb += x.deb; o.kre += x.kre; continue; }
+    if(!x.tid){ const o = lewat[x.tipe] || (lewat[x.tipe] = {n: 0, deb: 0, kre: 0}); o.n++; o.deb += x.deb; o.kre += x.kre; continue; }
     const k = kTid(x.tid); (C.get(k) || C.set(k, []).get(k)).push(x);
   }
   const B = new Map(), besok = [];
@@ -240,7 +240,7 @@ document.head.appendChild(css);
 const btn = document.createElement('button'); btn.id = 'clvb-btn'; btn.textContent = '🪙 Coin Log vs BO';
 const pn = document.createElement('div'); pn.id = 'clvb';
 pn.innerHTML = `<button class="x" type="button" id="clvb-x">×</button>
-  <h3>🪙 Coin Log vs BO per TID <small>v0.1.0</small></h3>
+  <h3>🪙 Coin Log vs BO per TID <small>v0.1.1</small></h3>
   <small>Coin Log <b>D 01:00:00 – D+1 00:59:59</b> vs BO Transaction New Record <b>Confirm</b>, jam confirm <b>D 00:00 – 23:59</b> WIB.
   Arah harus kebalik: <b>BO Credit = Coin Log Debit</b>, <b>BO Debit = Coin Log Credit</b>.</small>
   <div class="bar"><button type="button" id="clvb-prev">◀</button><input type="date" id="clvb-tgl"><button type="button" id="clvb-next">▶</button>
@@ -317,7 +317,7 @@ function render(){
   hasilEl.innerHTML = `
     <div class="grid">
       <div class="c"><small>Coin Log ${esc(clAwal(r.tgl).slice(5))} – ${esc(clAkhir(r.tgl).slice(5))}</small><b>${r.nLog} baris</b><small>${r.nLogTid} TID dicocokin</small></div>
-      <div class="c"><small>Saldo Coin Log</small><b>${rp(r.saldoAkhir)}</b><small>awal ${rp(r.saldoAwal)} · gerak ${sgn(r.gerak)}</small></div>
+      <div class="c"><small>Saldo Coin Log</small><b>${rp(r.saldoAkhir)}</b><small>awal ${rp(r.saldoAwal)} · naik ${sgn(r.saldoAkhir - r.saldoAwal)}<br>trx Credit − Debit ${sgn(r.gerak)}${Math.abs(r.saldoAkhir - r.saldoAwal - r.gerak) > TOL ? ' · di luar trx (top up dll) ' + sgn(r.saldoAkhir - r.saldoAwal - r.gerak) : ''}</small></div>
       <div class="c"><small>BO confirm ${esc(r.tgl.slice(5))} 00:00 – 23:59</small><b>${r.nBO} TID</b></div>
       ${kartu('masalah', 'Total masalah', nMasalah, nMasalah ? 'bad' : 'ok', nMasalah ? 'efek coin ' + sgn(r.efArah + r.efBeda + r.efLogSaja - r.efBoSaja) : 'semua pas ✓')}
       ${kartu('cocok', 'Cocok (arah kebalik ✓)', r.cocok.length, 'ok')}
@@ -327,7 +327,7 @@ function render(){
       ${kartu('bo', 'BO saja', r.boSaja.length, r.boSaja.length ? 'warn' : 'ok', r.boSaja.length ? 'efek ' + sgn(r.efBoSaja) : '')}
       ${kartu('besok', 'BO confirm besok (info)', r.besok.length, '', 'trx tgl ini, masuk Coin Log besok')}
     </div>
-    ${lewat ? `<small>Dilewati (nggak ada di Transaction New Record): ${lewat}</small>` : ''}
+    ${lewat ? `<small>Coin Log tanpa TID (nggak dicocokin): ${lewat}</small>` : ''}
     <div class="bar"><b>${esc({masalah: 'Semua masalah', cocok: 'Cocok', arah: 'Arah nggak kebalik', beda: 'Nominal beda / dobel', log: 'Coin Log saja', bo: 'BO saja', besok: 'BO confirm besok'}[tab])}</b> <small>(${L.length})</small>
       <span style="flex:1"></span><button type="button" id="clvb-copy">⧉ Salin tabel</button><button type="button" id="clvb-xlsx">⬇ Excel</button></div>
     ${L.length ? `<table><thead><tr><th>Jenis</th><th>TID</th><th>User</th><th>Coin Log</th><th class="n">CL Debit</th><th class="n">CL Credit</th><th>BO</th><th class="n">BO Debit</th><th class="n">BO Credit</th><th>Keterangan</th></tr></thead><tbody>
