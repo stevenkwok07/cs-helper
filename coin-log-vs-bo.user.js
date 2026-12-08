@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Coin Log vs BO (per TID)
 // @namespace    http://tampermonkey.net/
-// @version      0.2.2
+// @version      0.2.3
 // @description  Script terpisah (sementara) dari WD Auto Manager. Coin Log (BO Credit Logs, 1 hari = D 01:00:00 – D+1 00:59:59) dicocokin ke BO Transaction New Record (Confirm, confirm D 00:00 – 23:59 WIB) per TID. Arah harus KEBALIK: BO Credit = Coin Log Debit, BO Debit = Coin Log Credit.
 // @author       You
 // @include      *instant_transaction*
@@ -37,6 +37,7 @@
  * v0.2.1: SEMUA payment gateway (QRISHOKI, WD QRISHOKI, NETZPAY, ABCFASTPY, ZENPAY88, OASISPAY, …) total per PG, nggak per ID.
  *   Adjustment, WD manual / Quick Withdraw, deposit bank = per USER ID. ID angka disamain (90,726 = 090726 = 90726).
  * v0.2.2: username BO tanpa badge New / remark · range rumus A3 terbuka (G5:Y) · B1 tiap tab (NOMINAL tanpa USER ID) ikut coin buku.
+ * v0.2.3: Notes BO ditampilin · ⚠ DOUBLE? = Adjustment yang ID + nominal-nya sama kayak deposit payment gateway / adjustment lain hari itu.
  * Saldo: Credit = coin agent naik. Saldo akhir − awal ≠ total trx (Credit − Debit) -> sisanya top up / mutasi di luar trx ber-TID.
  */
 (() => {
@@ -152,6 +153,9 @@ function bacaBO(s){
     const jam = seg.match(/\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/g) || [];
     const st = (seg.replace(/<[^>]+>/g, ' ').match(/\b(Confirmed|Confirm|In Progress|Rejected|Reject|Cancelled|Cancel)\b/i) || ['', ''])[1];
     const fm = fmDari(seg), tx = seg.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+    // v0.2.3: Notes BO = sel terakhir baris (sesudah jam confirm), mis. "BEDA NAMA"
+    const sel = seg.split(/<td\b/).slice(1).map(x => x.slice(x.indexOf('>') + 1).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim());
+    const nt = sel.length ? sel[sel.length - 1] : '', notes = nt && nt !== '-' && !/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/.test(nt) ? nt.slice(0, 120) : '';
     // v0.2.1 payment gateway: WD "Payment Gateway -- QRISHOKI" · deposit fm "Payment Gateway" + Bank Details "NETZPAY / QRIS" · deposit QRISHOKI fm "Bank" + "Admin Deposit Transfer - QRISHOKI / QRISHOKI"
     let pg = '';
     if(!/adjust/i.test(fm)){
@@ -159,7 +163,7 @@ function bacaBO(s){
       if(m1) pg = m1[1]; else if(m2) pg = m2[1];
       else if(/payment gateway/i.test(fm)){ const c = seg.split(/<td\b/).slice(1).map(x => x.slice(x.indexOf('>') + 1).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()); const i = c.findIndex(x => /^payment gateway$/i.test(x)); pg = ((c[i + 1] || '').match(/^([A-Za-z0-9]+)/) || [])[1] || 'PG'; }
     }
-    out.push({tid, k: kTid(tid), user, debit: a[0], credit: a[1], fm, trxT: jam[0] || '', conf: jam[jam.length - 1] || '', status: st, pg: pg.toUpperCase()});
+    out.push({tid, k: kTid(tid), user, debit: a[0], credit: a[1], fm, trxT: jam[0] || '', conf: jam[jam.length - 1] || '', status: st, pg: pg.toUpperCase(), notes});
   }
   return out;
 }
@@ -534,6 +538,11 @@ async function bukuVsBO(r, K){
   BO.filter(b => !b.kat).forEach(b => { const x = u(b.user); x.bo.push(b); x.sBO += b.coin; });
   const user = [...U.values()].map(x => Object.assign(x, {selisih: x.sBuku - x.sBO})).filter(x => Math.abs(x.selisih) > TOL)
     .sort((a, b) => (a.user === '(tanpa ID)') - (b.user === '(tanpa ID)') || Math.abs(b.selisih) - Math.abs(a.selisih));
+  // v0.2.3 DOUBLE ADJUST: Adjustment (credit) yang ID + nominal-nya sama kayak deposit payment gateway (NETZPAY, QRISHOKI, …) / adjustment lain di hari itu
+  const pgDep = new Map(); BO.filter(b => /^pg:.*:dep$/.test(b.kat || '') || /adjust/i.test(b.fm)).forEach(b => { const k = low(b.user) + '|' + Math.round(b.credit || b.debit) + '|' + (b.credit ? 'c' : 'd'); (pgDep.get(k) || pgDep.set(k, []).get(k)).push(b); });
+  user.forEach(x => x.bo.forEach(b => { if(!/adjust/i.test(b.fm)) return;
+    const L = (pgDep.get(low(b.user) + '|' + Math.round(b.credit || b.debit) + '|' + (b.credit ? 'c' : 'd')) || []).filter(z => z !== b);
+    if(L.length){ b.dobel = L.map(z => (z.kat && /^pg:/.test(z.kat) ? z.kat.split(':')[1] : z.fm) + ' TID ' + z.tid + ' · confirm ' + z.conf.slice(5, 16) + (z.notes ? ' · ' + z.notes : '')).join(' / '); x.dobel = true; } }));
   user.forEach(x => { const lain = x.bo.filter(b => b.trxT && b.trxT.slice(0, 10) !== r.tgl); if(lain.length) x.ket = 'BO Transaction Date ' + [...new Set(lain.map(b => b.trxT.slice(0, 10)))].join(', ') + ' (nyebrang?)'; });
   // rekonsiliasi coin
   const sTot = tot.reduce((s, o) => s + o.selisih, 0), sUser = user.reduce((s, x) => s + x.selisih, 0);
@@ -570,7 +579,7 @@ document.head.appendChild(css);
 const btn = document.createElement('button'); btn.id = 'clvb-btn'; btn.textContent = '🪙 Coin Log vs BO';
 const pn = document.createElement('div'); pn.id = 'clvb';
 pn.innerHTML = `<button class="x" type="button" id="clvb-x">×</button>
-  <h3>📒 Buku vs BO · 🪙 Coin Log <small>v0.2.2</small></h3>
+  <h3>📒 Buku vs BO · 🪙 Coin Log <small>v0.2.3</small></h3>
   <small>Coin Log <b>D 01:00:00 – D+1 00:59:59</b> vs BO Transaction New Record <b>Confirm</b>, jam confirm <b>D 00:00 – 23:59</b> WIB.
   Arah harus kebalik: <b>BO Credit = Coin Log Debit</b>, <b>BO Debit = Coin Log Credit</b>.</small>
   <div class="bar"><button type="button" id="clvb-prev">◀</button><input type="date" id="clvb-tgl"><button type="button" id="clvb-next">▶</button>
@@ -722,7 +731,7 @@ function renderBuku(){
         <td>${i ? '' : '<b>' + esc(x.user) + '</b>'}</td><td class="n ${x.selisih > 0 ? 'warn' : 'bad'}">${i ? '' : '<b>' + sgn(x.selisih) + '</b>'}</td>
         <td class="n">${y && /up|cut/.test(y.jenis) ? rp(y.nominal) : ''}</td><td>${y ? esc(y.tgl.slice(5)) : ''}</td><td>${y ? esc(y.jam) : ''}</td><td>${y ? esc(y.cs) : ''}</td>
         <td>${y ? esc(y.user) : ''}</td><td class="n">${y && !/up|cut/.test(y.jenis) ? rp(y.nominal) : ''}</td>
-        <td><small>${y ? esc(y.kunci + ' · ' + y.tab + ' baris ' + y.row) + (y.ket ? ' · ' + esc(y.ket) : '') : ''}${b ? (y ? '<br>' : '') + 'BO TID ' + esc(b.tid) + ' · ' + esc(b.fm) + ' · confirm ' + esc(b.conf.slice(5)) : ''}${!i && x.ket ? '<br><span class="warn">' + esc(x.ket) + '</span>' : ''}</small></td></tr>`); }
+        <td><small>${y ? esc(y.kunci + ' · ' + y.tab + ' baris ' + y.row) + (y.ket ? ' · ' + esc(y.ket) : '') : ''}${b ? (y ? '<br>' : '') + 'BO TID ' + esc(b.tid) + ' · ' + esc(b.fm) + ' · confirm ' + esc(b.conf.slice(5)) + (b.notes ? ' · <b style="display:inline;font-size:11px;color:#c4b5fd">📝 ' + esc(b.notes) + '</b>' : '') + (b.dobel ? '<br><b style="display:inline;font-size:11px" class="bad">⚠ DOUBLE? sama ID + nominal: ' + esc(b.dobel) + '</b>' : '') : ''}${!i && x.ket ? '<br><span class="warn">' + esc(x.ket) + '</span>' : ''}</small></td></tr>`); }
     return out.join(''); };
   bukuEl.innerHTML = `
     <div class="grid">
@@ -733,16 +742,16 @@ function renderBuku(){
         ${rek.length ? rek.map(x => ln(x[0], sgn(x[1]), 'bad')).join('') : '<b class="ok" style="font-size:13px">nggak ada ✓</b>'}</div>
       ${B.tot.filter(o => o.nBuku || o.nBO).map(kartuTot).join('')}
     </div>
-    <div class="bar"><b>🔎 Cari selisih per USER ID</b> <small>(${L.length} ID · selisih ${sgn(B.sUser)} · semua selain payment gateway (QRISHOKI, WD QRISHOKI, NETZPAY, …) & promo / rebate / reff · adjustment ikut)</small><span style="flex:1"></span>
+    <div class="bar"><b>🔎 Cari selisih per USER ID</b>${L.some(x => x.dobel) ? ' <b class="bad" style="display:inline;font-size:13px">⚠ ' + L.filter(x => x.dobel).length + ' ID kemungkinan double adjust</b>' : ''} <small>(${L.length} ID · selisih ${sgn(B.sUser)} · semua selain payment gateway (QRISHOKI, WD QRISHOKI, NETZPAY, …) & promo / rebate / reff · adjustment ikut)</small><span style="flex:1"></span>
       <button type="button" id="clvb-bk-copy">⧉ Salin</button><button type="button" id="clvb-bk-xlsx">⬇ Excel</button></div>
     ${L.length ? `<table><thead><tr><th colspan="2" style="text-align:center">BO (confirm ${esc(tgl.slice(5))})</th><th>USER ID</th><th class="n">Selisih</th><th colspan="6" style="text-align:center">BUKU ${esc(tgl.slice(5))}</th><th></th></tr>
       <tr><th>Username</th><th class="n">Nominal</th><th></th><th class="n">Buku − BO</th><th class="n">UP / CUT</th><th>Date</th><th>Time</th><th>CS</th><th>User ID</th><th class="n">Nominal</th><th>Ket</th></tr></thead>
       <tbody>${L.slice(0, MX).map(tr).join('')}</tbody></table>${L.length > MX ? '<small>… ' + MX + ' ID pertama, sisanya di Excel / Salin</small>' : ''}`
       : '<div class="ok" style="margin:6px 0">✓ Semua USER ID pas (buku = BO).</div>'}`;
 }
-const bkKolom = ['BO Username', 'BO Nominal', 'BO TID', 'USER ID', 'Selisih (Buku − BO)', 'UP / CUT CREDIT', 'DATE', 'TIME', 'CS', 'USER ID', 'NOMINAL', 'Kolom / Tab'];
+const bkKolom = ['BO Username', 'BO Nominal', 'BO TID', 'BO Notes', 'Double?', 'USER ID', 'Selisih (Buku − BO)', 'UP / CUT CREDIT', 'DATE', 'TIME', 'CS', 'USER ID', 'NOMINAL', 'Kolom / Tab'];
 const bkBaris = () => HB.user.flatMap(x => Array.from({length: Math.max(x.bo.length, x.buku.length, 1)}, (_, i) => { const b = x.bo[i], y = x.buku[i];
-  return [b ? b.user : '', b ? (b.credit ? b.credit : -b.debit) : '', b ? b.tid : '', i ? '' : x.user, i ? '' : Math.round(x.selisih),
+  return [b ? b.user : '', b ? (b.credit ? b.credit : -b.debit) : '', b ? b.tid : '', b ? b.notes || '' : '', b && b.dobel ? b.dobel : '', i ? '' : x.user, i ? '' : Math.round(x.selisih),
     y && /up|cut/.test(y.jenis) ? y.nominal : '', y ? y.tgl : '', y ? y.jam : '', y ? y.cs : '', y ? y.user : '', y && !/up|cut/.test(y.jenis) ? y.nominal : '', y ? y.kunci + ' · ' + y.tab + ' ' + y.row : '']; }));
 bukuEl.addEventListener('click', e => {
   if(!HB || HB.err) return;
@@ -750,7 +759,7 @@ bukuEl.addEventListener('click', e => {
   if(e.target.closest('#clvb-bk-xlsx')){
     const ring = [['COIN buku s/d ' + H.tgl, Math.round(HB.coin.buku)], ['Coin Log saldo akhir', Math.round(HB.coin.log)], ['Selisih', Math.round(HB.coin.selisih)], ['Selisih kemarin', Math.round(HB.coin.kmrn)], ['Selisih baru', Math.round(HB.coin.baru)], ['', ''],
       ...HB.tot.map(o => [o.judul + ' (buku − BO, coin)', Math.round(o.selisih)]), ['Per USER ID', Math.round(HB.sUser)], ['Top up vs di luar trx', Math.round(HB.coin.topup)], ['Coin Log tanpa pasangan BO', Math.round(HB.coin.logLain)], ['Lain-lain', Math.round(HB.coin.sisa)]];
-    unduh(xlsx([{nama: 'Ringkasan', kolom: ['', 'Coin'], baris: ring, uang: [1]}, {nama: 'Cari selisih', kolom: bkKolom, baris: bkBaris(), uang: [1, 4, 5, 10]}]),
+    unduh(xlsx([{nama: 'Ringkasan', kolom: ['', 'Coin'], baris: ring, uang: [1]}, {nama: 'Cari selisih', kolom: bkKolom, baris: bkBaris(), uang: [1, 6, 7, 12]}]),
       'buku-vs-bo_' + location.host.split('.')[0] + '_' + H.tgl + '.xlsx');
   }
 });
