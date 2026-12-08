@@ -61,5 +61,11 @@ Dipisah dari WD Auto Manager biar revisinya nggak numpuk. Tombol **🪙 Coin Log
 - Dicocokin per TID, arah harus **kebalik**: BO Credit = Coin Log Debit, BO Debit = Coin Log Credit.
 - Hasil: Cocok · Arah nggak kebalik · Nominal beda / dobel · Coin Log saja (dicari lagi per TID di BO 7 hari) · BO saja · BO confirm besok (info). Salin tabel / Excel.
 
+**📒 Buku (v0.2.0):** paste link Google Sheet buku web itu → 💾 Simpan (per web). Dibaca pakai login Google Chrome ini, atau 🤖 Akun robot (kunci .json service account, buku di-share Viewer ke email robot).
+- COIN buku s/d tanggal (rumus COIN HISTORY!A3) vs saldo akhir Coin Log → target selisih **0**. Ada selisih kemarin + selisih baru.
+- Buku vs BO (BO = yang confirm di periode Coin Log): **QRISHOKI Deposit & Withdraw total aja** (nggak per ID), Promotion / Rebate / Reff total.
+- Sisanya **per USER ID** kayak PAGE CARI SELISIH: BO (Username, Nominal) · USER ID · Selisih · Buku (UP / CUT, Date, Time, CS, User ID, Nominal). Salin / Excel.
+- "Selisih baru dari mana" = semua selisih di atas dijumlah (+ top up & Coin Log tanpa pasangan BO), harus sama dengan selisih coin hari itu.
+
 **Revisi:** edit `coin-log-vs-bo.user.js`, naikin `@version`, commit. Tampermonkey update otomatis (atau Utilities → Check for updates).
 

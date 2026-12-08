@@ -1,13 +1,19 @@
 // ==UserScript==
 // @name         Coin Log vs BO (per TID)
 // @namespace    http://tampermonkey.net/
-// @version      0.1.1
+// @version      0.2.0
 // @description  Script terpisah (sementara) dari WD Auto Manager. Coin Log (BO Credit Logs, 1 hari = D 01:00:00 – D+1 00:59:59) dicocokin ke BO Transaction New Record (Confirm, confirm D 00:00 – 23:59 WIB) per TID. Arah harus KEBALIK: BO Credit = Coin Log Debit, BO Debit = Coin Log Credit.
 // @author       You
 // @include      *instant_transaction*
 // @include      *instanttransaction*
 // @icon         https://www.google.com/s2/favicons?sz=64&domain=ug-admin4.com
-// @grant        none
+// @grant        GM_xmlhttpRequest
+// @grant        GM_getValue
+// @grant        GM_setValue
+// @connect      docs.google.com
+// @connect      googleusercontent.com
+// @connect      oauth2.googleapis.com
+// @connect      sheets.googleapis.com
 // @updateURL    https://raw.githubusercontent.com/stevenkwok07/cs-helper/main/coin-log-vs-bo.user.js
 // @downloadURL  https://raw.githubusercontent.com/stevenkwok07/cs-helper/main/coin-log-vs-bo.user.js
 // ==/UserScript==
@@ -25,6 +31,9 @@
  *                  Coin Log saja / BO saja
  * 4. Coin Log saja (maks 60 TID) dicari lagi di BO per TID (7 hari ke belakang, semua status) -> ketahuan statusnya / tanggal confirm-nya.
  * v0.1.1: PROMOTION / TURNOVER REACHED / CASHREBATE ternyata punya TID yang sama di BO -> ikut dicocokin. Yang dilewati cuma baris Coin Log tanpa TID.
+ * v0.2.0: + BUKU. Coin buku s/d tgl (rumus A3) vs saldo akhir Coin Log -> target 0. Buku vs BO (BO = confirm tgl ini, sama kayak Coin Log):
+ *   QRISHOKI Deposit / Withdraw, Promotion, Rebate, Reff = total aja · sisanya per USER ID (kayak PAGE CARI SELISIH).
+ *   Semua selisih dijumlah = selisih baru coin hari ini.
  * Saldo: Credit = coin agent naik. Saldo akhir − awal ≠ total trx (Credit − Debit) -> sisanya top up / mutasi di luar trx ber-TID.
  */
 (() => {
@@ -137,7 +146,7 @@ function bacaBO(s){
     const user = um ? (um[1].replace(/<[^>]+>/g, ' ').trim().split(/\s+/).filter(w => !/^new$/i.test(w)).pop() || '') : '';
     const jam = seg.match(/\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/g) || [];
     const st = (seg.replace(/<[^>]+>/g, ' ').match(/\b(Confirmed|Confirm|In Progress|Rejected|Reject|Cancelled|Cancel)\b/i) || ['', ''])[1];
-    out.push({tid, k: kTid(tid), user, debit: a[0], credit: a[1], fm: fmDari(seg), trxT: jam[0] || '', conf: jam[jam.length - 1] || '', status: st});
+    out.push({tid, k: kTid(tid), user, debit: a[0], credit: a[1], fm: fmDari(seg), trxT: jam[0] || '', conf: jam[jam.length - 1] || '', status: st, qh: /qrishoki/i.test(seg.replace(/<[^>]+>/g, ' '))});
   }
   return out;
 }
@@ -211,10 +220,293 @@ function cocokin(tgl, cl, bo){
   for(const [k, b] of B) if(!C.has(k)) boSaja.push(b);
   const sum = (L, f) => L.reduce((t, x) => t + f(x), 0);
   const akhir = cl[0], awal = cl[cl.length - 1];
-  return {tgl, cocok, arah, beda, logSaja, boSaja, besok, lewat,
+  return {tgl, cocok, arah, beda, logSaja, boSaja, besok, lewat, B, C,
     nLog: cl.length, nLogTid: C.size, nBO: B.size,
     saldoAwal: awal ? awal.bal - awal.kre + awal.deb : 0, saldoAkhir: akhir ? akhir.bal : 0, gerak: sum(cl, x => x.kre - x.deb),
     efLogSaja: sum(logSaja, x => x.logNet), efBoSaja: sum(boSaja, x => x.debit - x.credit), efBeda: sum(beda, x => x.logNet - x.boNet), efArah: sum(arah, x => x.logNet - x.boNet)};
+}
+
+// ---------- 5. BUKU (Google Sheet) ----------
+// Cara baca buku sama kayak 📒 Cek Buku di WD Manager: download .xlsx utuh pakai login Google Chrome ini
+// (atau kunci akun robot / Service Account lewat Sheets API). Semua tab transaksi (baris 4 ada DATE & USER ID), semua baris.
+const BK_BLN = {jan:1,feb:2,mar:3,apr:4,mei:5,may:5,jun:6,jul:7,agu:8,agt:8,aug:8,sep:9,okt:10,oct:10,nov:11,des:12,dec:12};
+const BK_ALIAS = {'QRIS HOKI':'QRISHOKI','QHOKI':'QRISHOKI','QRIS ANDA':'QRISANDA','ANDAPAY':'QRISANDA','ABCFASTPAY':'ABCFASTPY','ABC':'ABCFASTPY','OASIS':'OASISPAY','QRIS MVP':'NETZPAY','TSEL':'TELKOMSEL','CIMB':'CIMB NIAGA'};
+const gmGet = (k, d) => { try{ return typeof GM_getValue === 'function' ? GM_getValue(k, d) : JSON.parse(localStorage.getItem(k) || 'null') ?? d; }catch(e){ return d; } };
+const gmSet = (k, v) => { try{ if(typeof GM_setValue === 'function') GM_setValue(k, v); else localStorage.setItem(k, JSON.stringify(v)); }catch(e){} };
+const LINK_KEY = 'clvb_buku_link', SA_KEY = 'clvb_buku_sa';
+const linkBaca = () => (gmGet(LINK_KEY, {}) || {})[location.host] || '';
+const linkSimpan = v => { const m = gmGet(LINK_KEY, {}) || {}; if(v) m[location.host] = v; else delete m[location.host]; gmSet(LINK_KEY, m); };
+const sheetId = link => (String(link).match(/\/spreadsheets\/d\/([A-Za-z0-9_-]{20,})/) || [])[1] || '';
+function gmBuf(url){
+  return new Promise((res, rej) => {
+    if(typeof GM_xmlhttpRequest !== 'function') return rej(new Error('GM_xmlhttpRequest nggak ada — install ulang script'));
+    GM_xmlhttpRequest({method: 'GET', url, timeout: 90000, anonymous: false, responseType: 'arraybuffer',
+      onload: r => {
+        if(/accounts\.google\.com|ServiceLogin/i.test(r.finalUrl || '')) return rej(new Error('belum login Google di Chrome ini (atau pakai kunci akun robot)'));
+        if(r.status === 429) return rej(new Error('Google lagi nolak (terlalu banyak permintaan) — tunggu 1 menit'));
+        if(r.status === 401 || r.status === 403 || r.status === 404) return rej(new Error('akun Google di Chrome ini nggak punya akses ke buku (HTTP ' + r.status + ')'));
+        if(r.status < 200 || r.status >= 300) return rej(new Error('Google Sheet HTTP ' + r.status));
+        res(r.response);
+      },
+      onerror: () => rej(new Error('Google Sheet nggak bisa dihubungi — izinkan docs.google.com di pop-up Tampermonkey')),
+      ontimeout: () => rej(new Error('Google Sheet timeout'))});
+  });
+}
+async function unzipBuku(buf, mau){
+  const u8 = new Uint8Array(buf), dv = new DataView(buf), out = {}, dec = new TextDecoder();
+  let e = u8.length - 22; while(e >= 0 && dv.getUint32(e, true) !== 0x06054b50) e--;
+  if(e < 0) throw new Error('buku nggak kebaca (bukan xlsx — akun Google nggak punya akses?)');
+  let p = dv.getUint32(e + 16, true); const n = dv.getUint16(e + 10, true);
+  for(let i = 0; i < n; i++){
+    const met = dv.getUint16(p + 10, true), cs = dv.getUint32(p + 20, true), nl = dv.getUint16(p + 28, true), xl = dv.getUint16(p + 30, true), cl = dv.getUint16(p + 32, true), lo = dv.getUint32(p + 42, true);
+    const nama = dec.decode(u8.subarray(p + 46, p + 46 + nl)); p += 46 + nl + xl + cl;
+    if(!mau(nama)) continue;
+    const a = lo + 30 + dv.getUint16(lo + 26, true) + dv.getUint16(lo + 28, true), data = u8.subarray(a, a + cs);
+    out[nama] = met === 0 ? dec.decode(data) : await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text();
+  }
+  return out;
+}
+const unXml = s => String(s).replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&quot;/g,'"').replace(/&apos;/g,"'").replace(/&#(\d+);/g,(m,c)=>String.fromCharCode(+c)).replace(/&amp;/g,'&');
+const kolIdx = ref => { let n = 0; for(const ch of String(ref).replace(/[\d$]+/g,'')) n = n * 26 + ch.charCodeAt(0) - 64; return n - 1; };
+async function workbook(buf){
+  const f = await unzipBuku(buf, nm => /^xl\/(workbook\.xml|_rels\/workbook\.xml\.rels|sharedStrings\.xml|worksheets\/[^/]+\.xml|worksheets\/_rels\/[^/]+\.rels|comments[^/]*\.xml)$/.test(nm));
+  const ss = [...(f['xl/sharedStrings.xml'] || '').matchAll(/<si>([\s\S]*?)<\/si>/g)].map(m => unXml([...m[1].matchAll(/<t[^>]*>([\s\S]*?)<\/t>/g)].map(x => x[1]).join('')));
+  const rel = {};
+  for(const m of (f['xl/_rels/workbook.xml.rels'] || '').matchAll(/<Relationship\b[^>]*>/g)){
+    const id = (m[0].match(/Id="([^"]+)"/)||[])[1], tg = (m[0].match(/Target="([^"]+)"/)||[])[1];
+    if(id && tg) rel[id] = 'xl/' + tg.replace(/^\/?xl\//,'').replace(/^\//,'');
+  }
+  const tabs = {}, rumus = {}, note = {};
+  for(const m of (f['xl/workbook.xml'] || '').matchAll(/<sheet\b[^>]*>/g)){
+    const nama = unXml((m[0].match(/name="([^"]*)"/)||[])[1]||'').trim().toUpperCase(), path = rel[(m[0].match(/r:id="([^"]+)"/)||[])[1]], xml = f[path];
+    if(!xml || /^(LOGIN|AKUN|NOMOR)/.test(nama)) continue;
+    const srel = f[String(path).replace(/([^/]+)$/, '_rels/$1.rels')] || '';
+    for(const cm of srel.matchAll(/Target="([^"]*comments[^"]*)"/g)){
+      const cx = f['xl/' + cm[1].replace(/^(\.\.\/|\/?xl\/)/, '')] || '';
+      for(const c of cx.matchAll(/<comment\b[^>]*ref="([A-Z]+\d+)"[^>]*>([\s\S]*?)<\/comment>/g))
+        (note[nama] || (note[nama] = {}))[c[1]] = unXml([...c[2].matchAll(/<t[^>]*>([\s\S]*?)<\/t>/g)].map(x => x[1]).join(''));
+    }
+    const rows = [], fr = {};
+    for(const rm of xml.matchAll(/<row\b[^>]*?r="(\d+)"[^>]*?(?:\/>|>([\s\S]*?)<\/row>)/g)){
+      const r = []; rows[+rm[1]-1] = r; if(!rm[2]) continue;
+      for(const cm of rm[2].matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)){
+        const at = cm[1], ref = (at.match(/r="([A-Z]+\d+)"/)||[])[1]; if(!ref || !cm[2]) continue;
+        const t = (at.match(/t="([^"]+)"/)||[])[1] || 'n', v = (cm[2].match(/<v>([\s\S]*?)<\/v>/)||[])[1], fx = (cm[2].match(/<f[^>]*>([\s\S]*?)<\/f>/)||[])[1];
+        if(fx && +rm[1] <= 5) fr[ref] = unXml(fx);
+        let val = '';
+        if(t === 's') val = ss[+v] || '';
+        else if(t === 'inlineStr') val = unXml([...cm[2].matchAll(/<t[^>]*>([\s\S]*?)<\/t>/g)].map(x => x[1]).join(''));
+        else if(t === 'str' || t === 'e') val = unXml(v || '');
+        else if(t === 'b') val = v === '1' ? 'TRUE' : 'FALSE';
+        else val = v == null ? '' : +v;
+        r[kolIdx(ref)] = val;
+      }
+    }
+    for(let i = 0; i < rows.length; i++){ rows[i] = rows[i] || []; for(let k = 0; k < rows[i].length; k++) if(rows[i][k] === undefined) rows[i][k] = ''; }
+    tabs[nama] = rows; rumus[nama] = fr;
+  }
+  return {tabs, rumus, note};
+}
+// ---- akun robot (Service Account) -> Sheets API readonly ----
+let saToken = null;
+const saBaca = () => { const j = gmGet(SA_KEY, null); return j && j.client_email && j.private_key ? j : null; };
+const b64u = b => btoa(typeof b === 'string' ? unescape(encodeURIComponent(b)) : String.fromCharCode(...new Uint8Array(b))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+function gmJson(opt){
+  return new Promise((res, rej) => GM_xmlhttpRequest(Object.assign({timeout: 60000, anonymous: true,
+    onload: r => { let j = null; try{ j = JSON.parse(r.responseText); }catch(e){}
+      if(r.status < 200 || r.status >= 300) return rej(new Error((j && j.error && (j.error.message || j.error_description || j.error)) || ('HTTP ' + r.status)));
+      res(j); },
+    onerror: () => rej(new Error('Google API nggak bisa dihubungi — izinkan googleapis.com di pop-up Tampermonkey')),
+    ontimeout: () => rej(new Error('Google API timeout'))}, opt)));
+}
+async function saAkses(sa){
+  if(saToken && saToken.email === sa.client_email && saToken.exp > Date.now() + 60e3) return saToken.t;
+  const pem = sa.private_key.replace(/-----[^-]+-----/g, '').replace(/\s+/g, '');
+  const key = await crypto.subtle.importKey('pkcs8', Uint8Array.from(atob(pem), c => c.charCodeAt(0)).buffer, {name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256'}, false, ['sign']);
+  const now = Math.floor(Date.now() / 1000), aud = sa.token_uri || 'https://oauth2.googleapis.com/token';
+  const isi = b64u(JSON.stringify({alg: 'RS256', typ: 'JWT'})) + '.' + b64u(JSON.stringify({iss: sa.client_email, scope: 'https://www.googleapis.com/auth/spreadsheets.readonly', aud, iat: now, exp: now + 3600}));
+  const jwt = isi + '.' + b64u(await crypto.subtle.sign('RSASSA-PKCS1-v1_5', key, new TextEncoder().encode(isi)));
+  const j = await gmJson({method: 'POST', url: aud, headers: {'Content-Type': 'application/x-www-form-urlencoded'}, data: new URLSearchParams({grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion: jwt}).toString()});
+  if(!j || !j.access_token) throw new Error('akun robot ditolak Google (kunci salah / dihapus?)');
+  saToken = {t: j.access_token, exp: Date.now() + (j.expires_in || 3600) * 1000, email: sa.client_email};
+  return saToken.t;
+}
+async function workbookSA(sid, sa){
+  const H = {Authorization: 'Bearer ' + await saAkses(sa)}, api = 'https://sheets.googleapis.com/v4/spreadsheets/' + sid, q = n => "'" + n.replace(/'/g, "''") + "'";
+  let meta;
+  try{ meta = await gmJson({method: 'GET', url: api + '?fields=' + encodeURIComponent('sheets(properties.title,protectedRanges.range)'), headers: H}); }
+  catch(e){ throw new Error(/permission|404|not found/i.test(e.message) ? 'buku belum di-share ke ' + sa.client_email + ' (Bagikan → Viewer)' : e.message); }
+  const judul = (meta.sheets || []).map(x => x.properties.title), coin = judul.find(t => t.trim().toUpperCase() === 'COIN HISTORY');
+  if(!coin) throw new Error('tab COIN HISTORY nggak ada di buku');
+  const fx = await gmJson({method: 'GET', url: api + '/values/' + encodeURIComponent(q(coin) + '!A1:A3') + '?valueRenderOption=FORMULA', headers: H});
+  const kolA = (fx.values || []).map(r => String(r[0] || '').replace(/^=/, ''));
+  const rumus = {'COIN HISTORY': {A1: kolA[0] || '', A3: kolA[2] || ''}}, note = {'COIN HISTORY': {}};
+  try{
+    const nt = await gmJson({method: 'GET', headers: H, url: api + '?ranges=' + encodeURIComponent(q(coin) + '!A1:Z1') + '&fields=' + encodeURIComponent('sheets.data.rowData.values.note')});
+    (((((nt.sheets || [])[0] || {}).data || [])[0] || {}).rowData || []).forEach((rw, i) => (rw.values || []).forEach((v, c) => {
+      if(v && v.note){ let col = '', n = c + 1; while(n){ col = String.fromCharCode(65 + (n - 1) % 26) + col; n = Math.floor((n - 1) / 26); } note['COIN HISTORY'][col + (i + 1)] = v.note; }
+    }));
+  }catch(e){}
+  const lock = (meta.sheets || []).filter(x => (x.protectedRanges || []).some(p => p.range && ['startRowIndex','endRowIndex','startColumnIndex','endColumnIndex'].every(k => p.range[k] == null)))
+    .map(x => x.properties.title.trim().toUpperCase()).filter(n => n !== 'COIN HISTORY');
+  const tab = judul.filter(t => { const n = t.trim().toUpperCase(); return n === 'COIN HISTORY' || (!lock.includes(n) && !/^(LOGIN|AKUN|NOMOR)/.test(n)); });
+  const v = await gmJson({method: 'GET', headers: H, url: api + '/values:batchGet?valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=SERIAL_NUMBER&' + tab.map(n => 'ranges=' + encodeURIComponent(q(n))).join('&')});
+  const tabs = {}; (v.valueRanges || []).forEach((x, i) => { tabs[tab[i].trim().toUpperCase()] = (x.values || []).map(r => r.map(c => c == null ? '' : c)); });
+  return {tabs, rumus, note, lock};
+}
+async function ambilBuku(){
+  const sid = sheetId(linkBaca()); if(!sid) return null;
+  const sa = saBaca();
+  return sa ? workbookSA(sid, sa) : workbook(await gmBuf('https://docs.google.com/spreadsheets/d/' + sid + '/export?format=xlsx'));
+}
+// ---- baca isi buku ----
+function bkRange(fx, tabSendiri){
+  const out = [];
+  for(const m of String(fx||'').matchAll(/(?:(?:'([^']+)'|([A-Za-z][\w ]*?))!)?\$?([A-Z]+)\$?(\d+):\$?([A-Z]+)\$?(\d+)/g)){
+    const pre = m[0].includes('!') ? (m[1] || m[2] || '').trim().toUpperCase() : tabSendiri;
+    out.push({tab: pre, c1: kolIdx(m[3]), c2: kolIdx(m[5]), r1: +m[4]-1, r2: +m[6]-1});
+  }
+  return out;
+}
+function bkTgl(s){
+  if(typeof s === 'number') return s > 30000 && s < 80000 ? new Date(Date.UTC(1899,11,30) + Math.floor(s) * 864e5).toISOString().slice(0,10) : '';
+  s = String(s||'').trim(); let m;
+  if((m = s.match(/^(\d{1,2})[-\s\/]([A-Za-z]{3,})[-\s\/](\d{4})$/))){ const b = BK_BLN[m[2].slice(0,3).toLowerCase()]; return b ? m[3] + '-' + String(b).padStart(2,'0') + '-' + m[1].padStart(2,'0') : ''; }
+  if((m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/))) return m[3] + '-' + m[2].padStart(2,'0') + '-' + m[1].padStart(2,'0');
+  if((m = s.match(/^(\d{4})-(\d{2})-(\d{2})/))) return m[0];
+  return '';
+}
+function bkAngka(s){
+  if(typeof s === 'number') return isFinite(s) ? s : 0;
+  s = String(s||'').trim(); if(!s) return 0;
+  const neg = /^\(.*\)$/.test(s) || /^-/.test(s);
+  s = s.replace(/[^\d,.]/g, '');
+  if(/,\d{1,2}$/.test(s)) s = s.replace(/\./g, '').replace(',', '.'); else s = s.replace(/[.,]/g, '');
+  const n = parseFloat(s) || 0; return neg ? -n : n;
+}
+const bkUp = s => String(s == null ? '' : s).trim().toUpperCase().replace(/\s+/g, ' ');
+const bkKunci = s => { const k = bkUp(s).replace(/[^A-Z0-9 \-]/g, '').replace(/^(BANK|E-?WALLET|PULSA|BCA BOT WD|BOT WD)\s+/, '').replace(/\s+\d+$/, '').trim(); return BK_ALIAS[k] || k; };
+const bkTabTrx = wb => Object.keys(wb.tabs).filter(n => n === 'COIN HISTORY' || (!(wb.lock || []).includes(n) && !/^(LOGIN|AKUN|NOMOR)/.test(n) &&
+  (h => h.includes('DATE') && h.includes('USER ID'))((wb.tabs[n][3] || []).map(bkUp))));
+function bkKolAkhir(rows){
+  const h = (rows || [])[3] || []; let c = 6;
+  while(c + 1 < h.length && !(typeof h[c + 1] === 'string' && h[c + 1].trim() && isNaN(+h[c + 1].replace(/[.,]/g, '')))) c++;
+  return c;
+}
+// top up di note sel coin awal (mis. "01/12 - 200JT / JUL", "04/12 - (-500JT)/ANT")
+function bkTopUp(teks, tgl){
+  const out = [], th = +tgl.slice(0, 4), bl = +tgl.slice(5, 7);
+  for(const m0 of String(teks || '').matchAll(/(\d{1,2})\s*[\/.]\s*(\d{1,2})(?!\d)(?:[\/.](\d{2,4}))?\s*[-–:=]?\s*\(?\s*([-−])?\s*(?:rp\.?\s*)?(\d[\d.,]*)\s*(jt|juta|m|miliar|rb|ribu|k)?\b\)?([^\n]*)/gi)){
+    const neg = m0[4] ? -1 : 1, b = +m0[2]; if(b < 1 || b > 12 || +m0[1] < 1 || +m0[1] > 31) continue;
+    let y = m0[3] ? +m0[3] : th; if(y < 100) y += 2000; if(!m0[3] && b - bl > 6) y--; if(!m0[3] && bl - b > 6) y++;
+    const u = (m0[6] || '').toLowerCase(), x = u ? parseFloat(m0[5].replace(',', '.')) : bkAngka(m0[5]);
+    const amt = Math.round(x * (/^(jt|juta)$/.test(u) ? 1e6 : /^(m|miliar)$/.test(u) ? 1e9 : /^(rb|ribu|k)$/.test(u) ? 1e3 : 1));
+    if(amt) out.push({tgl: y + '-' + String(b).padStart(2, '0') + '-' + String(+m0[1]).padStart(2, '0'), amt: neg * amt, ket: m0[7].replace(/^[\s\/·-]+/, '').trim()});
+  }
+  return out;
+}
+const PROMO_BK = t => /PROMOTION|PROMO\b/.test(t), REBATE_BK = t => /REBATE/.test(t), REFF_BK = t => /REF+E?RR?AL|REFF\b|REFCOMM/.test(t);
+// semua baris buku tanggal tgl -> rows [{tab,row,tgl,user,jam,cs,kunci,jenis:'dep'|'wd'|'up'|'cut'|'luar', nominal, coin}]
+// coin = efek ke coin agent: kolom bank +v (deposit) = coin −v, kolom bank −v (WD) = coin +v, UP / CUT (kolom A) = coin ±v
+function bacaBuku(wb, tgl){
+  const T = wb.tabs, coin = T['COIN HISTORY'];
+  if(!coin) throw new Error('tab COIN HISTORY nggak ada di buku');
+  const rA3 = (wb.rumus['COIN HISTORY'] || {}).A3 || '', semua = bkTabTrx(wb);
+  const rg = bkRange(rA3.split('-').slice(1).join('-'), 'COIN HISTORY').filter(x => x.c1 > 0 && semua.includes(x.tab)).map(x => Object.assign(x, {r2: 1e9}));
+  semua.filter(n => !rg.some(x => x.tab === n)).forEach(n => rg.push({tab: n, c1: 6, c2: bkKolAkhir(T[n]), r1: 4, r2: 1e9}));
+  const per = {}, rows = [], tambah = (dt, v) => { if(dt) per[dt] = (per[dt] || 0) + v; };
+  const kolom = rows => { const H = (rows || []).map(bkUp), ci = n => H.indexOf(n);
+    return {cD: ci('DATE') >= 0 ? ci('DATE') : 1, cU: ci('USER ID') >= 0 ? ci('USER ID') : 4, cT: ci('TIME'), cC: ci('CS')}; };
+  const jamDari = v => typeof v === 'number' ? new Date(Math.round((v % 1) * 864e5)).toISOString().slice(11, 19) : String(v || '').trim();
+  // kolom bank / PG
+  for(const g of rg){
+    const R = T[g.tab]; if(!R) continue;
+    const hi = Math.max(0, g.r1 - 1), K = kolom(R[hi]);
+    const r2 = R[hi - 2] || [], r3 = R[hi - 1] || [], label = []; let lbl = '';
+    for(let c = g.c1; c <= g.c2; c++){ const a = bkUp(r2[c]); if(a) lbl = a; let L = lbl; if(!L || /^RATE$/.test(L)) L = bkUp(r3[c]) || L; label[c] = {kunci: bkKunci(L), akun: String(r3[c] || '').trim()}; }
+    for(let i = g.r1; i < R.length; i++){
+      const r = R[i]; if(!r) continue; const dt = bkTgl(r[K.cD]); if(!dt) continue;
+      for(let c = g.c1; c <= g.c2; c++){
+        const v = Math.round(bkAngka(r[c])); if(!v) continue;
+        tambah(dt, -v); if(dt !== tgl) continue;
+        const user = String(r[K.cU] == null ? '' : r[K.cU]).trim();
+        rows.push({tab: g.tab, row: i + 1, tgl: dt, user, jam: K.cT >= 0 ? jamDari(r[K.cT]) : '', cs: K.cC >= 0 ? String(r[K.cC] || '').trim() : '',
+          kunci: label[c].kunci, akun: label[c].akun, jenis: v < 0 ? 'wd' : user ? 'dep' : 'luar', nominal: v, coin: -v});
+      }
+    }
+  }
+  // kolom A (UP / CUT CREDIT) semua tab transaksi
+  for(const n of semua){
+    const R = T[n]; if(!R) continue;
+    const r1 = (rg.find(x => x.tab === n) || {r1: 4}).r1, K = kolom(R[Math.max(0, r1 - 1)]);
+    for(let i = r1; i < R.length; i++){
+      const r = R[i]; if(!r) continue; const dt = bkTgl(r[K.cD]), v = Math.round(bkAngka(r[0])); if(!dt || !v) continue;
+      tambah(dt, v); if(dt !== tgl) continue;
+      const teks = r.map(bkUp).join(' | ');
+      rows.push({tab: n, row: i + 1, tgl: dt, user: String(r[K.cU] == null ? '' : r[K.cU]).trim(), jam: K.cT >= 0 ? jamDari(r[K.cT]) : '', cs: K.cC >= 0 ? String(r[K.cC] || '').trim() : '',
+        kunci: 'UP / CUT', jenis: v > 0 ? 'up' : 'cut', nominal: v, coin: v,
+        kat: REBATE_BK(teks) ? 'rebate' : REFF_BK(teks) ? 'reff' : (PROMO_BK(teks) || (/BONUS/.test(teks) && v < 0)) ? 'promo' : '',
+        ket: r.filter(x => String(x).trim()).slice(1).map(String).filter(x => !/^\d+(\.\d+)?$/.test(x)).join(' · ').slice(0, 100)});
+    }
+  }
+  // coin buku per tanggal = rumus A3 (coin awal + UP / CUT − kolom bank) dipotong s/d tanggal itu
+  const pre = String(rA3).replace(/^=/, '').split('-')[0];
+  const sel = ref => { const m = ref.match(/^([A-Z]+)(\d+)$/); return m ? bkAngka((coin[+m[2]-1] || [])[kolIdx(m[1])]) : 0; };
+  const refs = [...pre.replace(/\$/g, '').matchAll(/(^|[^A-Z0-9:!'])([A-Z]{1,3}\d+)(?![\d:(])/g)].map(m => m[2]).filter(x => x !== 'A1');
+  const awalList = refs.length ? refs : ['E1'], awal = awalList.reduce((s, x) => s + sel(x), 0);
+  const topup = awalList.flatMap(x => bkTopUp(((wb.note || {})['COIN HISTORY'] || {})[x], tgl));
+  const awalDi = z => awal - topup.reduce((s, t) => t.tgl > z ? s + t.amt : s, 0);
+  const sd = z => Object.keys(per).reduce((s, d) => d <= z ? s + per[d] : s, 0);
+  const a3 = String((coin[2] || [])[0] ?? '').trim() === '' ? null : bkAngka((coin[2] || [])[0]);
+  return {rows, awalRef: awalList.join(' + '), topup, topupHari: topup.filter(t => t.tgl === tgl).reduce((s, t) => s + t.amt, 0),
+    akhir: awalDi(tgl) + sd(tgl), kmrn: awalDi(geser(tgl, -1)) + sd(geser(tgl, -1)), a3, a3Hitung: awal + sd('9999-12-31'), tab: semua};
+}
+
+// ---------- 6. BUKU vs BO ----------
+// BO = baris Transaction New Record yang jam confirm-nya masuk Coin Log tgl ini (sama persis kayak Coin Log, udah dicek per TID).
+//   QRISHOKI (deposit & WD) : total aja, nggak dicek per ID
+//   Promotion / Rebate / Reff: total aja
+//   sisanya                 : per USER ID (kayak PAGE CARI SELISIH) — efek coin buku vs BO, yang nggak 0 ditampilin
+// Selisih per baris = coin buku − coin BO (+ = buku kelebihan coin). Semua dijumlah = selisih baru coin hari ini.
+const QH_BK = k => /QRISHOKI|QRIS HOKI|^QH\b|AUTO ?WD|WD QH/i.test(k);
+function bukuVsBO(r, K, cl){
+  const C = r.C, low = v => String(v || '').trim().toLowerCase();
+  const tipeLog = b => (C.get(b.k) || []).map(x => x.tipe + ' ' + x.by).join(' ');
+  const katBO = b => { const t = tipeLog(b), f = b.fm || '';
+    if(/adjust/i.test(t + ' ' + f)) return '';
+    if(/cashrebate|rebate/i.test(t) || (!t && /rebate/i.test(f))) return 'rebate';
+    if(/refcomm|referral/i.test(t) || (!t && /refcomm|referral|reff\b/i.test(f))) return 'reff';
+    if(/promotion|turnover reached|reach to/i.test(t) || (!t && /promo|bonus/i.test(f))) return 'promo';
+    if(b.qh || /qrishoki/i.test(t)) return b.credit ? 'qhDep' : 'qhWd';
+    return ''; };
+  const efBO = b => b.debit - b.credit;
+  const BO = [...r.B.values()].map(b => Object.assign({kat: katBO(b), coin: efBO(b)}, b));
+  // buku: QRISHOKI = kolom yang kuncinya QRISHOKI / AUTOWD, atau kolom WD yang isinya cuma beberapa baris gede (1 baris total PG)
+  const perK = {}; K.rows.filter(y => y.jenis === 'wd').forEach(y => (perK[y.kunci] || (perK[y.kunci] = [])).push(y));
+  const lump = new Set(Object.keys(perK).filter(k => perK[k].length <= 5 && perK[k].reduce((s, y) => s - y.nominal, 0) / perK[k].length > 20e6));
+  K.rows.forEach(y => { if(y.kat) return; if(y.jenis === 'dep' || y.jenis === 'luar') y.kat = QH_BK(y.kunci) ? 'qhDep' : ''; else if(y.jenis === 'wd') y.kat = QH_BK(y.kunci) || lump.has(y.kunci) ? 'qhWd' : ''; });
+  const total = (kat, judul) => { const bk = K.rows.filter(y => y.kat === kat), bo = BO.filter(b => b.kat === kat);
+    const o = {kat, judul, buku: bk.reduce((s, y) => s + y.coin, 0), bo: bo.reduce((s, b) => s + b.coin, 0), nBuku: bk.length, nBO: bo.length,
+      kol: [...new Set(bk.map(y => y.kunci + ' (' + y.tab + ')'))].join(', ')};
+    o.selisih = o.buku - o.bo; return o; };
+  const tot = [total('qhDep', 'QRISHOKI Deposit'), total('qhWd', 'QRISHOKI Withdraw'), total('promo', 'Promotion'), total('rebate', 'Rebate'), total('reff', 'Reff Comm')];
+  // per USER ID
+  const U = new Map(), u = id => { const k = low(id) || '(tanpa ID)'; return U.get(k) || U.set(k, {user: id || '(tanpa ID)', buku: [], bo: [], sBuku: 0, sBO: 0}).get(k); };
+  K.rows.filter(y => !y.kat).forEach(y => { const x = u(y.user); x.buku.push(y); x.sBuku += y.coin; });
+  BO.filter(b => !b.kat).forEach(b => { const x = u(b.user); x.bo.push(b); x.sBO += b.coin; });
+  const user = [...U.values()].map(x => Object.assign(x, {selisih: x.sBuku - x.sBO})).filter(x => Math.abs(x.selisih) > TOL)
+    .sort((a, b) => (a.user === '(tanpa ID)') - (b.user === '(tanpa ID)') || Math.abs(b.selisih) - Math.abs(a.selisih));
+  user.forEach(x => { const lain = x.bo.filter(b => b.trxT && b.trxT.slice(0, 10) !== r.tgl); if(lain.length) x.ket = 'BO Transaction Date ' + [...new Set(lain.map(b => b.trxT.slice(0, 10)))].join(', ') + ' (nyebrang?)'; });
+  // rekonsiliasi coin
+  const sTot = tot.reduce((s, o) => s + o.selisih, 0), sUser = user.reduce((s, x) => s + x.selisih, 0);
+  const luarLog = r.saldoAkhir - r.saldoAwal - r.gerak;   // top up / mutasi di luar trx Coin Log
+  const boTot = BO.reduce((s, b) => s + b.coin, 0), logTid = r.gerak;   // Coin Log trx = BO + Coin Log tanpa TID / tanpa pasangan
+  const coin = {buku: K.akhir, log: r.saldoAkhir, selisih: K.akhir - r.saldoAkhir, kmrn: K.kmrn - r.saldoAwal};
+  coin.baru = coin.selisih - coin.kmrn;
+  coin.topup = K.topupHari - luarLog;
+  coin.logLain = -(logTid - boTot);
+  coin.sisa = coin.baru - sTot - sUser - coin.topup - coin.logLain;
+  return {tot, user, coin, sTot, sUser, K};
 }
 
 // ---------- 4. UI ----------
@@ -240,14 +532,26 @@ document.head.appendChild(css);
 const btn = document.createElement('button'); btn.id = 'clvb-btn'; btn.textContent = '🪙 Coin Log vs BO';
 const pn = document.createElement('div'); pn.id = 'clvb';
 pn.innerHTML = `<button class="x" type="button" id="clvb-x">×</button>
-  <h3>🪙 Coin Log vs BO per TID <small>v0.1.1</small></h3>
+  <h3>📒 Buku vs BO · 🪙 Coin Log <small>v0.2.0</small></h3>
   <small>Coin Log <b>D 01:00:00 – D+1 00:59:59</b> vs BO Transaction New Record <b>Confirm</b>, jam confirm <b>D 00:00 – 23:59</b> WIB.
   Arah harus kebalik: <b>BO Credit = Coin Log Debit</b>, <b>BO Debit = Coin Log Credit</b>.</small>
   <div class="bar"><button type="button" id="clvb-prev">◀</button><input type="date" id="clvb-tgl"><button type="button" id="clvb-next">▶</button>
     <button type="button" id="clvb-go">🔍 Cek</button><span id="clvb-st"></span></div>
-  <div id="clvb-hasil"></div>`;
+  <div class="bar"><span>📒 Buku:</span><input type="text" id="clvb-link" placeholder="Link Google Sheet buku web ini (https://docs.google.com/spreadsheets/d/…)" style="flex:1;min-width:260px;background:#0e0c20;color:#e8e6ff;border:1px solid #4b4590;border-radius:6px;padding:4px 6px;font:inherit">
+    <button type="button" id="clvb-link-ok">💾 Simpan</button><button type="button" id="clvb-sa-t">🤖 Akun robot</button></div>
+  <div id="clvb-sa" style="display:none;margin:-4px 0 8px"><small>Profile Chrome ini nggak login Google? Paste isi file kunci <b>.json</b> service account, terus buku di-<b>Bagikan</b> ke email robotnya (Viewer). Disimpan di browser ini aja.</small>
+    <textarea id="clvb-sa-isi" rows="3" style="width:100%;background:#0e0c20;color:#e8e6ff;border:1px solid #4b4590;border-radius:6px;font:11px ui-monospace,monospace" placeholder='{"type":"service_account", …}'></textarea>
+    <div class="bar" style="margin:4px 0"><button type="button" id="clvb-sa-ok">💾 Simpan kunci</button><button type="button" id="clvb-sa-del">🗑 Hapus kunci</button><small id="clvb-sa-inf"></small></div></div>
+  <div id="clvb-buku"></div>
+  <details id="clvb-det" style="margin-top:10px"><summary style="cursor:pointer;color:#9a96c0">🪙 Coin Log vs BO per TID</summary><div id="clvb-hasil"></div></details>`;
 document.body.append(btn, pn);
-const tglEl = $('#clvb-tgl'), st = $('#clvb-st'), hasilEl = $('#clvb-hasil');
+const tglEl = $('#clvb-tgl'), st = $('#clvb-st'), hasilEl = $('#clvb-hasil'), bukuEl = $('#clvb-buku');
+$('#clvb-link').value = linkBaca();
+$('#clvb-link-ok').onclick = () => { const v = $('#clvb-link').value.trim(); if(v && !sheetId(v)){ st.className = 'bad'; st.textContent = '⚠ Link bukan Google Sheet'; return; } linkSimpan(v); st.className = ''; st.textContent = v ? '✓ Link buku disimpan buat ' + location.host : 'Link buku dihapus'; };
+const saInfo = () => { const sa = saBaca(); $('#clvb-sa-inf').textContent = sa ? '✓ pakai robot: ' + sa.client_email : 'belum ada kunci (pakai login Google Chrome ini)'; };
+$('#clvb-sa-t').onclick = () => { const d = $('#clvb-sa'); d.style.display = d.style.display === 'none' ? 'block' : 'none'; saInfo(); };
+$('#clvb-sa-ok').onclick = () => { try{ const j = JSON.parse($('#clvb-sa-isi').value); if(!j.client_email || !j.private_key) throw 0; gmSet(SA_KEY, j); saToken = null; $('#clvb-sa-isi').value = ''; }catch(e){ $('#clvb-sa-inf').textContent = '⚠ bukan file kunci service account'; return; } saInfo(); };
+$('#clvb-sa-del').onclick = () => { gmSet(SA_KEY, null); saToken = null; saInfo(); };
 tglEl.value = hariWIB(1);
 btn.onclick = () => { pn.style.display = pn.style.display === 'block' ? 'none' : 'block'; };
 $('#clvb-x').onclick = () => { pn.style.display = 'none'; };
@@ -256,13 +560,14 @@ $('#clvb-prev').onclick = () => setTgl(geser(tglEl.value || hariWIB(1), -1));
 $('#clvb-next').onclick = () => setTgl(geser(tglEl.value || hariWIB(1), 1));
 $('#clvb-go').onclick = () => jalan();
 
-let H = null, run = 0, tab = 'masalah';
+let H = null, HB = null, run = 0, tab = 'masalah';
 async function jalan(){
   const tgl = tglEl.value; if(!/^\d{4}-\d{2}-\d{2}$/.test(tgl)) return;
   const id = ++run, t0 = Date.now(), aktif = () => id === run;
-  $('#clvb-go').disabled = true; st.className = ''; H = null; hasilEl.innerHTML = '';
-  let pLog = '⏳', pBO = '0/?';
-  const tulis = () => { if(aktif()) st.textContent = `Coin Log ${pLog} · BO ${pBO}`; };
+  $('#clvb-go').disabled = true; st.className = ''; H = null; HB = null; hasilEl.innerHTML = ''; bukuEl.innerHTML = '';
+  let pLog = '⏳', pBO = '0/?', pBk = linkBaca() ? '⏳' : '—';
+  const pBuku = linkBaca() ? ambilBuku().then(w => { pBk = '✓'; tulis(); return w; }, e => { pBk = '⚠'; tulis(); return e; }) : Promise.resolve(null);
+  const tulis = () => { if(aktif()) st.textContent = `Coin Log ${pLog} · BO ${pBO} · Buku ${pBk}`; };
   tulis();
   try{
     const [cl, bo] = await Promise.all([
@@ -285,8 +590,13 @@ async function jalan(){
       r.logSaja.forEach(x => { if(hasilCari.has(kTid(x.tid))) x.cari = hasilCari.get(kTid(x.tid)); });
     }
     if(!aktif()) return;
+    const wb = await pBuku;
+    if(!aktif()) return;
+    if(wb instanceof Error) HB = {err: wb.message};
+    else if(wb){ try{ HB = bukuVsBO(r, bacaBuku(wb, tgl), cl); }catch(e){ HB = {err: e.message}; } }
+    else HB = {err: 'Link buku belum diisi — paste link Google Sheet buku di atas, klik Simpan, lalu Cek lagi.'};
     r.detik = ((Date.now() - t0) / 1000).toFixed(1);
-    H = r; tab = (r.arah.length + r.beda.length + r.logSaja.length + r.boSaja.length) ? 'masalah' : 'cocok';
+    H = r; renderBuku(); tab = (r.arah.length + r.beda.length + r.logSaja.length + r.boSaja.length) ? 'masalah' : 'cocok';
     render();
     st.textContent = `✓ ${tgl} · ${r.detik} dtk`;
   }catch(e){
@@ -347,6 +657,63 @@ hasilEl.addEventListener('click', e => {
     const simpan = tab; const ambil = t => { tab = t; const L = baris(); tab = simpan; return L; };
     unduh(xlsx([sh('Masalah', ambil('masalah')), sh('Cocok', ambil('cocok')), sh('Confirm besok', ambil('besok'))]),
       'coinlog-vs-bo_' + location.host.split('.')[0] + '_' + H.tgl + '.xlsx');
+  }
+});
+
+// ---------- 7. TAMPILAN BUKU ----------
+const NOM = {qhDep: -1, qhWd: 1, promo: -1, rebate: -1, reff: -1};   // efek coin -> nominal (deposit / promo = coin keluar)
+const boNom = b => b.credit ? 'Cr ' + rp(b.credit) : 'Dr ' + rp(b.debit);
+function renderBuku(){
+  const B = HB; if(!B){ bukuEl.innerHTML = ''; return; }
+  if(B.err){ bukuEl.innerHTML = `<div class="c" style="margin:6px 0"><b class="bad" style="font-size:14px">📒 Buku: ${esc(B.err)}</b></div>`; return; }
+  const c = B.coin, tgl = H.tgl, pas = Math.abs(c.selisih) <= TOL;
+  const ln = (a, b, kls) => `<div style="display:flex;justify-content:space-between;gap:10px"><span>${a}</span><b class="${kls || ''}" style="font-size:13px;display:inline">${b}</b></div>`;
+  const rek = [
+    ...B.tot.map(o => [o.judul + (o.nBuku || o.nBO ? ` <small>(buku ${o.nBuku} · BO ${o.nBO})</small>` : ''), o.selisih]),
+    ['Per USER ID <small>(' + B.user.length + ' ID, tabel di bawah)</small>', B.sUser],
+    ['Top up buku vs saldo Coin Log di luar trx', c.topup],
+    ['Coin Log tanpa pasangan BO', c.logLain],
+    ['Lain-lain / pembulatan', c.sisa]].filter(x => Math.abs(x[1]) > TOL);
+  const kartuTot = o => { const k = NOM[o.kat], bk = o.buku * k, bo = o.bo * k;
+    return `<div class="c"><small>${esc(o.judul)}</small><b class="${Math.abs(o.selisih) <= TOL ? 'ok' : 'bad'}">${Math.abs(o.selisih) <= TOL ? 'PAS' : sgn(bk - bo)}</b>
+      <small>buku ${rp(bk)} · BO ${rp(bo)}${o.kol ? '<br>' + esc(o.kol) : ''}</small></div>`; };
+  const L = B.user, MX = 300;
+  const tr = x => { const n = Math.max(x.bo.length, x.buku.length, 1), out = [];
+    for(let i = 0; i < n; i++){ const b = x.bo[i], y = x.buku[i];
+      out.push(`<tr${i ? '' : ' style="border-top:2px solid #3b3670"'}><td>${b ? esc(b.user) : ''}</td><td class="n">${b ? boNom(b) : ''}</td>
+        <td>${i ? '' : '<b>' + esc(x.user) + '</b>'}</td><td class="n ${x.selisih > 0 ? 'warn' : 'bad'}">${i ? '' : '<b>' + sgn(x.selisih) + '</b>'}</td>
+        <td class="n">${y && /up|cut/.test(y.jenis) ? rp(y.nominal) : ''}</td><td>${y ? esc(y.tgl.slice(5)) : ''}</td><td>${y ? esc(y.jam) : ''}</td><td>${y ? esc(y.cs) : ''}</td>
+        <td>${y ? esc(y.user) : ''}</td><td class="n">${y && !/up|cut/.test(y.jenis) ? rp(y.nominal) : ''}</td>
+        <td><small>${y ? esc(y.kunci + ' · ' + y.tab + ' baris ' + y.row) + (y.ket ? ' · ' + esc(y.ket) : '') : ''}${b ? (y ? '<br>' : '') + 'BO TID ' + esc(b.tid) + ' · ' + esc(b.fm) + ' · confirm ' + esc(b.conf.slice(5)) : ''}${!i && x.ket ? '<br><span class="warn">' + esc(x.ket) + '</span>' : ''}</small></td></tr>`); }
+    return out.join(''); };
+  bukuEl.innerHTML = `
+    <div class="grid">
+      <div class="c" style="grid-column:span 2"><small>🪙 COIN buku s/d ${esc(tgl)} vs Coin Log saldo akhir ${esc(clAkhir(tgl).slice(5))}</small><b class="${pas ? 'ok' : 'bad'}">${pas ? 'COIN PAS (0) ✓' : 'Selisih ' + sgn(c.selisih)}</b>
+        ${ln('Coin buku', rp(c.buku))}${ln('Coin Log saldo akhir', rp(c.log))}${ln('Selisih kemarin (awal hari)', sgn(c.kmrn), Math.abs(c.kmrn) > TOL ? 'warn' : 'ok')}${ln('Selisih baru ' + esc(tgl.slice(5)), sgn(c.baru), Math.abs(c.baru) > TOL ? 'bad' : 'ok')}
+        <small>Coin buku = ${esc(B.K.awalRef)} + UP / CUT − kolom bank, s/d ${esc(tgl)}${B.K.topup.length ? ' · top up: ' + B.K.topup.map(t => esc(t.tgl.slice(5)) + ' ' + sgn(t.amt)).join(', ') : ''}</small></div>
+      <div class="c" style="grid-column:span 2"><small>Selisih baru ${esc(tgl.slice(5))} dari mana (coin, + = buku kelebihan coin)</small>
+        ${rek.length ? rek.map(x => ln(x[0], sgn(x[1]), 'bad')).join('') : '<b class="ok" style="font-size:13px">nggak ada ✓</b>'}</div>
+      ${B.tot.filter(o => o.nBuku || o.nBO).map(kartuTot).join('')}
+    </div>
+    <div class="bar"><b>🔎 Cari selisih per USER ID</b> <small>(${L.length} ID · selisih ${sgn(B.sUser)} · selain QRISHOKI / promo / rebate / reff)</small><span style="flex:1"></span>
+      <button type="button" id="clvb-bk-copy">⧉ Salin</button><button type="button" id="clvb-bk-xlsx">⬇ Excel</button></div>
+    ${L.length ? `<table><thead><tr><th colspan="2" style="text-align:center">BO (confirm ${esc(tgl.slice(5))})</th><th>USER ID</th><th class="n">Selisih</th><th colspan="6" style="text-align:center">BUKU ${esc(tgl.slice(5))}</th><th></th></tr>
+      <tr><th>Username</th><th class="n">Nominal</th><th></th><th class="n">Buku − BO</th><th class="n">UP / CUT</th><th>Date</th><th>Time</th><th>CS</th><th>User ID</th><th class="n">Nominal</th><th>Ket</th></tr></thead>
+      <tbody>${L.slice(0, MX).map(tr).join('')}</tbody></table>${L.length > MX ? '<small>… ' + MX + ' ID pertama, sisanya di Excel / Salin</small>' : ''}`
+      : '<div class="ok" style="margin:6px 0">✓ Semua USER ID pas (buku = BO).</div>'}`;
+}
+const bkKolom = ['BO Username', 'BO Nominal', 'BO TID', 'USER ID', 'Selisih (Buku − BO)', 'UP / CUT CREDIT', 'DATE', 'TIME', 'CS', 'USER ID', 'NOMINAL', 'Kolom / Tab'];
+const bkBaris = () => HB.user.flatMap(x => Array.from({length: Math.max(x.bo.length, x.buku.length, 1)}, (_, i) => { const b = x.bo[i], y = x.buku[i];
+  return [b ? b.user : '', b ? (b.credit ? b.credit : -b.debit) : '', b ? b.tid : '', i ? '' : x.user, i ? '' : Math.round(x.selisih),
+    y && /up|cut/.test(y.jenis) ? y.nominal : '', y ? y.tgl : '', y ? y.jam : '', y ? y.cs : '', y ? y.user : '', y && !/up|cut/.test(y.jenis) ? y.nominal : '', y ? y.kunci + ' · ' + y.tab + ' ' + y.row : '']; }));
+bukuEl.addEventListener('click', e => {
+  if(!HB || HB.err) return;
+  if(e.target.closest('#clvb-bk-copy')){ const L = bkBaris(); salin([bkKolom, ...L].map(b => b.join('\t')).join('\n')); st.textContent = '✓ ' + L.length + ' baris disalin'; }
+  if(e.target.closest('#clvb-bk-xlsx')){
+    const ring = [['COIN buku s/d ' + H.tgl, Math.round(HB.coin.buku)], ['Coin Log saldo akhir', Math.round(HB.coin.log)], ['Selisih', Math.round(HB.coin.selisih)], ['Selisih kemarin', Math.round(HB.coin.kmrn)], ['Selisih baru', Math.round(HB.coin.baru)], ['', ''],
+      ...HB.tot.map(o => [o.judul + ' (buku − BO, coin)', Math.round(o.selisih)]), ['Per USER ID', Math.round(HB.sUser)], ['Top up vs di luar trx', Math.round(HB.coin.topup)], ['Coin Log tanpa pasangan BO', Math.round(HB.coin.logLain)], ['Lain-lain', Math.round(HB.coin.sisa)]];
+    unduh(xlsx([{nama: 'Ringkasan', kolom: ['', 'Coin'], baris: ring, uang: [1]}, {nama: 'Cari selisih', kolom: bkKolom, baris: bkBaris(), uang: [1, 4, 5, 10]}]),
+      'buku-vs-bo_' + location.host.split('.')[0] + '_' + H.tgl + '.xlsx');
   }
 });
 
