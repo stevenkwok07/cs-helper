@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Coin Log vs BO (per TID)
 // @namespace    http://tampermonkey.net/
-// @version      0.2.1
+// @version      0.2.2
 // @description  Script terpisah (sementara) dari WD Auto Manager. Coin Log (BO Credit Logs, 1 hari = D 01:00:00 – D+1 00:59:59) dicocokin ke BO Transaction New Record (Confirm, confirm D 00:00 – 23:59 WIB) per TID. Arah harus KEBALIK: BO Credit = Coin Log Debit, BO Debit = Coin Log Credit.
 // @author       You
 // @include      *instant_transaction*
@@ -36,6 +36,7 @@
  *   Semua selisih dijumlah = selisih baru coin hari ini.
  * v0.2.1: SEMUA payment gateway (QRISHOKI, WD QRISHOKI, NETZPAY, ABCFASTPY, ZENPAY88, OASISPAY, …) total per PG, nggak per ID.
  *   Adjustment, WD manual / Quick Withdraw, deposit bank = per USER ID. ID angka disamain (90,726 = 090726 = 90726).
+ * v0.2.2: username BO tanpa badge New / remark · range rumus A3 terbuka (G5:Y) · B1 tiap tab (NOMINAL tanpa USER ID) ikut coin buku.
  * Saldo: Credit = coin agent naik. Saldo akhir − awal ≠ total trx (Credit − Debit) -> sisanya top up / mutasi di luar trx ber-TID.
  */
 (() => {
@@ -146,7 +147,8 @@ function bacaBO(s){
     const a = [...seg.matchAll(/class="amount_font[^"]*"[^>]*>([^<]*)</g)].map(x => angka(x[1]));
     if(a.length < 2) continue;   // tanpa kolom Debit + Credit = arah nggak bisa dipastiin
     const um = seg.match(/member_details\/[^"'>]*["'][^>]*>([\s\S]*?)<\/a>/);
-    const user = um ? (um[1].replace(/<[^>]+>/g, ' ').trim().split(/\s+/).filter(w => !/^new$/i.test(w)).pop() || '') : '';
+    // v0.2.2: <a member_details> isinya: level-icon · badge "New" · USERNAME · badge remark (mis. "9" = CLAIM BUKTI PALSU) -> ambil username aja
+    const user = um ? (um[1].replace(/<(span|div)\b[^>]*>[\s\S]*?<\/\1>/gi, ' ').replace(/<[^>]+>/g, ' ').trim().split(/\s+/).filter(w => !/^new$/i.test(w))[0] || '') : '';
     const jam = seg.match(/\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/g) || [];
     const st = (seg.replace(/<[^>]+>/g, ' ').match(/\b(Confirmed|Confirm|In Progress|Rejected|Reject|Cancelled|Cancel)\b/i) || ['', ''])[1];
     const fm = fmDari(seg), tx = seg.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
@@ -373,9 +375,10 @@ async function ambilBuku(){
 // ---- baca isi buku ----
 function bkRange(fx, tabSendiri){
   const out = [];
-  for(const m of String(fx||'').matchAll(/(?:(?:'([^']+)'|([A-Za-z][\w ]*?))!)?\$?([A-Z]+)\$?(\d+):\$?([A-Z]+)\$?(\d+)/g)){
+  // v0.2.2: range terbuka Google Sheet ("G5:Y", "WITHDRAW!G5:AC") juga kebaca
+  for(const m of String(fx||'').matchAll(/(?:(?:'([^']+)'|([A-Za-z][\w ]*?))!)?\$?([A-Z]+)\$?(\d+):\$?([A-Z]+)\$?(\d*)/g)){
     const pre = m[0].includes('!') ? (m[1] || m[2] || '').trim().toUpperCase() : tabSendiri;
-    out.push({tab: pre, c1: kolIdx(m[3]), c2: kolIdx(m[5]), r1: +m[4]-1, r2: +m[6]-1});
+    out.push({tab: pre, c1: kolIdx(m[3]), c2: kolIdx(m[5]), r1: +m[4]-1, r2: m[6] ? +m[6]-1 : 1e9});
   }
   return out;
 }
@@ -460,16 +463,32 @@ function bacaBuku(wb, tgl){
         ket: r.filter(x => String(x).trim()).slice(1).map(String).filter(x => !/^\d+(\.\d+)?$/.test(x)).join(' · ').slice(0, 100)});
     }
   }
+  // v0.2.2: A1 = SUM(kolom A semua tab) + SUM(B1 tiap tab). B1 = SUMIFS(F5:F; E5:E; ""; F5:F; ">"&0) = NOMINAL baris tanpa USER ID (> 0) dibalikin ke coin.
+  const rA1 = (wb.rumus['COIN HISTORY'] || {}).A1 || '';
+  const tabB1 = [...new Set([...String(rA1).matchAll(/(?:(?:'([^']+)'|([A-Za-z][\w ]*?))!)?\$?B\$?1(?![\d:])/g)].map(m => (m[1] || m[2] || 'COIN HISTORY').trim().toUpperCase()))].filter(n => T[n]);
+  let b1Tanpa = 0;
+  for(const n of tabB1){
+    const R = T[n], fx = String((wb.rumus[n] || {}).B1 || ''), mm = fx.match(/SUMIFS\(\s*\$?([A-Z]+)\$?(\d+):\$?[A-Z]+\$?\d*\s*[;,]\s*\$?([A-Z]+)/i);
+    const cN = mm ? kolIdx(mm[1]) : 5, cE = mm ? kolIdx(mm[3]) : 4, r1 = mm ? +mm[2] - 1 : 4;
+    const K = kolom(R[3]);
+    for(let i = r1; i < R.length; i++){
+      const r = R[i]; if(!r) continue; const v = Math.round(bkAngka(r[cN])); if(!(v > 0) || String(r[cE] == null ? '' : r[cE]).trim()) continue;
+      const dt = bkTgl(r[K.cD]); if(!dt){ b1Tanpa += v; continue; }
+      tambah(dt, v); if(dt !== tgl) continue;
+      rows.push({tab: n, row: i + 1, tgl: dt, user: '', jam: K.cT >= 0 ? jamDari(r[K.cT]) : '', cs: K.cC >= 0 ? String(r[K.cC] || '').trim() : '',
+        kunci: 'NOMINAL tanpa ID (B1)', jenis: 'b1', nominal: v, coin: v});
+    }
+  }
   // coin buku per tanggal = rumus A3 (coin awal + UP / CUT − kolom bank) dipotong s/d tanggal itu
   const pre = String(rA3).replace(/^=/, '').split('-')[0];
   const sel = ref => { const m = ref.match(/^([A-Z]+)(\d+)$/); return m ? bkAngka((coin[+m[2]-1] || [])[kolIdx(m[1])]) : 0; };
   const refs = [...pre.replace(/\$/g, '').matchAll(/(^|[^A-Z0-9:!'])([A-Z]{1,3}\d+)(?![\d:(])/g)].map(m => m[2]).filter(x => x !== 'A1');
-  const awalList = refs.length ? refs : ['E1'], awal = awalList.reduce((s, x) => s + sel(x), 0);
+  const awalList = refs.length ? refs : ['E1'], awal = awalList.reduce((s, x) => s + sel(x), 0) + b1Tanpa;
   const topup = awalList.flatMap(x => bkTopUp(((wb.note || {})['COIN HISTORY'] || {})[x], tgl));
   const awalDi = z => awal - topup.reduce((s, t) => t.tgl > z ? s + t.amt : s, 0);
   const sd = z => Object.keys(per).reduce((s, d) => d <= z ? s + per[d] : s, 0);
   const a3 = String((coin[2] || [])[0] ?? '').trim() === '' ? null : bkAngka((coin[2] || [])[0]);
-  return {rows, awalRef: awalList.join(' + '), topup, topupHari: topup.filter(t => t.tgl === tgl).reduce((s, t) => s + t.amt, 0),
+  return {rows, awalRef: awalList.join(' + ') + (tabB1.length ? ' + B1 (' + tabB1.length + ' tab)' : ''), topup, topupHari: topup.filter(t => t.tgl === tgl).reduce((s, t) => s + t.amt, 0),
     akhir: awalDi(tgl) + sd(tgl), kmrn: awalDi(geser(tgl, -1)) + sd(geser(tgl, -1)), a3, a3Hitung: awal + sd('9999-12-31'), tab: semua};
 }
 
@@ -499,8 +518,10 @@ async function bukuVsBO(r, K){
   // buku: kolom PG (nama kolom = nama PG / QRISHOKI / AUTOWD), atau kolom WD yang isinya cuma beberapa baris gede (1 baris total PG)
   const perK = {}; K.rows.filter(y => y.jenis === 'wd').forEach(y => (perK[y.kunci] || (perK[y.kunci] = [])).push(y));
   const lump = new Set(Object.keys(perK).filter(k => perK[k].length <= 5 && perK[k].reduce((s, y) => s - y.nominal, 0) / perK[k].length > 20e6));
-  K.rows.forEach(y => { if(y.kat || /up|cut/.test(y.jenis)) return; const p = pgBuku(y.kunci) || (y.jenis === 'wd' && lump.has(y.kunci) ? 'QRISHOKI' : '');
+  K.rows.forEach(y => { if(y.kat || /up|cut|b1/.test(y.jenis)) return; const p = pgBuku(y.kunci) || (y.jenis === 'wd' && lump.has(y.kunci) ? 'QRISHOKI' : '');
     if(p) y.kat = 'pg:' + p + (y.jenis === 'wd' ? ':wd' : ':dep'); });
+  const perBaris = new Map(); K.rows.forEach(y => { if(!/up|cut|b1/.test(y.jenis)) { const k = y.tab + '|' + y.row; if(!perBaris.has(k)) perBaris.set(k, y); } });
+  K.rows.forEach(y => { if(y.jenis === 'b1'){ const z = perBaris.get(y.tab + '|' + y.row); if(z){ y.kat = z.kat; y.kunci = z.kunci + ' · NOMINAL (B1)'; } } });
   const pgKat = [...new Set([...BO, ...K.rows].map(x => x.kat).filter(k => /^pg:/.test(k || '')))].sort((a, b) => (b.includes('QRISHOKI') - a.includes('QRISHOKI')) || a.localeCompare(b));
   const total = (kat, judul) => { const bk = K.rows.filter(y => y.kat === kat), bo = BO.filter(b => b.kat === kat);
     const o = {kat, judul, buku: bk.reduce((s, y) => s + y.coin, 0), bo: bo.reduce((s, b) => s + b.coin, 0), nBuku: bk.length, nBO: bo.length,
@@ -549,7 +570,7 @@ document.head.appendChild(css);
 const btn = document.createElement('button'); btn.id = 'clvb-btn'; btn.textContent = '🪙 Coin Log vs BO';
 const pn = document.createElement('div'); pn.id = 'clvb';
 pn.innerHTML = `<button class="x" type="button" id="clvb-x">×</button>
-  <h3>📒 Buku vs BO · 🪙 Coin Log <small>v0.2.1</small></h3>
+  <h3>📒 Buku vs BO · 🪙 Coin Log <small>v0.2.2</small></h3>
   <small>Coin Log <b>D 01:00:00 – D+1 00:59:59</b> vs BO Transaction New Record <b>Confirm</b>, jam confirm <b>D 00:00 – 23:59</b> WIB.
   Arah harus kebalik: <b>BO Credit = Coin Log Debit</b>, <b>BO Debit = Coin Log Credit</b>.</small>
   <div class="bar"><button type="button" id="clvb-prev">◀</button><input type="date" id="clvb-tgl"><button type="button" id="clvb-next">▶</button>
