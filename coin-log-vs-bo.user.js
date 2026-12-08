@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Coin Log vs BO (per TID)
 // @namespace    http://tampermonkey.net/
-// @version      0.2.0
+// @version      0.2.1
 // @description  Script terpisah (sementara) dari WD Auto Manager. Coin Log (BO Credit Logs, 1 hari = D 01:00:00 – D+1 00:59:59) dicocokin ke BO Transaction New Record (Confirm, confirm D 00:00 – 23:59 WIB) per TID. Arah harus KEBALIK: BO Credit = Coin Log Debit, BO Debit = Coin Log Credit.
 // @author       You
 // @include      *instant_transaction*
@@ -34,6 +34,8 @@
  * v0.2.0: + BUKU. Coin buku s/d tgl (rumus A3) vs saldo akhir Coin Log -> target 0. Buku vs BO (BO = confirm tgl ini, sama kayak Coin Log):
  *   QRISHOKI Deposit / Withdraw, Promotion, Rebate, Reff = total aja · sisanya per USER ID (kayak PAGE CARI SELISIH).
  *   Semua selisih dijumlah = selisih baru coin hari ini.
+ * v0.2.1: SEMUA payment gateway (QRISHOKI, WD QRISHOKI, NETZPAY, ABCFASTPY, ZENPAY88, OASISPAY, …) total per PG, nggak per ID.
+ *   Adjustment, WD manual / Quick Withdraw, deposit bank = per USER ID. ID angka disamain (90,726 = 090726 = 90726).
  * Saldo: Credit = coin agent naik. Saldo akhir − awal ≠ total trx (Credit − Debit) -> sisanya top up / mutasi di luar trx ber-TID.
  */
 (() => {
@@ -115,6 +117,7 @@ async function formBO(){
   if(!f) throw new Error('form Transaction New Record nggak ketemu');
   const opsi = n => [...((f.querySelector(`[name="${n}"]`) || {}).options || [])];
   const confirm = opsi('status').find(o => /^confirm/i.test(o.text.trim()));
+  const pgNama = opsi('fund_methods[]').filter(o => /^pg_/i.test(o.value)).map(o => o.text.trim().replace(/^all\s+/i, '').toUpperCase());
   const stAll = opsi('status').find(o => /^all$/i.test(o.text.trim()) || o.value === 'all');
   const fmAll = opsi('fund_methods[]').find(o => /^all$/i.test(o.text.trim()) || o.value === 'all');
   const kolCari = f.querySelector('[name="form_option"]') ? 'form_option' : f.querySelector('[name="search_criteria"]') ? 'search_criteria' : '';
@@ -126,7 +129,7 @@ async function formBO(){
     if(/^(submit|button|file|checkbox|radio)$/i.test(el.type || '')) return;   // Show Promotion / Subsidi = OFF
     pairs.push([el.name, el.tagName === 'SELECT' ? (([...el.options].find(o => o.selected) || el.options[0] || {}).value || '') : (el.value || '')]);
   });
-  return (formCache = {pairs, confirm: confirm.value, stAll: stAll ? stAll.value : '', fmAll: fmAll ? fmAll.value : 'all', kolCari, optTid: optTid ? optTid.value : ''});
+  return (formCache = {pairs, confirm: confirm.value, pgNama, stAll: stAll ? stAll.value : '', fmAll: fmAll ? fmAll.value : 'all', kolCari, optTid: optTid ? optTid.value : ''});
 }
 // parser baris (UG & GIGA): [Debit, Credit] dari .amount_font, jam pertama = Transaction Date, jam terakhir = confirm
 const tidDari = seg => ((seg.match(/form\/[^"']*["'][^>]*>\s*([A-Za-z0-9]{5,})\s*<\/a>/) || seg.match(/>\s*(\d{5,})\s*<\/a>/) || [])[1] || '');
@@ -146,7 +149,15 @@ function bacaBO(s){
     const user = um ? (um[1].replace(/<[^>]+>/g, ' ').trim().split(/\s+/).filter(w => !/^new$/i.test(w)).pop() || '') : '';
     const jam = seg.match(/\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/g) || [];
     const st = (seg.replace(/<[^>]+>/g, ' ').match(/\b(Confirmed|Confirm|In Progress|Rejected|Reject|Cancelled|Cancel)\b/i) || ['', ''])[1];
-    out.push({tid, k: kTid(tid), user, debit: a[0], credit: a[1], fm: fmDari(seg), trxT: jam[0] || '', conf: jam[jam.length - 1] || '', status: st, qh: /qrishoki/i.test(seg.replace(/<[^>]+>/g, ' '))});
+    const fm = fmDari(seg), tx = seg.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+    // v0.2.1 payment gateway: WD "Payment Gateway -- QRISHOKI" · deposit fm "Payment Gateway" + Bank Details "NETZPAY / QRIS" · deposit QRISHOKI fm "Bank" + "Admin Deposit Transfer - QRISHOKI / QRISHOKI"
+    let pg = '';
+    if(!/adjust/i.test(fm)){
+      const m1 = tx.match(/Payment Gateway\s*-+\s*([A-Za-z0-9]+)/i), m2 = tx.match(/Admin Deposit Transfer\s*-\s*([A-Za-z0-9]+)/i);
+      if(m1) pg = m1[1]; else if(m2) pg = m2[1];
+      else if(/payment gateway/i.test(fm)){ const c = seg.split(/<td\b/).slice(1).map(x => x.slice(x.indexOf('>') + 1).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()); const i = c.findIndex(x => /^payment gateway$/i.test(x)); pg = ((c[i + 1] || '').match(/^([A-Za-z0-9]+)/) || [])[1] || 'PG'; }
+    }
+    out.push({tid, k: kTid(tid), user, debit: a[0], credit: a[1], fm, trxT: jam[0] || '', conf: jam[jam.length - 1] || '', status: st, pg: pg.toUpperCase()});
   }
   return out;
 }
@@ -469,27 +480,33 @@ function bacaBuku(wb, tgl){
 //   sisanya                 : per USER ID (kayak PAGE CARI SELISIH) — efek coin buku vs BO, yang nggak 0 ditampilin
 // Selisih per baris = coin buku − coin BO (+ = buku kelebihan coin). Semua dijumlah = selisih baru coin hari ini.
 const QH_BK = k => /QRISHOKI|QRIS HOKI|^QH\b|AUTO ?WD|WD QH/i.test(k);
-function bukuVsBO(r, K, cl){
-  const C = r.C, low = v => String(v || '').trim().toLowerCase();
+async function bukuVsBO(r, K){
+  const C = r.C, low = v => { let x = String(v == null ? '' : v).trim().toLowerCase(); if(/^\d[\d.,\s]*$/.test(x)) x = x.replace(/[.,\s]/g, '').replace(/^0+/, ''); return x; };
   const tipeLog = b => (C.get(b.k) || []).map(x => x.tipe + ' ' + x.by).join(' ');
+  // nama PG: dari filter Fund Method BO (ALL NETZPAY, ALL QRISHOKI, …) + yang kebaca di baris BO
+  let F = {pgNama: []}; try{ F = await formBO(); }catch(e){}
+  const PG = new Set([...F.pgNama, ...[...r.B.values()].map(b => b.pg).filter(x => x && x !== 'PG'), 'QRISHOKI'].map(bkKunci));
+  const pgBuku = k => { const x = bkKunci(k).replace(/[\s-]/g, ''); return QH_BK(k) ? 'QRISHOKI' : [...PG].find(p => { const q = p.replace(/[\s-]/g, ''); return x === q || (x.length >= 4 && q.startsWith(x)) || (q.length >= 4 && x.startsWith(q)); }) || ''; };
   const katBO = b => { const t = tipeLog(b), f = b.fm || '';
     if(/adjust/i.test(t + ' ' + f)) return '';
     if(/cashrebate|rebate/i.test(t) || (!t && /rebate/i.test(f))) return 'rebate';
     if(/refcomm|referral/i.test(t) || (!t && /refcomm|referral|reff\b/i.test(f))) return 'reff';
     if(/promotion|turnover reached|reach to/i.test(t) || (!t && /promo|bonus/i.test(f))) return 'promo';
-    if(b.qh || /qrishoki/i.test(t)) return b.credit ? 'qhDep' : 'qhWd';
+    if(b.pg || /qrishoki/i.test(t)) return 'pg:' + (b.pg && b.pg !== 'PG' ? bkKunci(b.pg) : /qrishoki/i.test(t) ? 'QRISHOKI' : 'PG') + (b.credit ? ':dep' : ':wd');
     return ''; };
   const efBO = b => b.debit - b.credit;
   const BO = [...r.B.values()].map(b => Object.assign({kat: katBO(b), coin: efBO(b)}, b));
-  // buku: QRISHOKI = kolom yang kuncinya QRISHOKI / AUTOWD, atau kolom WD yang isinya cuma beberapa baris gede (1 baris total PG)
+  // buku: kolom PG (nama kolom = nama PG / QRISHOKI / AUTOWD), atau kolom WD yang isinya cuma beberapa baris gede (1 baris total PG)
   const perK = {}; K.rows.filter(y => y.jenis === 'wd').forEach(y => (perK[y.kunci] || (perK[y.kunci] = [])).push(y));
   const lump = new Set(Object.keys(perK).filter(k => perK[k].length <= 5 && perK[k].reduce((s, y) => s - y.nominal, 0) / perK[k].length > 20e6));
-  K.rows.forEach(y => { if(y.kat) return; if(y.jenis === 'dep' || y.jenis === 'luar') y.kat = QH_BK(y.kunci) ? 'qhDep' : ''; else if(y.jenis === 'wd') y.kat = QH_BK(y.kunci) || lump.has(y.kunci) ? 'qhWd' : ''; });
+  K.rows.forEach(y => { if(y.kat || /up|cut/.test(y.jenis)) return; const p = pgBuku(y.kunci) || (y.jenis === 'wd' && lump.has(y.kunci) ? 'QRISHOKI' : '');
+    if(p) y.kat = 'pg:' + p + (y.jenis === 'wd' ? ':wd' : ':dep'); });
+  const pgKat = [...new Set([...BO, ...K.rows].map(x => x.kat).filter(k => /^pg:/.test(k || '')))].sort((a, b) => (b.includes('QRISHOKI') - a.includes('QRISHOKI')) || a.localeCompare(b));
   const total = (kat, judul) => { const bk = K.rows.filter(y => y.kat === kat), bo = BO.filter(b => b.kat === kat);
     const o = {kat, judul, buku: bk.reduce((s, y) => s + y.coin, 0), bo: bo.reduce((s, b) => s + b.coin, 0), nBuku: bk.length, nBO: bo.length,
       kol: [...new Set(bk.map(y => y.kunci + ' (' + y.tab + ')'))].join(', ')};
     o.selisih = o.buku - o.bo; return o; };
-  const tot = [total('qhDep', 'QRISHOKI Deposit'), total('qhWd', 'QRISHOKI Withdraw'), total('promo', 'Promotion'), total('rebate', 'Rebate'), total('reff', 'Reff Comm')];
+  const tot = [...pgKat.map(k => { const [, n, d] = k.split(':'); return total(k, n + (d === 'wd' ? ' Withdraw' : ' Deposit')); }), total('promo', 'Promotion'), total('rebate', 'Rebate'), total('reff', 'Reff Comm')];
   // per USER ID
   const U = new Map(), u = id => { const k = low(id) || '(tanpa ID)'; return U.get(k) || U.set(k, {user: id || '(tanpa ID)', buku: [], bo: [], sBuku: 0, sBO: 0}).get(k); };
   K.rows.filter(y => !y.kat).forEach(y => { const x = u(y.user); x.buku.push(y); x.sBuku += y.coin; });
@@ -532,7 +549,7 @@ document.head.appendChild(css);
 const btn = document.createElement('button'); btn.id = 'clvb-btn'; btn.textContent = '🪙 Coin Log vs BO';
 const pn = document.createElement('div'); pn.id = 'clvb';
 pn.innerHTML = `<button class="x" type="button" id="clvb-x">×</button>
-  <h3>📒 Buku vs BO · 🪙 Coin Log <small>v0.2.0</small></h3>
+  <h3>📒 Buku vs BO · 🪙 Coin Log <small>v0.2.1</small></h3>
   <small>Coin Log <b>D 01:00:00 – D+1 00:59:59</b> vs BO Transaction New Record <b>Confirm</b>, jam confirm <b>D 00:00 – 23:59</b> WIB.
   Arah harus kebalik: <b>BO Credit = Coin Log Debit</b>, <b>BO Debit = Coin Log Credit</b>.</small>
   <div class="bar"><button type="button" id="clvb-prev">◀</button><input type="date" id="clvb-tgl"><button type="button" id="clvb-next">▶</button>
@@ -593,7 +610,7 @@ async function jalan(){
     const wb = await pBuku;
     if(!aktif()) return;
     if(wb instanceof Error) HB = {err: wb.message};
-    else if(wb){ try{ HB = bukuVsBO(r, bacaBuku(wb, tgl), cl); }catch(e){ HB = {err: e.message}; } }
+    else if(wb){ try{ HB = await bukuVsBO(r, bacaBuku(wb, tgl)); }catch(e){ HB = {err: e.message}; } }
     else HB = {err: 'Link buku belum diisi — paste link Google Sheet buku di atas, klik Simpan, lalu Cek lagi.'};
     r.detik = ((Date.now() - t0) / 1000).toFixed(1);
     H = r; renderBuku(); tab = (r.arah.length + r.beda.length + r.logSaja.length + r.boSaja.length) ? 'masalah' : 'cocok';
@@ -661,7 +678,7 @@ hasilEl.addEventListener('click', e => {
 });
 
 // ---------- 7. TAMPILAN BUKU ----------
-const NOM = {qhDep: -1, qhWd: 1, promo: -1, rebate: -1, reff: -1};   // efek coin -> nominal (deposit / promo = coin keluar)
+const NOM = {promo: -1, rebate: -1, reff: -1};   // efek coin -> nominal (deposit / promo = coin keluar)
 const boNom = b => b.credit ? 'Cr ' + rp(b.credit) : 'Dr ' + rp(b.debit);
 function renderBuku(){
   const B = HB; if(!B){ bukuEl.innerHTML = ''; return; }
@@ -674,7 +691,7 @@ function renderBuku(){
     ['Top up buku vs saldo Coin Log di luar trx', c.topup],
     ['Coin Log tanpa pasangan BO', c.logLain],
     ['Lain-lain / pembulatan', c.sisa]].filter(x => Math.abs(x[1]) > TOL);
-  const kartuTot = o => { const k = NOM[o.kat], bk = o.buku * k, bo = o.bo * k;
+  const kartuTot = o => { const k = NOM[o.kat] || (/:wd$/.test(o.kat) ? 1 : -1), bk = o.buku * k, bo = o.bo * k;
     return `<div class="c"><small>${esc(o.judul)}</small><b class="${Math.abs(o.selisih) <= TOL ? 'ok' : 'bad'}">${Math.abs(o.selisih) <= TOL ? 'PAS' : sgn(bk - bo)}</b>
       <small>buku ${rp(bk)} · BO ${rp(bo)}${o.kol ? '<br>' + esc(o.kol) : ''}</small></div>`; };
   const L = B.user, MX = 300;
@@ -695,7 +712,7 @@ function renderBuku(){
         ${rek.length ? rek.map(x => ln(x[0], sgn(x[1]), 'bad')).join('') : '<b class="ok" style="font-size:13px">nggak ada ✓</b>'}</div>
       ${B.tot.filter(o => o.nBuku || o.nBO).map(kartuTot).join('')}
     </div>
-    <div class="bar"><b>🔎 Cari selisih per USER ID</b> <small>(${L.length} ID · selisih ${sgn(B.sUser)} · selain QRISHOKI / promo / rebate / reff)</small><span style="flex:1"></span>
+    <div class="bar"><b>🔎 Cari selisih per USER ID</b> <small>(${L.length} ID · selisih ${sgn(B.sUser)} · semua selain payment gateway (QRISHOKI, WD QRISHOKI, NETZPAY, …) & promo / rebate / reff · adjustment ikut)</small><span style="flex:1"></span>
       <button type="button" id="clvb-bk-copy">⧉ Salin</button><button type="button" id="clvb-bk-xlsx">⬇ Excel</button></div>
     ${L.length ? `<table><thead><tr><th colspan="2" style="text-align:center">BO (confirm ${esc(tgl.slice(5))})</th><th>USER ID</th><th class="n">Selisih</th><th colspan="6" style="text-align:center">BUKU ${esc(tgl.slice(5))}</th><th></th></tr>
       <tr><th>Username</th><th class="n">Nominal</th><th></th><th class="n">Buku − BO</th><th class="n">UP / CUT</th><th>Date</th><th>Time</th><th>CS</th><th>User ID</th><th class="n">Nominal</th><th>Ket</th></tr></thead>
