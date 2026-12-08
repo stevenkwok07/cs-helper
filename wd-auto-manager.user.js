@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.88.2
+// @version      2.88.3
 // @description  Dashboard auto confirm / reject WD per gateway (jenis bank / e-wallet dibaca dari BO per web) & nominal + Refund Bridge (mode Tab qrishoki: tab mati / ketiduran -> otomatis ambil langsung pakai login qrishoki Chrome ini) + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + NEW MEMBER (WD pertama / "First Time" di BO) bisa ON / OFF: OFF = nggak di-auto confirm / auto reject, dibiarkan pending + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal) + Balance Mutation Report qrishoki (Settlement hari ini, Gross / Nett bisa di-copy) + Selisih Deposit (qrishoki Success per paid date vs BO Transaction New Record Credit Confirm, keluarin ID + nominal + TID yang selisih) + Selisih Withdraw (qrishoki Withdraw Report Success, Total Amount vs BO Debit Confirm yang diproses Payment Gateway) + Cek Buku BO UG & GIGA (COIN buku per tanggal = rumus COIN HISTORY!A3 s/d tanggal itu vs saldo akhir Coin Log 01:00:00 – 00:59:59 besoknya, cek utama + Google Sheet semua tab & semua baris (kecuali tab di-lock) vs BO Transaction Summary per fund method + Withdraw (WD yang di-confirm lalu di-adjust balik nggak dihitung selisih) + Promotion + Rebate, Credit Log ber-ID vs UP / CUT CREDIT, cek ID + nominal kalau nggak pas) + Coin Log (BO Credit Logs per hari 01:00:00 – 00:59:59 besoknya, download Excel + salin saldo akhir). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO + Sesi qrishoki tempel (qrishoki login di profile Chrome lain, tanpa bridge) + Login qrishoki khusus menu Settlement per web (ikut Refund / Chrome ini / Profile lain)
 // @author       You
 // @include      *instant_transaction*
@@ -5710,9 +5710,15 @@ function bkCoinBuku(coin, rA3, semua, tgl, note){
   const tglList = Object.keys(semua).filter(d => semua[d].A || semua[d].bank).sort();
   const sd = z => tglList.reduce((s, d) => d <= z ? s + semua[d].A - semua[d].bank : s, 0);
   const h = semua[tgl] || {A:0, bank:0};
+  const a3 = String((coin[2] || [])[0] ?? '').trim() === '' ? null : bkAngka((coin[2] || [])[0]), a3Hitung = awal + sd('9999-12-31');
+  // v2.88.3: buku pakai baris "Gross Coin" (A tanpa tanggal = −saldo Coin Log) -> A3 sheet = coin buku − Coin Log.
+  // Coin buku SEMUA baris = A3 − Gross (angka sheet, persis rumus A3), terus baris sesudah tgl dibuang pakai hitungan per tanggal script.
+  // Beda hitungan script vs sheet (baris tanpa tanggal, UP / CUT tab lain, dll) = koreksi, dipasang ke coin s/d tgl.
+  const gross = coin.reduce((t, r, i) => i >= 4 && r && !bkTgl(r[1]) && /gross/i.test(r.map(x => String(x == null ? '' : x)).join(' ')) ? t + bkAngka(r[0]) : t, 0);
+  const kor = gross && a3 != null ? Math.round(a3 - gross - a3Hitung) : 0;
   return {awal, awalRef, topup, awalTgl:awalDi(tgl), topupHari:topup.reduce((s, t) => t.tgl === tgl ? s + t.amt : s, 0),
-    akhir:awalDi(tgl) + sd(tgl), kmrn:awalDi(stGeser(tgl, -1)) + sd(stGeser(tgl, -1)), gerak:h.A - h.bank,
-    a3:String((coin[2] || [])[0] ?? '').trim() === '' ? null : bkAngka((coin[2] || [])[0]), a3Hitung:awal + sd('9999-12-31'), mulai:tglList[0] || '', sampai:tglList[tglList.length - 1] || ''};
+    akhir:awalDi(tgl) + sd(tgl) + kor, kmrn:awalDi(stGeser(tgl, -1)) + sd(stGeser(tgl, -1)) + kor, gerak:h.A - h.bank,
+    a3, a3Hitung, gross, kor, mulai:tglList[0] || '', sampai:tglList[tglList.length - 1] || ''};
 }
 // BO Transaction Summary (Confirm) -> {fm:[{label,kunci,n,dep,wd}], tot:{dep,wd,adjDep,adjWd,promo,cancel,rebate}}
 // v2.77.0: BO UG -> /transaction_summary (POST /transaction_summary_ajax), kolom & baris Total (di <tfoot>) sama kayak GIGA
@@ -6250,7 +6256,8 @@ function bkRender(){
         if(S.length) info.push(`ℹ Baris buku tanggal <b>sesudah ${slEsc(r.tgl)}</b> (ikut dihitung A3 di sheet, nggak dihitung coin s/d ${slEsc(r.tgl)}): efek coin <b>${sgn(net)}</b> — `
           + S.slice(0, 15).map(x => slEsc(x.tab) + ' baris ' + x.row + ' ' + slEsc(x.dt.slice(5)) + (x.user ? ' ' + slEsc(x.user) : '') + ' ' + sgn(x.coin) + (x.A ? ' (UP/CUT)' : '')).join(' · ') + (S.length > 15 ? ' · …' : '')
           + ` → coin A3 sheet = coin s/d ${slEsc(r.tgl)} ${sgn(net)}.`); }
-      if(k.a3 != null && Math.abs(k.a3 - k.a3Hitung) > BK_TOL) info.push(`ℹ A3 buku ${clRp(k.a3)} ≠ hitungan script ${clRp(k.a3Hitung)} — rumus A3 di buku nggak nyakup semua baris / tab (script baca semua), atau ada baris tanpa tanggal.`);
+      if(k.gross) info.push(`ℹ Coin buku ikut A3 sheet: A3 ${clRp(k.a3)} − Gross Coin ${clRp(k.gross)} = coin buku semua baris ${clRp(k.a3 - k.gross)}` + (k.kor ? ` (hitungan script per baris beda ${sgn(-k.kor)}, dipakai angka sheet)` : '') + '.');
+      else if(k.a3 != null && Math.abs(k.a3 - k.a3Hitung) > BK_TOL) info.push(`ℹ A3 buku ${clRp(k.a3)} ≠ hitungan script ${clRp(k.a3Hitung)} — rumus A3 di buku nggak nyakup semua baris / tab (script baca semua), atau ada baris tanpa tanggal.`);
       html += kartu('🪙 COIN Buku vs Coin Log', subCb,
         [['Coin buku akhir ' + slEsc(r.tgl.slice(5)), clRp(k.akhir)], ['Coin Log saldo akhir', `${clRp(cb.log.akhir)} <small style="color:#9a96c0">(${slEsc(cb.log.tAkhir.slice(5))})</small>`],
          ['Selisih (Buku − Coin Log)', sgn(Math.round(cb.selisih)), 1], ['Selisih awal hari (kemarin)', sgn(Math.round(cb.selisihAwal)), 1], ['Selisih baru tanggal ini', sgn(Math.round(cb.baru)), 1],
@@ -6580,7 +6587,11 @@ function bkRingkas(r, kartuBank){
     else if(cb.err) isi = `<small style="color:#f87171">⚠ ${slEsc(cb.err)}</small>`;
     else if(!cb.log) isi = '<div class="hint">Coin Log nggak ada transaksi di periode ini</div>';
     else isi = `<div class="ln"><span>Coin buku ${slEsc(r.tgl.slice(5))}</span><b>${clRp(cb.buku.akhir)}</b></div><div class="ln"><span>Coin Log saldo akhir (${slEsc(clAkhir(r.tgl).slice(5))})</span><b>${clRp(cb.log.akhir)}</b></div><div class="ln kc"><span>Selisih (Buku − Coin Log)</span><b>${sgn(cb.selisih)}</b></div>`
-      + `<div style="margin-top:6px">${okB(cb.pas, cb.pas ? 'COIN PAS' : 'COIN NGGAK PAS')}</div>` + (cb.jalan ? hint('⚠ Periode Coin Log belum selesai — angka masih berjalan.') : '');
+      + `<div style="margin-top:6px">${okB(cb.pas, cb.pas ? 'COIN PAS' : 'COIN NGGAK PAS')}</div>` + (cb.jalan ? hint('⚠ Periode Coin Log belum selesai — angka masih berjalan.') : '')
+      + (() => { const k = cb.buku; if(!k || !k.gross) return '';
+        const S = (r.sesudah || []).filter(x => x.coin), net = Math.round(S.reduce((t, x) => t + x.coin, 0)), tu = Math.round(k.awal - k.awalTgl), lain = Math.round(k.a3 - cb.selisih - net - tu);
+        return hint(`📒 A3 sheet ${clRp(k.a3)} = selisih ${slEsc(r.tgl.slice(5))} ${sgn(cb.selisih)}` + (tu ? ` + top up sesudah ${slEsc(r.tgl.slice(5))} ${sgn(tu)}` : '') + (net ? ` + baris tanggal sesudah ${slEsc(r.tgl.slice(5))} ${sgn(net)}` : '') + (Math.abs(lain) > BK_TOL ? ` + beda Gross Coin vs Coin Log ${sgn(lain)}` : '')
+          + (S.length ? '<br><small style="color:#9a96c0">Baris sesudah: ' + S.slice(0, 12).map(x => slEsc(x.tab) + ' baris ' + x.row + ' ' + slEsc(x.dt.slice(5)) + (x.user ? ' ' + slEsc(x.user) : '') + ' ' + sgn(x.coin)).join(' · ') + (S.length > 12 ? ' · … (' + S.length + ' baris)' : '') + '</small>' : '')); })();
     html += sek('🪙 Coin buku vs Coin Log', isi); }
   return `<div class="st-grid">${html}</div>`;
 }
