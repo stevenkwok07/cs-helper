@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Coin Log vs BO (per TID)
 // @namespace    http://tampermonkey.net/
-// @version      0.2.7
+// @version      0.2.8
 // @description  Script terpisah (sementara) dari WD Auto Manager. Coin Log (BO Credit Logs, 1 hari = D 01:00:00 – D+1 00:59:59) dicocokin ke BO Transaction New Record (Confirm, confirm D 00:00 – 23:59 WIB) per TID. Arah harus KEBALIK: BO Credit = Coin Log Debit, BO Debit = Coin Log Credit.
 // @author       You
 // @include      *instant_transaction*
@@ -42,6 +42,7 @@
  * v0.2.5: UP / CUT dengan CS "QH" masuk total QRISHOKI (WITHDRAW = WD, lainnya = deposit), nggak per ID.
  * v0.2.6: Adjustment BO notes QRISHOKI / QH -> total QRISHOKI. Dalam 1 ID baris BO & buku yang sama = pas (redup), yang selisih di atas.
  * v0.2.7: checkbox form BO ikut bawaan (GIGA Show Promotion dicentang -> promotion BO kebaca).
+ * v0.2.8: GIGA Fund Method "ALL" nggak termasuk Promotion -> semua pilihan Fund Method dicentang satu-satu.
  * Saldo: Credit = coin agent naik. Saldo akhir − awal ≠ total trx (Credit − Debit) -> sisanya top up / mutasi di luar trx ber-TID.
  */
 (() => {
@@ -125,6 +126,8 @@ async function formBO(){
   const confirm = opsi('status').find(o => /^confirm/i.test(o.text.trim()));
   const pgNama = opsi('fund_methods[]').filter(o => /^pg_/i.test(o.value)).map(o => o.text.trim().replace(/^all\s+/i, '').toUpperCase());
   const stAll = opsi('status').find(o => /^all$/i.test(o.text.trim()) || o.value === 'all');
+  // v0.2.8: GIGA "ALL" nggak termasuk Promotion -> centang semua pilihan Fund Method satu-satu. UG tetap "all" (udah lengkap).
+  const fmSemua = opsi('fund_methods[]').map(o => o.value).filter(v => v && !/^all$/i.test(v));
   const fmAll = opsi('fund_methods[]').find(o => /^all$/i.test(o.text.trim()) || o.value === 'all');
   const kolCari = f.querySelector('[name="form_option"]') ? 'form_option' : f.querySelector('[name="search_criteria"]') ? 'search_criteria' : '';
   const optTid = kolCari ? opsi(kolCari).find(o => /transaction\s*id/i.test(o.text)) : null;
@@ -138,7 +141,7 @@ async function formBO(){
     if(/^(submit|button|file)$/i.test(el.type || '')) return;
     pairs.push([el.name, el.tagName === 'SELECT' ? (([...el.options].find(o => o.selected) || el.options[0] || {}).value || '') : (el.value || '')]);
   });
-  return (formCache = {pairs, confirm: confirm.value, pgNama, stAll: stAll ? stAll.value : '', fmAll: fmAll ? fmAll.value : 'all', kolCari, optTid: optTid ? optTid.value : '', optUser: optUser ? optUser.value : ''});
+  return (formCache = {pairs, confirm: confirm.value, pgNama, stAll: stAll ? stAll.value : '', fmAll: fmAll ? fmAll.value : 'all', fmList: GIGA && fmSemua.length ? fmSemua : [fmAll ? fmAll.value : 'all'], kolCari, optTid: optTid ? optTid.value : '', optUser: optUser ? optUser.value : ''});
 }
 // parser baris (UG & GIGA): [Debit, Credit] dari .amount_font, jam pertama = Transaction Date, jam terakhir = confirm
 const tidDari = seg => ((seg.match(/form\/[^"']*["'][^>]*>\s*([A-Za-z0-9]{5,})\s*<\/a>/) || seg.match(/>\s*(\d{5,})\s*<\/a>/) || [])[1] || '');
@@ -177,7 +180,7 @@ function bacaBO(s){
 async function postBO(isi){
   const F = await formBO(), body = new URLSearchParams();
   F.pairs.forEach(([k, v]) => { if(k === '_token') v = csrf() || v; if(k in isi) v = isi[k]; body.append(k, v); });
-  body.append('fund_methods[]', F.fmAll); body.append('promo_data', '');
+  F.fmList.forEach(v => body.append('fund_methods[]', v)); body.append('promo_data', '');
   let e0;
   for(let n = 0; n < 3; n++){
     try{ const r = await fetch(TRX.ajax, {method: 'POST', credentials: 'include', headers: HDR, body: body.toString()}); cekRes(r); return bacaBO(await r.text()); }
@@ -645,7 +648,7 @@ document.head.appendChild(css);
 const btn = document.createElement('button'); btn.id = 'clvb-btn'; btn.textContent = '🪙 Coin Log vs BO';
 const pn = document.createElement('div'); pn.id = 'clvb';
 pn.innerHTML = `<button class="x" type="button" id="clvb-x">×</button>
-  <h3>📒 Buku vs BO · 🪙 Coin Log <small>v0.2.7</small></h3>
+  <h3>📒 Buku vs BO · 🪙 Coin Log <small>v0.2.8</small></h3>
   <small>Coin Log <b>D 01:00:00 – D+1 00:59:59</b> vs BO Transaction New Record <b>Confirm</b>, jam confirm <b>D 00:00 – 23:59</b> WIB.
   Arah harus kebalik: <b>BO Credit = Coin Log Debit</b>, <b>BO Debit = Coin Log Credit</b>.</small>
   <div class="bar"><button type="button" id="clvb-prev">◀</button><input type="date" id="clvb-tgl"><button type="button" id="clvb-next">▶</button>
