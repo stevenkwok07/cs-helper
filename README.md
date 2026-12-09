@@ -52,6 +52,8 @@ Loader (`wd-auto-manager.loader.user.js`) cuma perlu diubah & di-install ulang k
 
 # Coin Log vs BO per TID (script terpisah, sementara)
 
+> **Udah masuk WD Auto Manager v2.89.0:** menu Selisih → **📒 Buku vs BO**. Link buku & akun robot otomatis ikut setelan 📒 Cek Buku. Script terpisah ini boleh di-uninstall (kalau masih ke-install, tampilannya otomatis disembunyiin sama WD Manager).
+
 Dipisah dari WD Auto Manager biar revisinya nggak numpuk. Tombol **🪙 Coin Log vs BO** di kiri bawah halaman Instant Transaction.
 
 **Install:** buka https://raw.githubusercontent.com/stevenkwok07/cs-helper/main/coin-log-vs-bo.user.js lalu klik Install di Tampermonkey. Jalan bareng WD Auto Manager (nggak bentrok).
