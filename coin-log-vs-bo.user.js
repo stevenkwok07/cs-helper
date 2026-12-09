@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Coin Log vs BO (per TID)
 // @namespace    http://tampermonkey.net/
-// @version      0.2.11
+// @version      0.2.12
 // @description  Script terpisah (sementara) dari WD Auto Manager. Coin Log (BO Credit Logs, 1 hari = D 01:00:00 – D+1 00:59:59) dicocokin ke BO Transaction New Record (Confirm, confirm D 00:00 – 23:59 WIB) per TID. Arah harus KEBALIK: BO Credit = Coin Log Debit, BO Debit = Coin Log Credit.
 // @author       You
 // @include      *instant_transaction*
@@ -46,6 +46,7 @@
  * v0.2.9: GIGA payment gateway: WD "(QRISHOKI) Bank / BCA", deposit "Bank / QRISHOKI".
  * v0.2.10: notes adjustment "QHOKI" (mis. PENDING WD QHOKI) juga dianggap QRISHOKI.
  * v0.2.11: Adjustment BO dipasangin dulu per ID ke baris buku kolom PG (ID + nominal sama) -> tampil per ID (= pas); nggak ada pasangan baru ke total QRISHOKI.
+ * v0.2.12: TID Coin Log net 0 (PROMOTION + CANCEL) bukan selisih · BO Cancelled yang cancel-nya di luar periode -> BO ikut Coin Log.
  * Saldo: Credit = coin agent naik. Saldo akhir − awal ≠ total trx (Credit − Debit) -> sisanya top up / mutasi di luar trx ber-TID.
  */
 (() => {
@@ -248,13 +249,14 @@ function cocokin(tgl, cl, bo){
     if(b.conf > wZ){ if(b.trxT.slice(0, 10) === tgl) besok.push(b); continue; }   // confirm sesudah -> Coin Log besok
     B.set(b.k, b);
   }
-  const cocok = [], arah = [], beda = [], logSaja = [], boSaja = [];
+  const cocok = [], arah = [], beda = [], logSaja = [], boSaja = [], nol = [];
   for(const [k, L] of C){
     const b = B.get(k), logNet = L.reduce((t, x) => t + x.kre - x.deb, 0);
     const info = {tid: L[0].tid, tipe: [...new Set(L.map(x => x.tipe))].join(' + '), t: L[0].t, n: L.length,
       logDeb: L.reduce((t, x) => t + x.deb, 0), logKre: L.reduce((t, x) => t + x.kre, 0), logNet};
-    if(!b){ logSaja.push(info); continue; }
+    if(!b){ (Math.abs(logNet) <= TOL ? nol : logSaja).push(info); continue; }   // v0.2.12: net 0 (mis. PROMOTION + PROMOTION CANCEL) = bukan selisih
     const boNet = b.debit - b.credit, y = Object.assign(info, {user: b.user, fm: b.fm, boDeb: b.debit, boKre: b.credit, boNet, conf: b.conf, trxT: b.trxT});
+    if(b.batal) y.ket = 'BO Cancelled — dihitung ikut Coin Log (cancel di periode lain)';
     if(Math.abs(logNet - boNet) <= TOL) (L.length > 1 ? beda : cocok).push(Object.assign(y, L.length > 1 ? {ket: 'TID ' + L.length + '× di Coin Log (net pas)'} : {}));
     else if(Math.abs(logNet + boNet) <= TOL && boNet) arah.push(Object.assign(y, {ket: 'BO ' + (b.credit ? 'Credit' : 'Debit') + ' → Coin Log harusnya ' + (b.credit ? 'Debit' : 'Credit') + ', tapi ' + (y.logKre ? 'Credit' : 'Debit')}));
     else beda.push(Object.assign(y, {ket: (L.length > 1 ? 'TID ' + L.length + '× di Coin Log · ' : '') + 'selisih ' + sgn(logNet - boNet)}));
@@ -262,7 +264,7 @@ function cocokin(tgl, cl, bo){
   for(const [k, b] of B) if(!C.has(k)) boSaja.push(b);
   const sum = (L, f) => L.reduce((t, x) => t + f(x), 0);
   const akhir = cl[0], awal = cl[cl.length - 1];
-  return {tgl, cocok, arah, beda, logSaja, boSaja, besok, lewat, B, C,
+  return {tgl, cocok, arah, beda, logSaja, boSaja, besok, lewat, B, C, nol,
     nLog: cl.length, nLogTid: C.size, nBO: B.size,
     saldoAwal: awal ? awal.bal - awal.kre + awal.deb : 0, saldoAkhir: akhir ? akhir.bal : 0, gerak: sum(cl, x => x.kre - x.deb),
     efLogSaja: sum(logSaja, x => x.logNet), efBoSaja: sum(boSaja, x => x.debit - x.credit), efBeda: sum(beda, x => x.logNet - x.boNet), efArah: sum(arah, x => x.logNet - x.boNet)};
@@ -661,7 +663,7 @@ document.head.appendChild(css);
 const btn = document.createElement('button'); btn.id = 'clvb-btn'; btn.textContent = '🪙 Coin Log vs BO';
 const pn = document.createElement('div'); pn.id = 'clvb';
 pn.innerHTML = `<button class="x" type="button" id="clvb-x">×</button>
-  <h3>📒 Buku vs BO · 🪙 Coin Log <small>v0.2.11</small></h3>
+  <h3>📒 Buku vs BO · 🪙 Coin Log <small>v0.2.12</small></h3>
   <small>Coin Log <b>D 01:00:00 – D+1 00:59:59</b> vs BO Transaction New Record <b>Confirm</b>, jam confirm <b>D 00:00 – 23:59</b> WIB.
   Arah harus kebalik: <b>BO Credit = Coin Log Debit</b>, <b>BO Debit = Coin Log Credit</b>.</small>
   <div class="bar"><button type="button" id="clvb-prev">◀</button><input type="date" id="clvb-tgl"><button type="button" id="clvb-next">▶</button>
@@ -715,6 +717,10 @@ async function jalan(){
       });
       if(!aktif()) return;
       const tambah = [...hasilCari.values()].filter(b => typeof b === 'object' && /^confirm/i.test(b.status));
+      // v0.2.12: BO Cancelled (mis. promo yang cancel-nya lewat periode Coin Log) -> coin tgl ini beneran gerak, BO dianggap ikut Coin Log
+      r.logSaja.forEach(x => { const b = hasilCari.get(kTid(x.tid)); if(!b || typeof b !== 'object' || !/cancel/i.test(b.status) || Math.abs(x.logNet) <= TOL) return;
+        tambah.push(Object.assign({}, b, {debit: x.logNet > 0 ? x.logNet : 0, credit: x.logNet < 0 ? -x.logNet : 0, conf: jamGeser(x.t, -1), batal: true,
+          notes: ((b.notes ? b.notes + ' · ' : '') + 'BO Cancelled, cancel-nya di luar periode Coin Log ini')})); });
       if(tambah.length) r = cocokin(tgl, cl, bo.concat(tambah));
       r.logSaja.forEach(x => { if(hasilCari.has(kTid(x.tid))) x.cari = hasilCari.get(kTid(x.tid)); });
     }
@@ -750,6 +756,7 @@ function baris(){
   if(tab === 'masalah' || tab === 'bo') r.boSaja.forEach(b => p('BO saja', {tid: b.tid, user: b.user, fm: b.fm, boDeb: b.debit, boKre: b.credit, boNet: b.debit - b.credit, conf: b.conf, trxT: b.trxT, ket: 'nggak ada di Coin Log ' + clAwal(r.tgl).slice(5) + ' – ' + clAkhir(r.tgl).slice(5)}));
   if(tab === 'besok') r.besok.forEach(b => p('Confirm besok', {tid: b.tid, user: b.user, fm: b.fm, boDeb: b.debit, boKre: b.credit, boNet: b.debit - b.credit, conf: b.conf, trxT: b.trxT, ket: 'Transaction Date ' + r.tgl + ', confirm ' + b.conf + ' → Coin Log tgl berikutnya'}));
   if(tab === 'cocok') r.cocok.forEach(x => p('Cocok', x));
+  if(tab === 'nol') r.nol.forEach(x => p('Batal / net 0', Object.assign({}, x, {ket: 'Coin Log ' + x.n + ' baris, net 0 (BO nggak Confirm)'})));
   return L;
 }
 function render(){
@@ -770,12 +777,13 @@ function render(){
       ${kartu('log', 'Coin Log saja', r.logSaja.length, r.logSaja.length ? 'warn' : 'ok', r.logSaja.length ? sgn(r.efLogSaja) : '')}
       ${kartu('bo', 'BO saja', r.boSaja.length, r.boSaja.length ? 'warn' : 'ok', r.boSaja.length ? 'efek ' + sgn(r.efBoSaja) : '')}
       ${kartu('besok', 'BO confirm besok (info)', r.besok.length, '', 'trx tgl ini, masuk Coin Log besok')}
+      ${kartu('nol', 'Batal / net 0 (info)', r.nol.length, '', 'mis. PROMOTION + CANCEL, TID sama')}
     </div>
     ${lewat ? `<small>Coin Log tanpa TID (nggak dicocokin): ${lewat}</small>` : ''}
-    <div class="bar"><b>${esc({masalah: 'Semua masalah', cocok: 'Cocok', arah: 'Arah nggak kebalik', beda: 'Nominal beda / dobel', log: 'Coin Log saja', bo: 'BO saja', besok: 'BO confirm besok'}[tab])}</b> <small>(${L.length})</small>
+    <div class="bar"><b>${esc({masalah: 'Semua masalah', nol: 'Batal / net 0', cocok: 'Cocok', arah: 'Arah nggak kebalik', beda: 'Nominal beda / dobel', log: 'Coin Log saja', bo: 'BO saja', besok: 'BO confirm besok'}[tab])}</b> <small>(${L.length})</small>
       <span style="flex:1"></span><button type="button" id="clvb-copy">⧉ Salin tabel</button><button type="button" id="clvb-xlsx">⬇ Excel</button></div>
     ${L.length ? `<table><thead><tr><th>Jenis</th><th>TID</th><th>User</th><th>Coin Log</th><th class="n">CL Debit</th><th class="n">CL Credit</th><th>BO</th><th class="n">BO Debit</th><th class="n">BO Credit</th><th>Keterangan</th></tr></thead><tbody>
-      ${L.slice(0, 1000).map(x => `<tr><td class="${/Cocok/.test(x.jenis) ? 'ok' : /saja|besok/.test(x.jenis) ? 'warn' : 'bad'}">${esc(x.jenis)}</td><td class="m">${esc(x.tid)}</td><td>${esc(x.user || '')}</td>
+      ${L.slice(0, 1000).map(x => `<tr><td class="${/Cocok|Batal/.test(x.jenis) ? 'ok' : /saja|besok/.test(x.jenis) ? 'warn' : 'bad'}">${esc(x.jenis)}</td><td class="m">${esc(x.tid)}</td><td>${esc(x.user || '')}</td>
         <td>${x.t ? esc(x.tipe) + '<br><small>' + esc(x.t) + '</small>' : '-'}</td><td class="n">${x.logDeb ? rp(x.logDeb) : ''}</td><td class="n">${x.logKre ? rp(x.logKre) : ''}</td>
         <td>${x.conf ? esc(x.fm || '') + '<br><small>confirm ' + esc(x.conf) + '</small>' : '-'}</td><td class="n">${x.boDeb ? rp(x.boDeb) : ''}</td><td class="n">${x.boKre ? rp(x.boKre) : ''}</td>
         <td><small>${esc(x.ket || '')}</small></td></tr>`).join('')}
