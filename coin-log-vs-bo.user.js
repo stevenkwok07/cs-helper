@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Coin Log vs BO (per TID)
 // @namespace    http://tampermonkey.net/
-// @version      0.2.8
+// @version      0.2.9
 // @description  Script terpisah (sementara) dari WD Auto Manager. Coin Log (BO Credit Logs, 1 hari = D 01:00:00 – D+1 00:59:59) dicocokin ke BO Transaction New Record (Confirm, confirm D 00:00 – 23:59 WIB) per TID. Arah harus KEBALIK: BO Credit = Coin Log Debit, BO Debit = Coin Log Credit.
 // @author       You
 // @include      *instant_transaction*
@@ -43,6 +43,7 @@
  * v0.2.6: Adjustment BO notes QRISHOKI / QH -> total QRISHOKI. Dalam 1 ID baris BO & buku yang sama = pas (redup), yang selisih di atas.
  * v0.2.7: checkbox form BO ikut bawaan (GIGA Show Promotion dicentang -> promotion BO kebaca).
  * v0.2.8: GIGA Fund Method "ALL" nggak termasuk Promotion -> semua pilihan Fund Method dicentang satu-satu.
+ * v0.2.9: GIGA payment gateway: WD "(QRISHOKI) Bank / BCA", deposit "Bank / QRISHOKI".
  * Saldo: Credit = coin agent naik. Saldo akhir − awal ≠ total trx (Credit − Debit) -> sisanya top up / mutasi di luar trx ber-TID.
  */
 (() => {
@@ -170,7 +171,10 @@ function bacaBO(s){
     let pg = '';
     if(!/adjust/i.test(fm)){
       const m1 = tx.match(/Payment Gateway\s*-+\s*([A-Za-z0-9]+)/i), m2 = tx.match(/Admin Deposit Transfer\s*-\s*([A-Za-z0-9]+)/i);
-      if(m1) pg = m1[1]; else if(m2) pg = m2[1];
+      // GIGA: WD PG "(QRISHOKI) Bank / BCA", deposit PG "Bank / QRISHOKI"
+      const m3 = fm.match(/^\(\s*([A-Za-z0-9]+)\s*\)/), m4 = fm.match(/^(?:bank|e-?wallet)\s*\/\s*([A-Za-z0-9]+)\s*$/i);
+      if(m1) pg = m1[1]; else if(m2) pg = m2[1]; else if(m3) pg = m3[1];
+      else if(m4 && /QRIS|NETZ|OASIS|ZENPAY|ABCFAST|PAY\d*$/i.test(m4[1]) && !/^(SHOPEEPAY|GOPAY|LINKAJA|OVO|DANA)$/i.test(m4[1])) pg = m4[1];
       else if(/payment gateway/i.test(fm)){ const c = seg.split(/<td\b/).slice(1).map(x => x.slice(x.indexOf('>') + 1).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()); const i = c.findIndex(x => /^payment gateway$/i.test(x)); pg = ((c[i + 1] || '').match(/^([A-Za-z0-9]+)/) || [])[1] || 'PG'; }
     }
     out.push({tid, k: kTid(tid), user, debit: a[0], credit: a[1], fm, trxT: jam[0] || '', conf: jam[jam.length - 1] || '', status: st, pg: pg.toUpperCase(), notes});
@@ -648,7 +652,7 @@ document.head.appendChild(css);
 const btn = document.createElement('button'); btn.id = 'clvb-btn'; btn.textContent = '🪙 Coin Log vs BO';
 const pn = document.createElement('div'); pn.id = 'clvb';
 pn.innerHTML = `<button class="x" type="button" id="clvb-x">×</button>
-  <h3>📒 Buku vs BO · 🪙 Coin Log <small>v0.2.8</small></h3>
+  <h3>📒 Buku vs BO · 🪙 Coin Log <small>v0.2.9</small></h3>
   <small>Coin Log <b>D 01:00:00 – D+1 00:59:59</b> vs BO Transaction New Record <b>Confirm</b>, jam confirm <b>D 00:00 – 23:59</b> WIB.
   Arah harus kebalik: <b>BO Credit = Coin Log Debit</b>, <b>BO Debit = Coin Log Credit</b>.</small>
   <div class="bar"><button type="button" id="clvb-prev">◀</button><input type="date" id="clvb-tgl"><button type="button" id="clvb-next">▶</button>
