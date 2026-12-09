@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Coin Log vs BO (per TID)
 // @namespace    http://tampermonkey.net/
-// @version      0.2.6
+// @version      0.2.7
 // @description  Script terpisah (sementara) dari WD Auto Manager. Coin Log (BO Credit Logs, 1 hari = D 01:00:00 – D+1 00:59:59) dicocokin ke BO Transaction New Record (Confirm, confirm D 00:00 – 23:59 WIB) per TID. Arah harus KEBALIK: BO Credit = Coin Log Debit, BO Debit = Coin Log Credit.
 // @author       You
 // @include      *instant_transaction*
@@ -41,6 +41,7 @@
  * v0.2.4: ID yang selisih dicari di tanggal lain (BO per username + buku) -> nutup persis = ✓ ijo + note (adjustment / WD tanggal berapa + notes).
  * v0.2.5: UP / CUT dengan CS "QH" masuk total QRISHOKI (WITHDRAW = WD, lainnya = deposit), nggak per ID.
  * v0.2.6: Adjustment BO notes QRISHOKI / QH -> total QRISHOKI. Dalam 1 ID baris BO & buku yang sama = pas (redup), yang selisih di atas.
+ * v0.2.7: checkbox form BO ikut bawaan (GIGA Show Promotion dicentang -> promotion BO kebaca).
  * Saldo: Credit = coin agent naik. Saldo akhir − awal ≠ total trx (Credit − Debit) -> sisanya top up / mutasi di luar trx ber-TID.
  */
 (() => {
@@ -132,7 +133,9 @@ async function formBO(){
   const pairs = [];
   [...f.elements].forEach(el => {
     if(!el.name || el.disabled || el.multiple) return;
-    if(/^(submit|button|file|checkbox|radio)$/i.test(el.type || '')) return;   // Show Promotion / Subsidi = OFF
+    // v0.2.7: checkbox ikut setelan bawaan form (GIGA: Show Promotion bawaannya dicentang -> promotion ikut ketarik; Show Subsidi nggak)
+    if(/^(checkbox|radio)$/i.test(el.type || '')){ if(el.defaultChecked || el.hasAttribute('checked')) pairs.push([el.name, el.value || 'on']); return; }
+    if(/^(submit|button|file)$/i.test(el.type || '')) return;
     pairs.push([el.name, el.tagName === 'SELECT' ? (([...el.options].find(o => o.selected) || el.options[0] || {}).value || '') : (el.value || '')]);
   });
   return (formCache = {pairs, confirm: confirm.value, pgNama, stAll: stAll ? stAll.value : '', fmAll: fmAll ? fmAll.value : 'all', kolCari, optTid: optTid ? optTid.value : '', optUser: optUser ? optUser.value : ''});
@@ -642,7 +645,7 @@ document.head.appendChild(css);
 const btn = document.createElement('button'); btn.id = 'clvb-btn'; btn.textContent = '🪙 Coin Log vs BO';
 const pn = document.createElement('div'); pn.id = 'clvb';
 pn.innerHTML = `<button class="x" type="button" id="clvb-x">×</button>
-  <h3>📒 Buku vs BO · 🪙 Coin Log <small>v0.2.6</small></h3>
+  <h3>📒 Buku vs BO · 🪙 Coin Log <small>v0.2.7</small></h3>
   <small>Coin Log <b>D 01:00:00 – D+1 00:59:59</b> vs BO Transaction New Record <b>Confirm</b>, jam confirm <b>D 00:00 – 23:59</b> WIB.
   Arah harus kebalik: <b>BO Credit = Coin Log Debit</b>, <b>BO Debit = Coin Log Credit</b>.</small>
   <div class="bar"><button type="button" id="clvb-prev">◀</button><input type="date" id="clvb-tgl"><button type="button" id="clvb-next">▶</button>
