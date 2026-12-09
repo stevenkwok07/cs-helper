@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Coin Log vs BO (per TID)
 // @namespace    http://tampermonkey.net/
-// @version      0.2.3
+// @version      0.2.4
 // @description  Script terpisah (sementara) dari WD Auto Manager. Coin Log (BO Credit Logs, 1 hari = D 01:00:00 – D+1 00:59:59) dicocokin ke BO Transaction New Record (Confirm, confirm D 00:00 – 23:59 WIB) per TID. Arah harus KEBALIK: BO Credit = Coin Log Debit, BO Debit = Coin Log Credit.
 // @author       You
 // @include      *instant_transaction*
@@ -38,6 +38,7 @@
  *   Adjustment, WD manual / Quick Withdraw, deposit bank = per USER ID. ID angka disamain (90,726 = 090726 = 90726).
  * v0.2.2: username BO tanpa badge New / remark · range rumus A3 terbuka (G5:Y) · B1 tiap tab (NOMINAL tanpa USER ID) ikut coin buku.
  * v0.2.3: Notes BO ditampilin · ⚠ DOUBLE? = Adjustment yang ID + nominal-nya sama kayak deposit payment gateway / adjustment lain hari itu.
+ * v0.2.4: ID yang selisih dicari di tanggal lain (BO per username + buku) -> nutup persis = ✓ ijo + note (adjustment / WD tanggal berapa + notes).
  * Saldo: Credit = coin agent naik. Saldo akhir − awal ≠ total trx (Credit − Debit) -> sisanya top up / mutasi di luar trx ber-TID.
  */
 (() => {
@@ -124,6 +125,7 @@ async function formBO(){
   const fmAll = opsi('fund_methods[]').find(o => /^all$/i.test(o.text.trim()) || o.value === 'all');
   const kolCari = f.querySelector('[name="form_option"]') ? 'form_option' : f.querySelector('[name="search_criteria"]') ? 'search_criteria' : '';
   const optTid = kolCari ? opsi(kolCari).find(o => /transaction\s*id/i.test(o.text)) : null;
+  const optUser = kolCari ? opsi(kolCari).find(o => /^user\s*name$/i.test(o.text.trim())) || opsi(kolCari).find(o => /user\s*name|username/i.test(o.text)) : null;
   if(!confirm) throw new Error('filter status Confirm di BO nggak kebaca');
   const pairs = [];
   [...f.elements].forEach(el => {
@@ -131,7 +133,7 @@ async function formBO(){
     if(/^(submit|button|file|checkbox|radio)$/i.test(el.type || '')) return;   // Show Promotion / Subsidi = OFF
     pairs.push([el.name, el.tagName === 'SELECT' ? (([...el.options].find(o => o.selected) || el.options[0] || {}).value || '') : (el.value || '')]);
   });
-  return (formCache = {pairs, confirm: confirm.value, pgNama, stAll: stAll ? stAll.value : '', fmAll: fmAll ? fmAll.value : 'all', kolCari, optTid: optTid ? optTid.value : ''});
+  return (formCache = {pairs, confirm: confirm.value, pgNama, stAll: stAll ? stAll.value : '', fmAll: fmAll ? fmAll.value : 'all', kolCari, optTid: optTid ? optTid.value : '', optUser: optUser ? optUser.value : ''});
 }
 // parser baris (UG & GIGA): [Debit, Credit] dari .amount_font, jam pertama = Transaction Date, jam terakhir = confirm
 const tidDari = seg => ((seg.match(/form\/[^"']*["'][^>]*>\s*([A-Za-z0-9]{5,})\s*<\/a>/) || seg.match(/>\s*(\d{5,})\s*<\/a>/) || [])[1] || '');
@@ -207,6 +209,15 @@ async function cariTidBO(tid, tgl){
   if(F.kolCari === 'form_option') isi.transaction_id = tid; else isi.search_field = tid;
   const L = await postBO(isi);
   return L.find(x => x.k === kTid(tid)) || null;
+}
+
+// v0.2.4: semua transaksi Confirm 1 username di rentang tanggal (WIB)
+async function cariUserBO(user, dari, sampai){
+  const F = await formBO(); if(!F.kolCari || !F.optUser) throw new Error('pencarian Username di BO nggak kebaca');
+  const isi = {daterange: dari + ' 00:00:00 - ' + sampai + ' 23:59:59', status: F.confirm};
+  isi[F.kolCari] = F.optUser;
+  if(F.kolCari === 'form_option') isi[F.optUser] = user; else isi.search_field = user;
+  return postBO(isi);
 }
 
 // ---------- 3. COCOKIN ----------
@@ -432,7 +443,8 @@ function bacaBuku(wb, tgl){
   const rA3 = (wb.rumus['COIN HISTORY'] || {}).A3 || '', semua = bkTabTrx(wb);
   const rg = bkRange(rA3.split('-').slice(1).join('-'), 'COIN HISTORY').filter(x => x.c1 > 0 && semua.includes(x.tab)).map(x => Object.assign(x, {r2: 1e9}));
   semua.filter(n => !rg.some(x => x.tab === n)).forEach(n => rg.push({tab: n, c1: 6, c2: bkKolAkhir(T[n]), r1: 4, r2: 1e9}));
-  const per = {}, rows = [], tambah = (dt, v) => { if(dt) per[dt] = (per[dt] || 0) + v; };
+  const per = {}, rows = [], lain = [], tambah = (dt, v) => { if(dt) per[dt] = (per[dt] || 0) + v; };
+  const dA = geser(tgl, -3), dZ = geser(tgl, 7), dekat = dt => dt !== tgl && dt >= dA && dt <= dZ;   // v0.2.4: baris buku tanggal lain (buat lintas tanggal)
   const kolom = rows => { const H = (rows || []).map(bkUp), ci = n => H.indexOf(n);
     return {cD: ci('DATE') >= 0 ? ci('DATE') : 1, cU: ci('USER ID') >= 0 ? ci('USER ID') : 4, cT: ci('TIME'), cC: ci('CS')}; };
   const jamDari = v => typeof v === 'number' ? new Date(Math.round((v % 1) * 864e5)).toISOString().slice(11, 19) : String(v || '').trim();
@@ -446,7 +458,8 @@ function bacaBuku(wb, tgl){
       const r = R[i]; if(!r) continue; const dt = bkTgl(r[K.cD]); if(!dt) continue;
       for(let c = g.c1; c <= g.c2; c++){
         const v = Math.round(bkAngka(r[c])); if(!v) continue;
-        tambah(dt, -v); if(dt !== tgl) continue;
+        tambah(dt, -v);
+        if(dt !== tgl){ if(dekat(dt)){ const u2 = String(r[K.cU] == null ? '' : r[K.cU]).trim(); if(u2) lain.push({tab: g.tab, row: i + 1, tgl: dt, user: u2, jam: K.cT >= 0 ? jamDari(r[K.cT]) : '', kunci: label[c].kunci, jenis: v < 0 ? 'wd' : 'dep', nominal: v, coin: -v}); } continue; }
         const user = String(r[K.cU] == null ? '' : r[K.cU]).trim();
         rows.push({tab: g.tab, row: i + 1, tgl: dt, user, jam: K.cT >= 0 ? jamDari(r[K.cT]) : '', cs: K.cC >= 0 ? String(r[K.cC] || '').trim() : '',
           kunci: label[c].kunci, akun: label[c].akun, jenis: v < 0 ? 'wd' : user ? 'dep' : 'luar', nominal: v, coin: -v});
@@ -459,7 +472,10 @@ function bacaBuku(wb, tgl){
     const r1 = (rg.find(x => x.tab === n) || {r1: 4}).r1, K = kolom(R[Math.max(0, r1 - 1)]);
     for(let i = r1; i < R.length; i++){
       const r = R[i]; if(!r) continue; const dt = bkTgl(r[K.cD]), v = Math.round(bkAngka(r[0])); if(!dt || !v) continue;
-      tambah(dt, v); if(dt !== tgl) continue;
+      tambah(dt, v);
+      if(dt !== tgl){ const u2 = String(r[K.cU] == null ? '' : r[K.cU]).trim(); if(dekat(dt) && u2){ const tk = r.map(bkUp).join(' | ');
+        if(!(REBATE_BK(tk) || REFF_BK(tk) || PROMO_BK(tk) || (/BONUS/.test(tk) && v < 0))) lain.push({tab: n, row: i + 1, tgl: dt, user: u2, jam: K.cT >= 0 ? jamDari(r[K.cT]) : '', kunci: 'UP / CUT', jenis: v > 0 ? 'up' : 'cut', nominal: v, coin: v,
+          ket: r.filter(x => String(x).trim()).slice(1).map(String).filter(x => !/^\d+(\.\d+)?$/.test(x)).join(' · ').slice(0, 80)}); } continue; }
       const teks = r.map(bkUp).join(' | ');
       rows.push({tab: n, row: i + 1, tgl: dt, user: String(r[K.cU] == null ? '' : r[K.cU]).trim(), jam: K.cT >= 0 ? jamDari(r[K.cT]) : '', cs: K.cC >= 0 ? String(r[K.cC] || '').trim() : '',
         kunci: 'UP / CUT', jenis: v > 0 ? 'up' : 'cut', nominal: v, coin: v,
@@ -492,7 +508,7 @@ function bacaBuku(wb, tgl){
   const awalDi = z => awal - topup.reduce((s, t) => t.tgl > z ? s + t.amt : s, 0);
   const sd = z => Object.keys(per).reduce((s, d) => d <= z ? s + per[d] : s, 0);
   const a3 = String((coin[2] || [])[0] ?? '').trim() === '' ? null : bkAngka((coin[2] || [])[0]);
-  return {rows, awalRef: awalList.join(' + ') + (tabB1.length ? ' + B1 (' + tabB1.length + ' tab)' : ''), topup, topupHari: topup.filter(t => t.tgl === tgl).reduce((s, t) => s + t.amt, 0),
+  return {rows, lain, awalRef: awalList.join(' + ') + (tabB1.length ? ' + B1 (' + tabB1.length + ' tab)' : ''), topup, topupHari: topup.filter(t => t.tgl === tgl).reduce((s, t) => s + t.amt, 0),
     akhir: awalDi(tgl) + sd(tgl), kmrn: awalDi(geser(tgl, -1)) + sd(geser(tgl, -1)), a3, a3Hitung: awal + sd('9999-12-31'), tab: semua};
 }
 
@@ -522,8 +538,9 @@ async function bukuVsBO(r, K){
   // buku: kolom PG (nama kolom = nama PG / QRISHOKI / AUTOWD), atau kolom WD yang isinya cuma beberapa baris gede (1 baris total PG)
   const perK = {}; K.rows.filter(y => y.jenis === 'wd').forEach(y => (perK[y.kunci] || (perK[y.kunci] = [])).push(y));
   const lump = new Set(Object.keys(perK).filter(k => perK[k].length <= 5 && perK[k].reduce((s, y) => s - y.nominal, 0) / perK[k].length > 20e6));
-  K.rows.forEach(y => { if(y.kat || /up|cut|b1/.test(y.jenis)) return; const p = pgBuku(y.kunci) || (y.jenis === 'wd' && lump.has(y.kunci) ? 'QRISHOKI' : '');
-    if(p) y.kat = 'pg:' + p + (y.jenis === 'wd' ? ':wd' : ':dep'); });
+  const klas = y => { if(y.kat || /up|cut|b1/.test(y.jenis)) return; const p = pgBuku(y.kunci) || (y.jenis === 'wd' && lump.has(y.kunci) ? 'QRISHOKI' : '');
+    if(p) y.kat = 'pg:' + p + (y.jenis === 'wd' ? ':wd' : ':dep'); };
+  K.rows.forEach(klas); (K.lain || []).forEach(y => { klas(y); if(!y.kat && QH_BK(y.kunci)) y.kat = 'pg'; });
   const perBaris = new Map(); K.rows.forEach(y => { if(!/up|cut|b1/.test(y.jenis)) { const k = y.tab + '|' + y.row; if(!perBaris.has(k)) perBaris.set(k, y); } });
   K.rows.forEach(y => { if(y.jenis === 'b1'){ const z = perBaris.get(y.tab + '|' + y.row); if(z){ y.kat = z.kat; y.kunci = z.kunci + ' · NOMINAL (B1)'; } } });
   const pgKat = [...new Set([...BO, ...K.rows].map(x => x.kat).filter(k => /^pg:/.test(k || '')))].sort((a, b) => (b.includes('QRISHOKI') - a.includes('QRISHOKI')) || a.localeCompare(b));
@@ -556,6 +573,43 @@ async function bukuVsBO(r, K){
   return {tot, user, coin, sTot, sUser, K};
 }
 
+// ---------- 6b. LINTAS TANGGAL (v0.2.4) ----------
+// ID yang selisih dicari di tanggal lain: BO (per username, Confirm, tgl−2 s/d tgl+7, maks hari ini) + buku (tgl−3 s/d tgl+7).
+// Ketemu baris yang jumlahnya persis nutup selisih (maks 3 baris) -> ID itu ✓ ijo + note (mis. "Adjustment 03-12 Dr 100.000 · 📝 TARIK").
+//   BO tanggal lain efek coin e  -> ditambah ke selisih "BO"   (buku udah nyatet di tgl ini, BO-nya di tanggal lain)
+//   buku tanggal lain efek coin c -> dikurang                 (BO di tgl ini, buku nyatet di tanggal lain)
+function subsetPas(cand, target){
+  const n = cand.length;
+  for(let i = 0; i < n; i++){ if(Math.abs(cand[i].v - target) <= TOL) return [cand[i]]; }
+  for(let i = 0; i < n; i++) for(let j = i + 1; j < n; j++) if(Math.abs(cand[i].v + cand[j].v - target) <= TOL) return [cand[i], cand[j]];
+  for(let i = 0; i < n; i++) for(let j = i + 1; j < n; j++) for(let k = j + 1; k < n; k++) if(Math.abs(cand[i].v + cand[j].v + cand[k].v - target) <= TOL) return [cand[i], cand[j], cand[k]];
+  return null;
+}
+async function lintasTanggal(B, r, prog){
+  const low = v => { let x = String(v == null ? '' : v).trim().toLowerCase(); if(/^\d[\d.,\s]*$/.test(x)) x = x.replace(/[.,\s]/g, '').replace(/^0+/, ''); return x; };
+  const tgl = r.tgl, dari = geser(tgl, -2), sampai = [geser(tgl, 7), hariWIB(0)].sort()[0];
+  const L = B.user.filter(x => x.user !== '(tanpa ID)').slice(0, 150), dekat = new Map();
+  (B.K.lain || []).filter(y => !y.kat).forEach(y => { const k = low(y.user); (dekat.get(k) || dekat.set(k, []).get(k)).push(y); });
+  const tidHariIni = new Set([...r.B.keys()]); let n = 0;
+  await paralel(L, 4, async x => {
+    let bo = [];
+    try{ bo = (await cariUserBO(x.user, dari, sampai)).filter(b => low(b.user) === low(x.user) && !tidHariIni.has(b.k) && !b.pg); }
+    catch(e){ x.ltErr = e.message; }
+    const tg = b => (b.conf || '').slice(0, 10);
+    const cand = [
+      ...bo.map(b => ({v: b.debit - b.credit, t: tg(b), txt: (b.fm || 'BO') + ' ' + tg(b).slice(5) + ' ' + boNom(b) + ' · TID ' + b.tid + (b.notes ? ' · 📝 ' + b.notes : '')})),
+      ...(dekat.get(low(x.user)) || []).map(y => ({v: -y.coin, t: y.tgl, txt: 'buku ' + y.tgl.slice(5) + ' ' + y.kunci + ' ' + rp(y.nominal) + ' (' + y.tab + ' baris ' + y.row + (y.ket ? ' · ' + y.ket : '') + ')'}))
+    ].sort((a, b) => Math.abs(Date.parse(a.t) - Date.parse(tgl)) - Math.abs(Date.parse(b.t) - Date.parse(tgl))).slice(0, 16);
+    // selisih = buku − BO: BO tanggal lain nambah sisi BO (v), buku tanggal lain ngurangin sisi buku (v = −coin)
+    const S = subsetPas(cand, x.selisih);
+    if(S){ x.lintas = S.map(c => c.txt).join(' + '); x.lintasTgl = [...new Set(S.map(c => c.t))].join(', '); }
+    else if(cand.length) x.lintasCalon = cand.slice(0, 4).map(c => c.txt).join(' · ');
+    prog(++n, L.length);
+  });
+  B.sLintas = B.user.filter(x => x.lintas).reduce((t, x) => t + x.selisih, 0);
+  B.ltSelesai = true;
+}
+
 // ---------- 4. UI ----------
 const css = document.createElement('style');
 css.textContent = `
@@ -579,7 +633,7 @@ document.head.appendChild(css);
 const btn = document.createElement('button'); btn.id = 'clvb-btn'; btn.textContent = '🪙 Coin Log vs BO';
 const pn = document.createElement('div'); pn.id = 'clvb';
 pn.innerHTML = `<button class="x" type="button" id="clvb-x">×</button>
-  <h3>📒 Buku vs BO · 🪙 Coin Log <small>v0.2.3</small></h3>
+  <h3>📒 Buku vs BO · 🪙 Coin Log <small>v0.2.4</small></h3>
   <small>Coin Log <b>D 01:00:00 – D+1 00:59:59</b> vs BO Transaction New Record <b>Confirm</b>, jam confirm <b>D 00:00 – 23:59</b> WIB.
   Arah harus kebalik: <b>BO Credit = Coin Log Debit</b>, <b>BO Debit = Coin Log Credit</b>.</small>
   <div class="bar"><button type="button" id="clvb-prev">◀</button><input type="date" id="clvb-tgl"><button type="button" id="clvb-next">▶</button>
@@ -641,6 +695,11 @@ async function jalan(){
     if(!aktif()) return;
     if(wb instanceof Error) HB = {err: wb.message};
     else if(wb){ try{ HB = await bukuVsBO(r, bacaBuku(wb, tgl)); }catch(e){ HB = {err: e.message}; } }
+    if(HB && !HB.err && HB.user.length){
+      H = r; renderBuku();
+      try{ await lintasTanggal(HB, r, (a, b) => { if(aktif()) st.textContent = `🔁 Cari ID selisih di tanggal lain ${a}/${b}…`; }); }catch(e){ HB.ltErr = e.message; }
+      if(!aktif()) return;
+    }
     else HB = {err: 'Link buku belum diisi — paste link Google Sheet buku di atas, klik Simpan, lalu Cek lagi.'};
     r.detik = ((Date.now() - t0) / 1000).toFixed(1);
     H = r; renderBuku(); tab = (r.arah.length + r.beda.length + r.logSaja.length + r.boSaja.length) ? 'masalah' : 'cocok';
@@ -717,21 +776,22 @@ function renderBuku(){
   const ln = (a, b, kls) => `<div style="display:flex;justify-content:space-between;gap:10px"><span>${a}</span><b class="${kls || ''}" style="font-size:13px;display:inline">${b}</b></div>`;
   const rek = [
     ...B.tot.map(o => [o.judul + (o.nBuku || o.nBO ? ` <small>(buku ${o.nBuku} · BO ${o.nBO})</small>` : ''), o.selisih]),
-    ['Per USER ID <small>(' + B.user.length + ' ID, tabel di bawah)</small>', B.sUser],
+    ...(B.ltSelesai ? [['Per USER ID — lintas tanggal ✓ <small>(' + B.user.filter(x => x.lintas).length + ' ID)</small>', B.sLintas], ['Per USER ID — belum ketemu <small>(' + B.user.filter(x => !x.lintas).length + ' ID)</small>', B.sUser - B.sLintas]]
+      : [['Per USER ID <small>(' + B.user.length + ' ID, tabel di bawah)</small>', B.sUser]]),
     ['Top up buku vs saldo Coin Log di luar trx', c.topup],
     ['Coin Log tanpa pasangan BO', c.logLain],
     ['Lain-lain / pembulatan', c.sisa]].filter(x => Math.abs(x[1]) > TOL);
   const kartuTot = o => { const k = NOM[o.kat] || (/:wd$/.test(o.kat) ? 1 : -1), bk = o.buku * k, bo = o.bo * k;
     return `<div class="c"><small>${esc(o.judul)}</small><b class="${Math.abs(o.selisih) <= TOL ? 'ok' : 'bad'}">${Math.abs(o.selisih) <= TOL ? 'PAS' : sgn(bk - bo)}</b>
       <small>buku ${rp(bk)} · BO ${rp(bo)}${o.kol ? '<br>' + esc(o.kol) : ''}</small></div>`; };
-  const L = B.user, MX = 300;
+  const L = B.ltSelesai ? [...B.user].sort((a, b) => !!a.lintas - !!b.lintas) : B.user, MX = 300;
   const tr = x => { const n = Math.max(x.bo.length, x.buku.length, 1), out = [];
     for(let i = 0; i < n; i++){ const b = x.bo[i], y = x.buku[i];
-      out.push(`<tr${i ? '' : ' style="border-top:2px solid #3b3670"'}><td>${b ? esc(b.user) : ''}</td><td class="n">${b ? boNom(b) : ''}</td>
-        <td>${i ? '' : '<b>' + esc(x.user) + '</b>'}</td><td class="n ${x.selisih > 0 ? 'warn' : 'bad'}">${i ? '' : '<b>' + sgn(x.selisih) + '</b>'}</td>
+      out.push(`<tr style="${i ? '' : 'border-top:2px solid #3b3670;'}${x.lintas ? 'background:#0f2a1c' : ''}"><td>${b ? esc(b.user) : ''}</td><td class="n">${b ? boNom(b) : ''}</td>
+        <td>${i ? '' : '<b class="' + (x.lintas ? 'ok' : '') + '" style="display:inline;font-size:13px">' + (x.lintas ? '✓ ' : '') + esc(x.user) + '</b>'}</td><td class="n ${x.lintas ? 'ok' : x.selisih > 0 ? 'warn' : 'bad'}">${i ? '' : '<b>' + sgn(x.selisih) + '</b>'}</td>
         <td class="n">${y && /up|cut/.test(y.jenis) ? rp(y.nominal) : ''}</td><td>${y ? esc(y.tgl.slice(5)) : ''}</td><td>${y ? esc(y.jam) : ''}</td><td>${y ? esc(y.cs) : ''}</td>
         <td>${y ? esc(y.user) : ''}</td><td class="n">${y && !/up|cut/.test(y.jenis) ? rp(y.nominal) : ''}</td>
-        <td><small>${y ? esc(y.kunci + ' · ' + y.tab + ' baris ' + y.row) + (y.ket ? ' · ' + esc(y.ket) : '') : ''}${b ? (y ? '<br>' : '') + 'BO TID ' + esc(b.tid) + ' · ' + esc(b.fm) + ' · confirm ' + esc(b.conf.slice(5)) + (b.notes ? ' · <b style="display:inline;font-size:11px;color:#c4b5fd">📝 ' + esc(b.notes) + '</b>' : '') + (b.dobel ? '<br><b style="display:inline;font-size:11px" class="bad">⚠ DOUBLE? sama ID + nominal: ' + esc(b.dobel) + '</b>' : '') : ''}${!i && x.ket ? '<br><span class="warn">' + esc(x.ket) + '</span>' : ''}</small></td></tr>`); }
+        <td><small>${y ? esc(y.kunci + ' · ' + y.tab + ' baris ' + y.row) + (y.ket ? ' · ' + esc(y.ket) : '') : ''}${b ? (y ? '<br>' : '') + 'BO TID ' + esc(b.tid) + ' · ' + esc(b.fm) + ' · confirm ' + esc(b.conf.slice(5)) + (b.notes ? ' · <b style="display:inline;font-size:11px;color:#c4b5fd">📝 ' + esc(b.notes) + '</b>' : '') + (b.dobel ? '<br><b style="display:inline;font-size:11px" class="bad">⚠ DOUBLE? sama ID + nominal: ' + esc(b.dobel) + '</b>' : '') : ''}${!i && x.ket && !x.lintas ? '<br><span class="warn">' + esc(x.ket) + '</span>' : ''}${!i && x.lintas ? '<br><b class="ok" style="display:inline;font-size:11px">✓ lintas tanggal ' + esc(x.lintasTgl) + ': ' + esc(x.lintas) + '</b>' : ''}${!i && !x.lintas && x.lintasCalon ? '<br><span style="color:#9a96c0">tanggal lain (nggak pas): ' + esc(x.lintasCalon) + '</span>' : ''}</small></td></tr>`); }
     return out.join(''); };
   bukuEl.innerHTML = `
     <div class="grid">
@@ -742,17 +802,17 @@ function renderBuku(){
         ${rek.length ? rek.map(x => ln(x[0], sgn(x[1]), 'bad')).join('') : '<b class="ok" style="font-size:13px">nggak ada ✓</b>'}</div>
       ${B.tot.filter(o => o.nBuku || o.nBO).map(kartuTot).join('')}
     </div>
-    <div class="bar"><b>🔎 Cari selisih per USER ID</b>${L.some(x => x.dobel) ? ' <b class="bad" style="display:inline;font-size:13px">⚠ ' + L.filter(x => x.dobel).length + ' ID kemungkinan double adjust</b>' : ''} <small>(${L.length} ID · selisih ${sgn(B.sUser)} · semua selain payment gateway (QRISHOKI, WD QRISHOKI, NETZPAY, …) & promo / rebate / reff · adjustment ikut)</small><span style="flex:1"></span>
+    <div class="bar"><b>🔎 Cari selisih per USER ID</b>${B.ltSelesai ? ' <b class="ok" style="display:inline;font-size:13px">✓ ' + L.filter(x => x.lintas).length + ' ID lintas tanggal (' + sgn(B.sLintas) + ')</b> · <b class="' + (L.some(x => !x.lintas) ? 'bad' : 'ok') + '" style="display:inline;font-size:13px">' + L.filter(x => !x.lintas).length + ' ID belum ketemu (' + sgn(B.sUser - B.sLintas) + ')</b>' : ' <small>🔁 nyari di tanggal lain…</small>'}${B.ltErr ? ' <small class="bad">⚠ ' + esc(B.ltErr) + '</small>' : ''}${L.some(x => x.dobel) ? ' <b class="bad" style="display:inline;font-size:13px">⚠ ' + L.filter(x => x.dobel).length + ' ID kemungkinan double adjust</b>' : ''} <small>(${L.length} ID · selisih ${sgn(B.sUser)} · semua selain payment gateway (QRISHOKI, WD QRISHOKI, NETZPAY, …) & promo / rebate / reff · adjustment ikut)</small><span style="flex:1"></span>
       <button type="button" id="clvb-bk-copy">⧉ Salin</button><button type="button" id="clvb-bk-xlsx">⬇ Excel</button></div>
     ${L.length ? `<table><thead><tr><th colspan="2" style="text-align:center">BO (confirm ${esc(tgl.slice(5))})</th><th>USER ID</th><th class="n">Selisih</th><th colspan="6" style="text-align:center">BUKU ${esc(tgl.slice(5))}</th><th></th></tr>
       <tr><th>Username</th><th class="n">Nominal</th><th></th><th class="n">Buku − BO</th><th class="n">UP / CUT</th><th>Date</th><th>Time</th><th>CS</th><th>User ID</th><th class="n">Nominal</th><th>Ket</th></tr></thead>
       <tbody>${L.slice(0, MX).map(tr).join('')}</tbody></table>${L.length > MX ? '<small>… ' + MX + ' ID pertama, sisanya di Excel / Salin</small>' : ''}`
       : '<div class="ok" style="margin:6px 0">✓ Semua USER ID pas (buku = BO).</div>'}`;
 }
-const bkKolom = ['BO Username', 'BO Nominal', 'BO TID', 'BO Notes', 'Double?', 'USER ID', 'Selisih (Buku − BO)', 'UP / CUT CREDIT', 'DATE', 'TIME', 'CS', 'USER ID', 'NOMINAL', 'Kolom / Tab'];
+const bkKolom = ['BO Username', 'BO Nominal', 'BO TID', 'BO Notes', 'Double?', 'USER ID', 'Selisih (Buku − BO)', 'UP / CUT CREDIT', 'DATE', 'TIME', 'CS', 'USER ID', 'NOMINAL', 'Kolom / Tab', 'Lintas tanggal'];
 const bkBaris = () => HB.user.flatMap(x => Array.from({length: Math.max(x.bo.length, x.buku.length, 1)}, (_, i) => { const b = x.bo[i], y = x.buku[i];
   return [b ? b.user : '', b ? (b.credit ? b.credit : -b.debit) : '', b ? b.tid : '', b ? b.notes || '' : '', b && b.dobel ? b.dobel : '', i ? '' : x.user, i ? '' : Math.round(x.selisih),
-    y && /up|cut/.test(y.jenis) ? y.nominal : '', y ? y.tgl : '', y ? y.jam : '', y ? y.cs : '', y ? y.user : '', y && !/up|cut/.test(y.jenis) ? y.nominal : '', y ? y.kunci + ' · ' + y.tab + ' ' + y.row : '']; }));
+    y && /up|cut/.test(y.jenis) ? y.nominal : '', y ? y.tgl : '', y ? y.jam : '', y ? y.cs : '', y ? y.user : '', y && !/up|cut/.test(y.jenis) ? y.nominal : '', y ? y.kunci + ' · ' + y.tab + ' ' + y.row : '', i ? '' : x.lintas ? '✓ ' + x.lintasTgl + ': ' + x.lintas : '']; }));
 bukuEl.addEventListener('click', e => {
   if(!HB || HB.err) return;
   if(e.target.closest('#clvb-bk-copy')){ const L = bkBaris(); salin([bkKolom, ...L].map(b => b.join('\t')).join('\n')); st.textContent = '✓ ' + L.length + ' baris disalin'; }
