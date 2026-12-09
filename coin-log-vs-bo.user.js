@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Coin Log vs BO (per TID)
 // @namespace    http://tampermonkey.net/
-// @version      0.2.12
+// @version      0.2.13
 // @description  Script terpisah (sementara) dari WD Auto Manager. Coin Log (BO Credit Logs, 1 hari = D 01:00:00 – D+1 00:59:59) dicocokin ke BO Transaction New Record (Confirm, confirm D 00:00 – 23:59 WIB) per TID. Arah harus KEBALIK: BO Credit = Coin Log Debit, BO Debit = Coin Log Credit.
 // @author       You
 // @include      *instant_transaction*
@@ -663,7 +663,7 @@ document.head.appendChild(css);
 const btn = document.createElement('button'); btn.id = 'clvb-btn'; btn.textContent = '🪙 Coin Log vs BO';
 const pn = document.createElement('div'); pn.id = 'clvb';
 pn.innerHTML = `<button class="x" type="button" id="clvb-x">×</button>
-  <h3>📒 Buku vs BO · 🪙 Coin Log <small>v0.2.12</small></h3>
+  <h3>📒 Buku vs BO · 🪙 Coin Log <small>v0.2.13</small></h3>
   <small>Coin Log <b>D 01:00:00 – D+1 00:59:59</b> vs BO Transaction New Record <b>Confirm</b>, jam confirm <b>D 00:00 – 23:59</b> WIB.
   Arah harus kebalik: <b>BO Credit = Coin Log Debit</b>, <b>BO Debit = Coin Log Credit</b>.</small>
   <div class="bar"><button type="button" id="clvb-prev">◀</button><input type="date" id="clvb-tgl"><button type="button" id="clvb-next">▶</button>
@@ -727,14 +727,14 @@ async function jalan(){
     if(!aktif()) return;
     const wb = await pBuku;
     if(!aktif()) return;
-    if(wb instanceof Error) HB = {err: wb.message};
+    if(wb && !wb.tabs && wb.message != null) HB = {err: wb.message};
     else if(wb){ try{ HB = await bukuVsBO(r, bacaBuku(wb, tgl)); }catch(e){ HB = {err: e.message}; } }
+    else HB = {err: 'Link buku belum diisi — paste link Google Sheet buku di atas, klik Simpan, lalu Cek lagi.'};
     if(HB && !HB.err && HB.user.length){
       H = r; renderBuku();
       try{ await lintasTanggal(HB, r, (a, b) => { if(aktif()) st.textContent = `🔁 Cari ID selisih di tanggal lain ${a}/${b}…`; }); }catch(e){ HB.ltErr = e.message; }
       if(!aktif()) return;
     }
-    else HB = {err: 'Link buku belum diisi — paste link Google Sheet buku di atas, klik Simpan, lalu Cek lagi.'};
     r.detik = ((Date.now() - t0) / 1000).toFixed(1);
     H = r; renderBuku(); tab = (r.arah.length + r.beda.length + r.logSaja.length + r.boSaja.length) ? 'masalah' : 'cocok';
     render();
