@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Coin Log vs BO (per TID)
 // @namespace    http://tampermonkey.net/
-// @version      0.2.4
+// @version      0.2.5
 // @description  Script terpisah (sementara) dari WD Auto Manager. Coin Log (BO Credit Logs, 1 hari = D 01:00:00 – D+1 00:59:59) dicocokin ke BO Transaction New Record (Confirm, confirm D 00:00 – 23:59 WIB) per TID. Arah harus KEBALIK: BO Credit = Coin Log Debit, BO Debit = Coin Log Credit.
 // @author       You
 // @include      *instant_transaction*
@@ -39,6 +39,7 @@
  * v0.2.2: username BO tanpa badge New / remark · range rumus A3 terbuka (G5:Y) · B1 tiap tab (NOMINAL tanpa USER ID) ikut coin buku.
  * v0.2.3: Notes BO ditampilin · ⚠ DOUBLE? = Adjustment yang ID + nominal-nya sama kayak deposit payment gateway / adjustment lain hari itu.
  * v0.2.4: ID yang selisih dicari di tanggal lain (BO per username + buku) -> nutup persis = ✓ ijo + note (adjustment / WD tanggal berapa + notes).
+ * v0.2.5: UP / CUT dengan CS "QH" masuk total QRISHOKI (WITHDRAW = WD, lainnya = deposit), nggak per ID.
  * Saldo: Credit = coin agent naik. Saldo akhir − awal ≠ total trx (Credit − Debit) -> sisanya top up / mutasi di luar trx ber-TID.
  */
 (() => {
@@ -434,6 +435,8 @@ function bkTopUp(teks, tgl){
   }
   return out;
 }
+// v0.2.5: UP / CUT yang CS-nya "QH" (atau ada sel "QH") = urusan QRISHOKI (mis. CUT WD QRISHOKI gagal / refund) -> masuk total QRISHOKI, nggak per ID
+const QH_UC = (r, cs, tab) => (/^QH$/i.test(String(cs || '').trim()) || r.some(x => /^QH$/i.test(String(x == null ? '' : x).trim()))) ? 'pg:QRISHOKI:' + (/WITHDRAW|\bWD\b/i.test(tab) ? 'wd' : 'dep') : '';
 const PROMO_BK = t => /PROMOTION|PROMO\b/.test(t), REBATE_BK = t => /REBATE/.test(t), REFF_BK = t => /REF+E?RR?AL|REFF\b|REFCOMM/.test(t);
 // semua baris buku tanggal tgl -> rows [{tab,row,tgl,user,jam,cs,kunci,jenis:'dep'|'wd'|'up'|'cut'|'luar', nominal, coin}]
 // coin = efek ke coin agent: kolom bank +v (deposit) = coin −v, kolom bank −v (WD) = coin +v, UP / CUT (kolom A) = coin ±v
@@ -474,12 +477,12 @@ function bacaBuku(wb, tgl){
       const r = R[i]; if(!r) continue; const dt = bkTgl(r[K.cD]), v = Math.round(bkAngka(r[0])); if(!dt || !v) continue;
       tambah(dt, v);
       if(dt !== tgl){ const u2 = String(r[K.cU] == null ? '' : r[K.cU]).trim(); if(dekat(dt) && u2){ const tk = r.map(bkUp).join(' | ');
-        if(!(REBATE_BK(tk) || REFF_BK(tk) || PROMO_BK(tk) || (/BONUS/.test(tk) && v < 0))) lain.push({tab: n, row: i + 1, tgl: dt, user: u2, jam: K.cT >= 0 ? jamDari(r[K.cT]) : '', kunci: 'UP / CUT', jenis: v > 0 ? 'up' : 'cut', nominal: v, coin: v,
+        if(!(REBATE_BK(tk) || REFF_BK(tk) || PROMO_BK(tk) || (/BONUS/.test(tk) && v < 0) || QH_UC(r, K.cC >= 0 ? r[K.cC] : '', n))) lain.push({tab: n, row: i + 1, tgl: dt, user: u2, jam: K.cT >= 0 ? jamDari(r[K.cT]) : '', kunci: 'UP / CUT', jenis: v > 0 ? 'up' : 'cut', nominal: v, coin: v,
           ket: r.filter(x => String(x).trim()).slice(1).map(String).filter(x => !/^\d+(\.\d+)?$/.test(x)).join(' · ').slice(0, 80)}); } continue; }
       const teks = r.map(bkUp).join(' | ');
       rows.push({tab: n, row: i + 1, tgl: dt, user: String(r[K.cU] == null ? '' : r[K.cU]).trim(), jam: K.cT >= 0 ? jamDari(r[K.cT]) : '', cs: K.cC >= 0 ? String(r[K.cC] || '').trim() : '',
         kunci: 'UP / CUT', jenis: v > 0 ? 'up' : 'cut', nominal: v, coin: v,
-        kat: REBATE_BK(teks) ? 'rebate' : REFF_BK(teks) ? 'reff' : (PROMO_BK(teks) || (/BONUS/.test(teks) && v < 0)) ? 'promo' : '',
+        kat: REBATE_BK(teks) ? 'rebate' : REFF_BK(teks) ? 'reff' : (PROMO_BK(teks) || (/BONUS/.test(teks) && v < 0)) ? 'promo' : QH_UC(r, K.cC >= 0 ? r[K.cC] : '', n),
         ket: r.filter(x => String(x).trim()).slice(1).map(String).filter(x => !/^\d+(\.\d+)?$/.test(x)).join(' · ').slice(0, 100)});
     }
   }
@@ -633,7 +636,7 @@ document.head.appendChild(css);
 const btn = document.createElement('button'); btn.id = 'clvb-btn'; btn.textContent = '🪙 Coin Log vs BO';
 const pn = document.createElement('div'); pn.id = 'clvb';
 pn.innerHTML = `<button class="x" type="button" id="clvb-x">×</button>
-  <h3>📒 Buku vs BO · 🪙 Coin Log <small>v0.2.4</small></h3>
+  <h3>📒 Buku vs BO · 🪙 Coin Log <small>v0.2.5</small></h3>
   <small>Coin Log <b>D 01:00:00 – D+1 00:59:59</b> vs BO Transaction New Record <b>Confirm</b>, jam confirm <b>D 00:00 – 23:59</b> WIB.
   Arah harus kebalik: <b>BO Credit = Coin Log Debit</b>, <b>BO Debit = Coin Log Credit</b>.</small>
   <div class="bar"><button type="button" id="clvb-prev">◀</button><input type="date" id="clvb-tgl"><button type="button" id="clvb-next">▶</button>
