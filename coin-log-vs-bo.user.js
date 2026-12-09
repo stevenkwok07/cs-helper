@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Coin Log vs BO (per TID)
 // @namespace    http://tampermonkey.net/
-// @version      0.2.9
+// @version      0.2.10
 // @description  Script terpisah (sementara) dari WD Auto Manager. Coin Log (BO Credit Logs, 1 hari = D 01:00:00 – D+1 00:59:59) dicocokin ke BO Transaction New Record (Confirm, confirm D 00:00 – 23:59 WIB) per TID. Arah harus KEBALIK: BO Credit = Coin Log Debit, BO Debit = Coin Log Credit.
 // @author       You
 // @include      *instant_transaction*
@@ -44,6 +44,7 @@
  * v0.2.7: checkbox form BO ikut bawaan (GIGA Show Promotion dicentang -> promotion BO kebaca).
  * v0.2.8: GIGA Fund Method "ALL" nggak termasuk Promotion -> semua pilihan Fund Method dicentang satu-satu.
  * v0.2.9: GIGA payment gateway: WD "(QRISHOKI) Bank / BCA", deposit "Bank / QRISHOKI".
+ * v0.2.10: notes adjustment "QHOKI" (mis. PENDING WD QHOKI) juga dianggap QRISHOKI.
  * Saldo: Credit = coin agent naik. Saldo akhir − awal ≠ total trx (Credit − Debit) -> sisanya top up / mutasi di luar trx ber-TID.
  */
 (() => {
@@ -542,7 +543,7 @@ async function bukuVsBO(r, K){
   const pgBuku = k => { const x = bkKunci(k).replace(/[\s-]/g, ''); return QH_BK(k) ? 'QRISHOKI' : [...PG].find(p => { const q = p.replace(/[\s-]/g, ''); return x === q || (x.length >= 4 && q.startsWith(x)) || (q.length >= 4 && x.startsWith(q)); }) || ''; };
   const katBO = b => { const t = tipeLog(b), f = b.fm || '';
     // v0.2.6: Adjustment yang notes-nya QRISHOKI / QH (mis. "QRISHOKI WD PENDING" = tarik saldo WD QRISHOKI pending) = urusan QRISHOKI -> total QRISHOKI
-    if(/adjust/i.test(t + ' ' + f)) return /qrishoki|qris hoki|\bqh\b/i.test(b.notes || '') ? 'pg:QRISHOKI:' + (b.debit ? 'wd' : 'dep') : '';
+    if(/adjust/i.test(t + ' ' + f)) return /qrishoki|qris\s*hoki|q\s*hoki|\bqh\b/i.test(b.notes || '') ? 'pg:QRISHOKI:' + (b.debit ? 'wd' : 'dep') : '';
     if(/cashrebate|rebate/i.test(t) || (!t && /rebate/i.test(f))) return 'rebate';
     if(/refcomm|referral/i.test(t) || (!t && /refcomm|referral|reff\b/i.test(f))) return 'reff';
     if(/promotion|turnover reached|reach to/i.test(t) || (!t && /promo|bonus/i.test(f))) return 'promo';
@@ -652,7 +653,7 @@ document.head.appendChild(css);
 const btn = document.createElement('button'); btn.id = 'clvb-btn'; btn.textContent = '🪙 Coin Log vs BO';
 const pn = document.createElement('div'); pn.id = 'clvb';
 pn.innerHTML = `<button class="x" type="button" id="clvb-x">×</button>
-  <h3>📒 Buku vs BO · 🪙 Coin Log <small>v0.2.9</small></h3>
+  <h3>📒 Buku vs BO · 🪙 Coin Log <small>v0.2.10</small></h3>
   <small>Coin Log <b>D 01:00:00 – D+1 00:59:59</b> vs BO Transaction New Record <b>Confirm</b>, jam confirm <b>D 00:00 – 23:59</b> WIB.
   Arah harus kebalik: <b>BO Credit = Coin Log Debit</b>, <b>BO Debit = Coin Log Credit</b>.</small>
   <div class="bar"><button type="button" id="clvb-prev">◀</button><input type="date" id="clvb-tgl"><button type="button" id="clvb-next">▶</button>
