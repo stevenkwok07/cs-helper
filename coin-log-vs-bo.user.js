@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Coin Log vs BO (per TID)
 // @namespace    http://tampermonkey.net/
-// @version      0.2.10
+// @version      0.2.11
 // @description  Script terpisah (sementara) dari WD Auto Manager. Coin Log (BO Credit Logs, 1 hari = D 01:00:00 – D+1 00:59:59) dicocokin ke BO Transaction New Record (Confirm, confirm D 00:00 – 23:59 WIB) per TID. Arah harus KEBALIK: BO Credit = Coin Log Debit, BO Debit = Coin Log Credit.
 // @author       You
 // @include      *instant_transaction*
@@ -45,6 +45,7 @@
  * v0.2.8: GIGA Fund Method "ALL" nggak termasuk Promotion -> semua pilihan Fund Method dicentang satu-satu.
  * v0.2.9: GIGA payment gateway: WD "(QRISHOKI) Bank / BCA", deposit "Bank / QRISHOKI".
  * v0.2.10: notes adjustment "QHOKI" (mis. PENDING WD QHOKI) juga dianggap QRISHOKI.
+ * v0.2.11: Adjustment BO dipasangin dulu per ID ke baris buku kolom PG (ID + nominal sama) -> tampil per ID (= pas); nggak ada pasangan baru ke total QRISHOKI.
  * Saldo: Credit = coin agent naik. Saldo akhir − awal ≠ total trx (Credit − Debit) -> sisanya top up / mutasi di luar trx ber-TID.
  */
 (() => {
@@ -557,6 +558,13 @@ async function bukuVsBO(r, K){
   const klas = y => { if(y.kat || /up|cut|b1/.test(y.jenis)) return; const p = pgBuku(y.kunci) || (y.jenis === 'wd' && lump.has(y.kunci) ? 'QRISHOKI' : '');
     if(p) y.kat = 'pg:' + p + (y.jenis === 'wd' ? ':wd' : ':dep'); };
   K.rows.forEach(klas); (K.lain || []).forEach(y => { klas(y); if(!y.kat && QH_BK(y.kunci)) y.kat = 'pg'; });
+  // v0.2.11: Adjustment BO dipasangin dulu per ID ke baris buku di kolom PG (mis. "PENDING WD QHOKI" dicatat di kolom QRISHOKI tab JMPAY, ada ID-nya).
+  // ID + efek coin sama -> dua-duanya keluar dari total PG, masuk tabel per ID (= pas). Nggak ada pasangan -> adjustment notes QRISHOKI tetap ke total QRISHOKI.
+  BO.filter(b => /adjust/i.test(b.fm || '') && (!b.kat || /^pg:/.test(b.kat))).forEach(b => {
+    const y = K.rows.find(z => !z.pasAdj && /^pg:/.test(z.kat || '') && z.user && low(z.user) === low(b.user) && Math.abs(z.coin - b.coin) <= TOL);
+    if(!y) return;
+    y.pasAdj = true; y.kunci = y.kunci + ' (kolom PG)'; y.kat = ''; b.kat = '';
+  });
   const perBaris = new Map(); K.rows.forEach(y => { if(!/up|cut|b1/.test(y.jenis)) { const k = y.tab + '|' + y.row; if(!perBaris.has(k)) perBaris.set(k, y); } });
   K.rows.forEach(y => { if(y.jenis === 'b1'){ const z = perBaris.get(y.tab + '|' + y.row); if(z){ y.kat = z.kat; y.kunci = z.kunci + ' · NOMINAL (B1)'; } } });
   const pgKat = [...new Set([...BO, ...K.rows].map(x => x.kat).filter(k => /^pg:/.test(k || '')))].sort((a, b) => (b.includes('QRISHOKI') - a.includes('QRISHOKI')) || a.localeCompare(b));
@@ -653,7 +661,7 @@ document.head.appendChild(css);
 const btn = document.createElement('button'); btn.id = 'clvb-btn'; btn.textContent = '🪙 Coin Log vs BO';
 const pn = document.createElement('div'); pn.id = 'clvb';
 pn.innerHTML = `<button class="x" type="button" id="clvb-x">×</button>
-  <h3>📒 Buku vs BO · 🪙 Coin Log <small>v0.2.10</small></h3>
+  <h3>📒 Buku vs BO · 🪙 Coin Log <small>v0.2.11</small></h3>
   <small>Coin Log <b>D 01:00:00 – D+1 00:59:59</b> vs BO Transaction New Record <b>Confirm</b>, jam confirm <b>D 00:00 – 23:59</b> WIB.
   Arah harus kebalik: <b>BO Credit = Coin Log Debit</b>, <b>BO Debit = Coin Log Credit</b>.</small>
   <div class="bar"><button type="button" id="clvb-prev">◀</button><input type="date" id="clvb-tgl"><button type="button" id="clvb-next">▶</button>
