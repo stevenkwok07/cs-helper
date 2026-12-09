@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.92.1
+// @version      2.92.2
 // @description  Dashboard auto confirm / reject WD per gateway (jenis bank / e-wallet dibaca dari BO per web) & nominal + Refund Bridge (mode Tab qrishoki: tab mati / ketiduran -> otomatis ambil langsung pakai login qrishoki Chrome ini) + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + NEW MEMBER (WD pertama / "First Time" di BO) bisa ON / OFF: OFF = nggak di-auto confirm / auto reject, dibiarkan pending + CEK INVALID WB100% (WELCOME BONUS 100% + daftar pakai E-wallet / SEABANK / JENIUS / BTPN / JAGO / ALLO: INVALID / CANCEL PROMO = WD ditahan + format CUT SALDO, yang lolos diproses) + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal) + Balance Mutation Report qrishoki (Settlement hari ini, Gross / Nett bisa di-copy) + Selisih Deposit (qrishoki Success per paid date vs BO Transaction New Record Credit Confirm, keluarin ID + nominal + TID yang selisih) + Selisih Withdraw (qrishoki Withdraw Report Success, Total Amount vs BO Debit Confirm yang diproses Payment Gateway) + Cek Buku BO UG & GIGA (COIN buku per tanggal = rumus COIN HISTORY!A3 s/d tanggal itu vs saldo akhir Coin Log 01:00:00 – 00:59:59 besoknya, cek utama + Google Sheet semua tab & semua baris (kecuali tab di-lock) vs BO Transaction Summary per fund method + Withdraw (WD yang di-confirm lalu di-adjust balik nggak dihitung selisih) + Promotion + Rebate, Credit Log ber-ID vs UP / CUT CREDIT, cek ID + nominal kalau nggak pas) + Coin Log (BO Credit Logs per hari 01:00:00 – 00:59:59 besoknya, download Excel + salin saldo akhir). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO + Sesi qrishoki tempel (qrishoki login di profile Chrome lain, tanpa bridge) + Login qrishoki khusus menu Settlement per web (ikut Refund / Chrome ini / Profile lain)
 // @author       You
 // @include      *instant_transaction*
@@ -9335,16 +9335,30 @@ function gmGet(url, headers){
   const jaga = new Promise((_, rej) => setTimeout(() => { try { req && req.abort && req.abort(); } catch (e) {} rej(new Error('timeout (nyangkut)')); }, 25000));
   return Promise.race([p, jaga]);
 }
+// v2.92.2: ambil pakai fetch() biasa dulu (GitHub ngizinin CORS). Di sebagian Chrome, GM_xmlhttpRequest ke GitHub
+//   nyangkut / ditahan Tampermonkey -> tombol Update kejebak di "Cek…". GM cuma jadi cadangan.
+async function ambilTeks(url, headers){
+  const ctl = new AbortController(), to = setTimeout(() => ctl.abort(), 20000);
+  try{
+    const r = await fetch(url, { headers: headers || {}, cache: 'no-store', credentials: 'omit', signal: ctl.signal });
+    if (r.status !== 200) throw new Error('GitHub HTTP ' + r.status);
+    return await r.text();
+  }catch(e){
+    if (/GitHub HTTP/.test(e.message)) throw e;
+    lg('fetch GitHub gagal (' + e.message + '), coba GM_xmlhttpRequest');
+    return gmGet(url, headers);
+  }finally{ clearTimeout(to); }
+}
 async function fetchCode(){
   let blok = 0; try { blok = +localStorage.getItem(K_API_BLOK) || 0; } catch (e) {}
   if (Date.now() - blok > 30 * 60000){
-    try{ return await gmGet(API_URL + '&t=' + Date.now(), { 'Accept': 'application/vnd.github.raw' }); }
+    try{ return await ambilTeks(API_URL + '&t=' + Date.now(), { 'Accept': 'application/vnd.github.raw' }); }
     catch(e){
       lg('GitHub API gagal (' + e.message + '), pakai raw');
       if (/HTTP 40[39]|HTTP 429/.test(e.message)) { try { localStorage.setItem(K_API_BLOK, String(Date.now())); } catch (x) {} }
     }
   }
-  return gmGet(UPDATE_URL + '?t=' + Date.now());
+  return ambilTeks(UPDATE_URL + '?t=' + Date.now());
 }
 const env = { version: VERSION_TERPASANG, stop: null, autoStart: false };
 const U = { st: 'idle', ver: '', msg: '', h: null, code: '' };

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Loader)
 // @namespace    http://tampermonkey.net/
-// @version      1.2.0
+// @version      1.3.0
 // @description  Loader kecil WD Auto Manager. Kode lengkapnya diambil dari GitHub (stevenkwok07/cs-helper → wd-auto-manager.user.js), disimpan di browser, lalu dijalankan. Update: tombol ⬆ Update di dashboard (tanpa refresh) atau otomatis waktu halaman dibuka lagi.
 // @author       You
 // @include      *instant_transaction*
@@ -54,11 +54,24 @@
     onerror: () => rej(new Error('jaringan error')),
     ontimeout: () => rej(new Error('timeout'))
   }));
+  // v1.3.0: fetch() biasa dulu (GitHub ngizinin CORS), GM_xmlhttpRequest cuma cadangan
+  //   (di sebagian Chrome GM ke GitHub nyangkut). API 403 (limit per IP) -> langsung raw.
+  async function ambil(url, headers) {
+    const ctl = new AbortController(), to = setTimeout(() => ctl.abort(), 20000);
+    try {
+      const r = await fetch(url + (url.includes('?') ? '&' : '?') + 't=' + Date.now(), { headers: headers || {}, cache: 'no-store', credentials: 'omit', signal: ctl.signal });
+      if (r.status !== 200) throw new Error('GitHub HTTP ' + r.status);
+      return await r.text();
+    } catch (e) {
+      if (/GitHub HTTP/.test(e.message)) throw e;
+      return gmGet(url, headers);
+    } finally { clearTimeout(to); }
+  }
   // GitHub API dulu (cache ~1 menit), gagal -> raw (cache sampai 5 menit)
   async function ambilKode() {
     let code;
-    try { code = await gmGet(API, { Accept: 'application/vnd.github.raw' }); }
-    catch (e) { code = await gmGet(RAW); }
+    try { code = await ambil(API, { Accept: 'application/vnd.github.raw' }); }
+    catch (e) { code = await ambil(RAW); }
     if (!/==UserScript==/.test(code) || !verDari(code) || !/function APP\(env\)/.test(code)) throw new Error('file di GitHub bukan WD Auto Manager');
     return code;
   }
