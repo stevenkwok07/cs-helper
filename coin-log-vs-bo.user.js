@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Coin Log vs BO (per TID)
 // @namespace    http://tampermonkey.net/
-// @version      0.2.5
+// @version      0.2.6
 // @description  Script terpisah (sementara) dari WD Auto Manager. Coin Log (BO Credit Logs, 1 hari = D 01:00:00 – D+1 00:59:59) dicocokin ke BO Transaction New Record (Confirm, confirm D 00:00 – 23:59 WIB) per TID. Arah harus KEBALIK: BO Credit = Coin Log Debit, BO Debit = Coin Log Credit.
 // @author       You
 // @include      *instant_transaction*
@@ -40,6 +40,7 @@
  * v0.2.3: Notes BO ditampilin · ⚠ DOUBLE? = Adjustment yang ID + nominal-nya sama kayak deposit payment gateway / adjustment lain hari itu.
  * v0.2.4: ID yang selisih dicari di tanggal lain (BO per username + buku) -> nutup persis = ✓ ijo + note (adjustment / WD tanggal berapa + notes).
  * v0.2.5: UP / CUT dengan CS "QH" masuk total QRISHOKI (WITHDRAW = WD, lainnya = deposit), nggak per ID.
+ * v0.2.6: Adjustment BO notes QRISHOKI / QH -> total QRISHOKI. Dalam 1 ID baris BO & buku yang sama = pas (redup), yang selisih di atas.
  * Saldo: Credit = coin agent naik. Saldo akhir − awal ≠ total trx (Credit − Debit) -> sisanya top up / mutasi di luar trx ber-TID.
  */
 (() => {
@@ -530,7 +531,8 @@ async function bukuVsBO(r, K){
   const PG = new Set([...F.pgNama, ...[...r.B.values()].map(b => b.pg).filter(x => x && x !== 'PG'), 'QRISHOKI'].map(bkKunci));
   const pgBuku = k => { const x = bkKunci(k).replace(/[\s-]/g, ''); return QH_BK(k) ? 'QRISHOKI' : [...PG].find(p => { const q = p.replace(/[\s-]/g, ''); return x === q || (x.length >= 4 && q.startsWith(x)) || (q.length >= 4 && x.startsWith(q)); }) || ''; };
   const katBO = b => { const t = tipeLog(b), f = b.fm || '';
-    if(/adjust/i.test(t + ' ' + f)) return '';
+    // v0.2.6: Adjustment yang notes-nya QRISHOKI / QH (mis. "QRISHOKI WD PENDING" = tarik saldo WD QRISHOKI pending) = urusan QRISHOKI -> total QRISHOKI
+    if(/adjust/i.test(t + ' ' + f)) return /qrishoki|qris hoki|\bqh\b/i.test(b.notes || '') ? 'pg:QRISHOKI:' + (b.debit ? 'wd' : 'dep') : '';
     if(/cashrebate|rebate/i.test(t) || (!t && /rebate/i.test(f))) return 'rebate';
     if(/refcomm|referral/i.test(t) || (!t && /refcomm|referral|reff\b/i.test(f))) return 'reff';
     if(/promotion|turnover reached|reach to/i.test(t) || (!t && /promo|bonus/i.test(f))) return 'promo';
@@ -556,6 +558,10 @@ async function bukuVsBO(r, K){
   const U = new Map(), u = id => { const k = low(id) || '(tanpa ID)'; return U.get(k) || U.set(k, {user: id || '(tanpa ID)', buku: [], bo: [], sBuku: 0, sBO: 0}).get(k); };
   K.rows.filter(y => !y.kat).forEach(y => { const x = u(y.user); x.buku.push(y); x.sBuku += y.coin; });
   BO.filter(b => !b.kat).forEach(b => { const x = u(b.user); x.bo.push(b); x.sBO += b.coin; });
+  // v0.2.6: di dalam 1 ID, baris BO & buku yang nominal + arahnya sama dipasangin (= pas, nggak selisih); yang sisa ditaruh di atas
+  U.forEach(x => { const sisa = x.buku.slice();
+    x.bo.forEach(b => { const j = sisa.findIndex(y => Math.abs(y.coin - b.coin) <= TOL); if(j >= 0){ b.pas = true; sisa[j].pas = true; sisa.splice(j, 1); } });
+    x.bo.sort((a, c) => !!a.pas - !!c.pas); x.buku.sort((a, c) => !!a.pas - !!c.pas); });
   const user = [...U.values()].map(x => Object.assign(x, {selisih: x.sBuku - x.sBO})).filter(x => Math.abs(x.selisih) > TOL)
     .sort((a, b) => (a.user === '(tanpa ID)') - (b.user === '(tanpa ID)') || Math.abs(b.selisih) - Math.abs(a.selisih));
   // v0.2.3 DOUBLE ADJUST: Adjustment (credit) yang ID + nominal-nya sama kayak deposit payment gateway (NETZPAY, QRISHOKI, …) / adjustment lain di hari itu
@@ -636,7 +642,7 @@ document.head.appendChild(css);
 const btn = document.createElement('button'); btn.id = 'clvb-btn'; btn.textContent = '🪙 Coin Log vs BO';
 const pn = document.createElement('div'); pn.id = 'clvb';
 pn.innerHTML = `<button class="x" type="button" id="clvb-x">×</button>
-  <h3>📒 Buku vs BO · 🪙 Coin Log <small>v0.2.5</small></h3>
+  <h3>📒 Buku vs BO · 🪙 Coin Log <small>v0.2.6</small></h3>
   <small>Coin Log <b>D 01:00:00 – D+1 00:59:59</b> vs BO Transaction New Record <b>Confirm</b>, jam confirm <b>D 00:00 – 23:59</b> WIB.
   Arah harus kebalik: <b>BO Credit = Coin Log Debit</b>, <b>BO Debit = Coin Log Credit</b>.</small>
   <div class="bar"><button type="button" id="clvb-prev">◀</button><input type="date" id="clvb-tgl"><button type="button" id="clvb-next">▶</button>
@@ -790,10 +796,11 @@ function renderBuku(){
   const L = B.ltSelesai ? [...B.user].sort((a, b) => !!a.lintas - !!b.lintas) : B.user, MX = 300;
   const tr = x => { const n = Math.max(x.bo.length, x.buku.length, 1), out = [];
     for(let i = 0; i < n; i++){ const b = x.bo[i], y = x.buku[i];
-      out.push(`<tr style="${i ? '' : 'border-top:2px solid #3b3670;'}${x.lintas ? 'background:#0f2a1c' : ''}"><td>${b ? esc(b.user) : ''}</td><td class="n">${b ? boNom(b) : ''}</td>
+      const dim = c => c && c.pas ? ' style="opacity:.45"' : '';
+      out.push(`<tr style="${i ? '' : 'border-top:2px solid #3b3670;'}${x.lintas ? 'background:#0f2a1c' : ''}"><td${dim(b)}>${b ? esc(b.user) + (b.pas ? ' <small>= pas</small>' : '') : ''}</td><td class="n"${dim(b)}>${b ? boNom(b) : ''}</td>
         <td>${i ? '' : '<b class="' + (x.lintas ? 'ok' : '') + '" style="display:inline;font-size:13px">' + (x.lintas ? '✓ ' : '') + esc(x.user) + '</b>'}</td><td class="n ${x.lintas ? 'ok' : x.selisih > 0 ? 'warn' : 'bad'}">${i ? '' : '<b>' + sgn(x.selisih) + '</b>'}</td>
-        <td class="n">${y && /up|cut/.test(y.jenis) ? rp(y.nominal) : ''}</td><td>${y ? esc(y.tgl.slice(5)) : ''}</td><td>${y ? esc(y.jam) : ''}</td><td>${y ? esc(y.cs) : ''}</td>
-        <td>${y ? esc(y.user) : ''}</td><td class="n">${y && !/up|cut/.test(y.jenis) ? rp(y.nominal) : ''}</td>
+        <td class="n"${dim(y)}>${y && /up|cut/.test(y.jenis) ? rp(y.nominal) : ''}</td><td${dim(y)}>${y ? esc(y.tgl.slice(5)) : ''}</td><td${dim(y)}>${y ? esc(y.jam) : ''}</td><td${dim(y)}>${y ? esc(y.cs) : ''}</td>
+        <td${dim(y)}>${y ? esc(y.user) + (y.pas ? ' <small>= pas</small>' : '') : ''}</td><td class="n"${dim(y)}>${y && !/up|cut/.test(y.jenis) ? rp(y.nominal) : ''}</td>
         <td><small>${y ? esc(y.kunci + ' · ' + y.tab + ' baris ' + y.row) + (y.ket ? ' · ' + esc(y.ket) : '') : ''}${b ? (y ? '<br>' : '') + 'BO TID ' + esc(b.tid) + ' · ' + esc(b.fm) + ' · confirm ' + esc(b.conf.slice(5)) + (b.notes ? ' · <b style="display:inline;font-size:11px;color:#c4b5fd">📝 ' + esc(b.notes) + '</b>' : '') + (b.dobel ? '<br><b style="display:inline;font-size:11px" class="bad">⚠ DOUBLE? sama ID + nominal: ' + esc(b.dobel) + '</b>' : '') : ''}${!i && x.ket && !x.lintas ? '<br><span class="warn">' + esc(x.ket) + '</span>' : ''}${!i && x.lintas ? '<br><b class="ok" style="display:inline;font-size:11px">✓ lintas tanggal ' + esc(x.lintasTgl) + ': ' + esc(x.lintas) + '</b>' : ''}${!i && !x.lintas && x.lintasCalon ? '<br><span style="color:#9a96c0">tanggal lain (nggak pas): ' + esc(x.lintasCalon) + '</span>' : ''}</small></td></tr>`); }
     return out.join(''); };
   bukuEl.innerHTML = `
