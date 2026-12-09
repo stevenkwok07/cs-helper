@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.91.0
-// @description  Dashboard auto confirm / reject WD per gateway (jenis bank / e-wallet dibaca dari BO per web) & nominal + Refund Bridge (mode Tab qrishoki: tab mati / ketiduran -> otomatis ambil langsung pakai login qrishoki Chrome ini) + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + NEW MEMBER (WD pertama / "First Time" di BO) bisa ON / OFF: OFF = nggak di-auto confirm / auto reject, dibiarkan pending + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal) + Balance Mutation Report qrishoki (Settlement hari ini, Gross / Nett bisa di-copy) + Selisih Deposit (qrishoki Success per paid date vs BO Transaction New Record Credit Confirm, keluarin ID + nominal + TID yang selisih) + Selisih Withdraw (qrishoki Withdraw Report Success, Total Amount vs BO Debit Confirm yang diproses Payment Gateway) + Cek Buku BO UG & GIGA (COIN buku per tanggal = rumus COIN HISTORY!A3 s/d tanggal itu vs saldo akhir Coin Log 01:00:00 – 00:59:59 besoknya, cek utama + Google Sheet semua tab & semua baris (kecuali tab di-lock) vs BO Transaction Summary per fund method + Withdraw (WD yang di-confirm lalu di-adjust balik nggak dihitung selisih) + Promotion + Rebate, Credit Log ber-ID vs UP / CUT CREDIT, cek ID + nominal kalau nggak pas) + Coin Log (BO Credit Logs per hari 01:00:00 – 00:59:59 besoknya, download Excel + salin saldo akhir). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO + Sesi qrishoki tempel (qrishoki login di profile Chrome lain, tanpa bridge) + Login qrishoki khusus menu Settlement per web (ikut Refund / Chrome ini / Profile lain)
+// @version      2.92.0
+// @description  Dashboard auto confirm / reject WD per gateway (jenis bank / e-wallet dibaca dari BO per web) & nominal + Refund Bridge (mode Tab qrishoki: tab mati / ketiduran -> otomatis ambil langsung pakai login qrishoki Chrome ini) + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + NEW MEMBER (WD pertama / "First Time" di BO) bisa ON / OFF: OFF = nggak di-auto confirm / auto reject, dibiarkan pending + CEK INVALID WB100% (WELCOME BONUS 100% + daftar pakai E-wallet / SEABANK / JENIUS / BTPN / JAGO / ALLO: INVALID / CANCEL PROMO = WD ditahan + format CUT SALDO, yang lolos diproses) + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal) + Balance Mutation Report qrishoki (Settlement hari ini, Gross / Nett bisa di-copy) + Selisih Deposit (qrishoki Success per paid date vs BO Transaction New Record Credit Confirm, keluarin ID + nominal + TID yang selisih) + Selisih Withdraw (qrishoki Withdraw Report Success, Total Amount vs BO Debit Confirm yang diproses Payment Gateway) + Cek Buku BO UG & GIGA (COIN buku per tanggal = rumus COIN HISTORY!A3 s/d tanggal itu vs saldo akhir Coin Log 01:00:00 – 00:59:59 besoknya, cek utama + Google Sheet semua tab & semua baris (kecuali tab di-lock) vs BO Transaction Summary per fund method + Withdraw (WD yang di-confirm lalu di-adjust balik nggak dihitung selisih) + Promotion + Rebate, Credit Log ber-ID vs UP / CUT CREDIT, cek ID + nominal kalau nggak pas) + Coin Log (BO Credit Logs per hari 01:00:00 – 00:59:59 besoknya, download Excel + salin saldo akhir). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO + Sesi qrishoki tempel (qrishoki login di profile Chrome lain, tanpa bridge) + Login qrishoki khusus menu Settlement per web (ikut Refund / Chrome ini / Profile lain)
 // @author       You
 // @include      *instant_transaction*
 // @include      *instanttransaction*
@@ -519,6 +519,7 @@ const DEF = {
   dblKuning: true, dblAbu: true,
   refundOn: true, refundSrc: 'chrome', refundAuto: false, autoSuspend: true, refundRemark: 'BANK OFFLINE / BANK GANGGUAN',
   manualRemark: 'BANK OFFLINE / BANK GANGGUAN',
+  cekWB: true,      // v2.92.0: cek INVALID WB100% sebelum auto confirm (yang kena = ditahan + format CUT SALDO)
   newMember: true   // v2.67.0: WD NEW MEMBER (badge "First Time" di BO) ikut diproses otomatis? OFF = dibiarkan pending
 };
 const cfg = JSON.parse(JSON.stringify(DEF));
@@ -768,6 +769,8 @@ function rencana(r){
     return {a:'reject', alasan:cfg.remark, src:'gateway'};
   }
   if(!cfg.autoConfirm) return {a:'manual', why:'auto confirm OFF'};
+  // v2.92.0: cek WB100% — INVALID / CANCEL PROMO / belum selesai dicek -> ditahan (nggak di-confirm)
+  { const t=wbTahan(r); if(t) return {a:'manual', why:t}; }
   if(REFUND_IDS.has(normTid(r.trx))) return {a:'manual', why:'ada di daftar refund — nggak pernah di-confirm'};
   // bridge nyala tapi error -> jangan confirm dulu, takutnya ada refund yang nggak kedeteksi
   if(cfg.refundOn && bridgeErr) return {a:'manual', why:'refund nggak bisa dicek (error)'};
@@ -1513,6 +1516,248 @@ function renderRisk(){
     : `<tr><td colspan="3" class="empty">${belum ? 'Lagi ngecek Game Statement member…' : 'Nggak ada member WD pending yang main sport'}</td></tr>`;
 }
 
+// ===== CEK WB100% INVALID (v2.92.0) =====
+// Dari script "CEK PROMO WB100% INVALID". Tiap member WD pending dicek:
+//   member ambil WELCOME BONUS 100% + daftar pakai E-wallet / SEABANK / JENIUS / BTPN / JAGO / ALLO (bank pertama di Bank Listing)
+//   + klaim WB mulai WB_MULAI -> cek sesi WB:
+//     belumMain (saldo masih utuh / WB belum di-confirm) -> CANCEL PROMO WB100%   (nggak di-confirm)
+//     wd / kebawa / aktif                                 -> INVALID WB100%       (nggak di-confirm, format CUT SALDO)
+//     hangus / dicut / aman                               -> lolos, diproses kayak biasa
+// Selama belum selesai dicek, WD ditahan dulu (nggak di-auto confirm).
+const WB_BANK_TERLARANG = /SEA\s*BANK|JENIUS|BTPN|JAGO|ALLO\s*BANK|\bALLO\b/i;
+const WB_RE = /^WELCOME\s*BONUS\s*100\s*%$/i;              // "WELCOME BONUS 100% SETIAP HARI" = promo biasa
+const WB_IN_TEXT = /WELCOME\s*BONUS\s*100\s*%(?!\s*SETIAP)/i;
+const WB_MULAI = '2026-12-05';                              // aturan berlaku untuk klaim WB mulai tanggal ini
+const WB_SISA_HANGUS = 1000;                                // saldo sebelum redepo < ini = WB hangus (kalah) -> WD boleh
+const WB_TTL_AMAN = 10 * 60 * 1000, WB_TTL_LANGGAR = 2 * 60 * 1000, WB_JEDA_GAGAL = 30 * 1000;
+const WB_PARALEL = 4;
+const WBC = new Map();   // pid -> {st:'load'|'ok'|'err', t, state, cut?, pesan?}
+
+const wbTxt = el => (el ? el.textContent.replace(/\s+/g, ' ').trim() : '');
+const wbNum = s => parseFloat(String(s || '').replace(/,/g, '')) || 0;
+const wbYmd = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+const wbBesok = () => wbYmd(new Date(Date.now() + 864e5));
+const wbDoc = html => new DOMParser().parseFromString(/<table/i.test(html) ? html : '<table>' + html + '</table>', 'text/html');
+const wbBatal = t => /reject|cancel|fail/i.test(t.status);
+const wbDetik = d => Date.parse(String(d).replace(' ', 'T')) / 1000;
+async function wbPost(path, params){
+  const body = new URLSearchParams({_token: csrf() || ((document.querySelector('input[name="_token"]') || {}).value || '')});
+  params.forEach(([k, v]) => body.append(k, v));
+  const ctl = new AbortController(), to = setTimeout(() => ctl.abort(), 25000);
+  try{
+    const res = await fetch(path, {method:'POST', credentials:'include', headers:HDR_POST, body, signal:ctl.signal});
+    cekRes(res);
+    return res.text();
+  } finally { clearTimeout(to); }
+}
+function wbParsePromo(html){
+  const out = [];
+  wbDoc(html).querySelectorAll('tr').forEach(tr => {
+    const td = tr.querySelectorAll('td'); if(td.length < 6) return;
+    const name = wbTxt(td[2]); if(name) out.push({date: wbTxt(td[1]), name, status: wbTxt(td[4])});
+  });
+  return out.sort((a, b) => (a.date < b.date ? 1 : -1));
+}
+function wbParseBank(html){
+  const accs = [];
+  wbDoc(html).querySelectorAll('table').forEach(tb => {
+    const head = wbTxt(tb.querySelector('thead th:nth-child(2)')) || wbTxt(tb.querySelector('th:nth-child(2)'));
+    const type = /^bank/i.test(head) ? 'bank' : /ewallet|e-wallet/i.test(head) ? 'ewallet' : null;
+    if(!type) return;
+    tb.querySelectorAll('tbody tr').forEach(tr => {
+      const c = tr.children; if(c.length < 6) return;
+      const name = wbTxt(c[1].children[0] || c[1]);
+      if(name) accs.push({type, name, created: wbTxt(c[4])});
+    });
+  });
+  return accs.sort((a, b) => (a.created < b.created ? -1 : 1));   // paling awal = bank daftar
+}
+function wbParseTx(html){
+  const out = [];
+  wbDoc(html).querySelectorAll('tr').forEach(tr => {
+    const c = tr.querySelectorAll('td'); if(c.length < 9) return;
+    const date = wbTxt(c[1]); if(!/^\d{4}-\d{2}-\d{2}/.test(date)) return;
+    out.push({date, tid: wbTxt(c[2]), type: wbTxt(c[3]), bank: wbTxt(c[4]), status: wbTxt(c[5]), remark: wbTxt(c[6]), debit: wbNum(wbTxt(c[7])), credit: wbNum(wbTxt(c[8]))});
+  });
+  return out.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+}
+function wbParseStatement(html){
+  const out = [];
+  wbDoc(html).querySelectorAll('tr').forEach(tr => {
+    const c = tr.querySelectorAll('td'); if(c.length < 8) return;
+    out.push({source: wbTxt(c[2]), ticket: wbTxt(c[3]), before: wbNum(wbTxt(c[5])), after: wbNum(wbTxt(c[6]))});
+  });
+  return out;
+}
+function wbInfo(tx){
+  const wbTx = tx.filter(t => /promotion/i.test(t.type) && WB_IN_TEXT.test(t.bank) && !wbBatal(t)).pop();
+  if(!wbTx) return null;
+  const T = wbTx.date, dekat = t => Math.abs(wbDetik(t.date) - wbDetik(T)) <= 120;
+  const modal = tx.filter(t => /^deposit/i.test(t.type) && !wbBatal(t) && dekat(t)).reduce((a, t) => a + t.credit, 0);
+  return {T, bonus: wbTx.credit, modal};
+}
+async function wbSaldo(code, user){
+  const ah = await wbPost('/account_listing', [['user_name', user], ['rows', '10']]);
+  let saldo = null;
+  wbDoc(ah).querySelectorAll('table').forEach(tb => {
+    if(saldo !== null) return;
+    const ths = [...tb.querySelectorAll('thead th')].map(t => wbTxt(t));
+    const iBal = ths.findIndex(t => /^balance$/i.test(t)), iId = ths.findIndex(t => /^agent\s*id$/i.test(t));
+    if(iBal < 0 || iId < 0) return;
+    tb.querySelectorAll('tbody tr').forEach(tr => { const c = tr.children; if(saldo === null && c[iId] && wbTxt(c[iId]) === code) saldo = wbNum(wbTxt(c[iBal])); });
+  });
+  if(saldo === null) throw new Error('saldo tidak ketemu');
+  return saldo;
+}
+const wbTxHist = (code, dari) => wbPost('/getTransactionHistory/' + code, [['daterange', dari + ' - ' + wbBesok()], ['player_id', code]]).then(wbParseTx);
+async function wbSesi(code, user, dari){
+  const tx = await wbTxHist(code, dari);
+  const w = wbInfo(tx);
+  if(!w) return {state:'belumMain'};   // WB masih pending (deposit belum di-confirm)
+  const after = tx.filter(t => t.date > w.T && !wbBatal(t) && !(/^deposit/i.test(t.type) && Math.abs(wbDetik(t.date) - wbDetik(w.T)) <= 120));
+  if(after.some(t => /adjust/i.test(t.type) && /WB|WELCOME|PROMO|INVALID/i.test(t.remark))) return {state:'dicut'};
+  const first = after.find(t => /^deposit/i.test(t.type) || /withdraw/i.test(t.type));
+  if(!first){
+    try{ const s = await wbSaldo(code, user); if(Math.abs(s - (w.modal + w.bonus)) < 1) return {state:'belumMain'}; }catch(e){}
+    return {state:'aktif'};
+  }
+  if(/withdraw/i.test(first.type)) return {state:'wd'};
+  const stl = wbParseStatement(await wbPost('/statement-log', [['date', dari], ['date_end', wbBesok()], ['row', '100'], ['agent_id', code], ['ticket_id[]', first.tid], ['page', '1']]));
+  const dep = stl.find(x => x.ticket === first.tid && /deposit/i.test(x.source));
+  if(!dep) return {state:'unknown'};
+  return dep.before < WB_SISA_HANGUS ? {state:'hangus', sisa: dep.before} : {state:'kebawa', sisa: dep.before};
+}
+// Potongan: saldo sekarang + WD yang masih pending − modal (deposit waktu klaim WB)
+async function wbHitungCut(code, user, dari){
+  const [saldo, tx] = await Promise.all([wbSaldo(code, user), wbTxHist(code, dari)]);
+  const pending = tx.filter(t => /withdraw/i.test(t.type) && !/confirm|success|approve|reject|cancel|fail/i.test(t.status)).reduce((a, t) => a + t.debit, 0);
+  const w = wbInfo(tx), modal = w ? w.modal : 0, bonus = w ? w.bonus : 0;
+  return {saldo, pending, modal, bonus, cut: saldo + pending - modal};
+}
+async function wbCekMember(code, user){
+  const promos = wbParsePromo(await wbPost('/member_details/promotion', [['player_id', code]]));
+  const wb = promos.find(p => WB_RE.test(p.name));
+  if(!wb) return {state:'aman'};
+  if(wb.date && wb.date.slice(0, 10) < WB_MULAI) return {state:'aman', why:'klaim WB sebelum aturan'};
+  const accs = wbParseBank(await wbPost('/member_details/bank_listing', [['player_id', code]]));
+  if(!accs.length) return {state:'unknown', why:'bank daftar nggak kebaca'};
+  const bank = accs[0];
+  if(!(bank.type === 'ewallet' || WB_BANK_TERLARANG.test(bank.name))) return {state:'aman'};
+  const dari = (wb.date || wbYmd(new Date(Date.now() - 864e5))).slice(0, 10);
+  const s = await wbSesi(code, user, dari);
+  const hasil = Object.assign({bank: bank.name, wbDate: wb.date || ''}, s);
+  if(['wd','kebawa','aktif'].includes(s.state)){
+    try{ hasil.cut = await wbHitungCut(code, user, dari); }catch(e){ hasil.cutErr = e.message; }
+  }
+  return hasil;
+}
+const wbLanggar = st => st === 'wd' || st === 'kebawa' || st === 'aktif';
+const WB_KET = {wd:'WD duluan setelah klaim WB', kebawa:'redepo, saldo WB kebawa', aktif:'WB masih jalan / udah main'};
+const fmtRpWB = n => (n < 0 ? '-' : '') + (formatRibuan(Math.round(Math.abs(n))) || '0');
+// Format CUT SALDO (sama dengan note script CEK PROMO WB100%)
+function wbNote(user, d){
+  if(!d || !d.cut) return '';
+  return 'CUT SALDO\n\n' + user + '\n' + fmtRpWB(Math.max(0, d.cut.cut)) + '\nPELANGGARAN WB100%';
+}
+function wbRincian(d){
+  if(!d || !d.cut) return d && d.cutErr ? 'saldo gagal dicek: ' + d.cutErr : '';
+  const c = d.cut;
+  return 'saldo ' + fmtRpWB(c.saldo) + (c.pending ? ' + WD pending ' + fmtRpWB(c.pending) : '') + ' − modal ' + fmtRpWB(c.modal) + ' = ' + fmtRpWB(c.cut) + ' (bonus WB ' + fmtRpWB(c.bonus) + ')';
+}
+// Status WB baris WD: null = cek WB OFF / nggak ada player id
+function wbStatus(r){
+  if(!cfg.cekWB) return null;
+  const pid = playerIdDari(r.key); if(!pid) return null;
+  return WBC.get(pid) || {st:'load'};
+}
+let wbJalan = false;
+async function cekWB(){
+  if(appStop || wbJalan || !cfg.cekWB) return;
+  wbJalan = true;
+  let berubah = false;
+  try{
+    const antri = [], dilihat = new Set();
+    // WD yang paling mungkin di-auto confirm dulu
+    ROWS.forEach(r => {
+      const pid = playerIdDari(r.key); if(!pid || dilihat.has(pid)) return;
+      dilihat.add(pid);
+      const d = WBC.get(pid), umur = d ? Date.now() - d.t : Infinity;
+      const ttl = !d ? 0 : d.st === 'err' ? WB_JEDA_GAGAL : d.st === 'ok' && wbLanggar(d.state) ? WB_TTL_LANGGAR : WB_TTL_AMAN;
+      if(d && d.st !== 'load' && umur < ttl) return;
+      if(!d){ WBC.set(pid, {st:'load', t:0}); berubah = true; }
+      antri.push({pid, user: r.user});
+    });
+    if(berubah) renderPending();
+    let habis = false;
+    const kerja = async () => {
+      while(antri.length && !appStop && !habis){
+        const {pid, user} = antri.shift();
+        const lama = WBC.get(pid);
+        try{
+          const h = await wbCekMember(pid, user);
+          if(wbLanggar(h.state) && !(lama && lama.st === 'ok' && wbLanggar(lama.state)))
+            log('err', `INVALID WB100%: ${user} — WD ditahan`, (WB_KET[h.state] || h.state) + (h.cut ? ' · cut ' + fmtRpWB(Math.max(0, h.cut.cut)) : ''));
+          else if(h.state === 'belumMain' && !(lama && lama.state === 'belumMain'))
+            log('info', `CANCEL PROMO WB100%: ${user} — WD ditahan`, 'saldo WB belum dimainkan');
+          WBC.set(pid, Object.assign({st:'ok', t:Date.now()}, h));
+        }catch(e){
+          WBC.set(pid, {st:'err', pesan: e.name === 'AbortError' ? 'BO lambat (timeout)' : e.message, t:Date.now()});
+          if(/sesi BO habis/.test(e.message)) habis = true;
+        }
+        berubah = true;
+        renderPending();
+      }
+    };
+    await Promise.all(Array.from({length: WB_PARALEL}, kerja));
+  } finally {
+    wbJalan = false;
+    if(berubah){ renderPending(); renderWB(); }
+  }
+}
+function badgeWB(r){
+  const d = wbStatus(r); if(!d) return '';
+  if(d.st === 'load') return '<span class="bd pm">cek WB…</span> ';
+  if(d.st === 'err') return `<span class="bd pm" style="color:#f87171" title="${esc(d.pesan || '')}">cek WB gagal</span> `;
+  if(wbLanggar(d.state)) return `<span class="bd wbx" title="${esc((WB_KET[d.state] || '') + ' · daftar pakai ' + (d.bank || '-') + '\n' + wbRincian(d))}">INVALID WB100%</span> `;
+  if(d.state === 'belumMain') return `<span class="bd wbc" title="Daftar pakai ${esc(d.bank || '-')} · saldo WB belum dimainkan">CANCEL PROMO WB100%</span> `;
+  if(d.state === 'unknown') return `<span class="bd pm" style="color:#fbbf24" title="${esc(d.why || '')}">cek WB manual</span> `;
+  return '';
+}
+// Alasan WD ditahan karena WB (null = lolos)
+function wbTahan(r){
+  const d = wbStatus(r); if(!d) return null;
+  if(d.st === 'load') return 'lagi cek WB100%…';
+  if(d.st === 'err') return 'cek WB100% gagal (' + (d.pesan || 'error') + ')';
+  if(wbLanggar(d.state)) return 'INVALID WB100% — CUT SALDO';
+  if(d.state === 'belumMain') return 'CANCEL PROMO WB100%';
+  if(d.state === 'unknown') return 'cek WB100% manual';
+  return null;
+}
+let WB_LIST = [];
+function renderWB(){
+  if(appStop) return;
+  const body = $('#w-wb-body'); if(!body) return;
+  const seen = new Set();
+  WB_LIST = [];
+  ROWS.forEach(r => {
+    const pid = playerIdDari(r.key); if(!pid || seen.has(pid)) return;
+    const d = WBC.get(pid); if(!d || d.st !== 'ok' || !(wbLanggar(d.state) || d.state === 'belumMain')) return;
+    seen.add(pid);
+    const cancel = d.state === 'belumMain';
+    WB_LIST.push({user: r.user, pid, d, cancel, nominal: r.nominal,
+      teks: cancel ? 'CANCEL PROMO\n\n' + r.user + '\nWELCOME BONUS 100%' : (wbNote(r.user, d) || '')});
+  });
+  const belum = cfg.cekWB ? [...new Set(ROWS.map(r => playerIdDari(r.key)).filter(Boolean))].filter(p => { const d = WBC.get(p); return !d || d.st === 'load'; }).length : 0;
+  $('#w-wb-n').textContent = '(' + WB_LIST.length + ')';
+  $('#w-wb-info').textContent = !cfg.cekWB ? 'Cek WB100% OFF — semua WD diproses tanpa cek WB' : belum ? `masih ngecek ${belum} member…` : 'Aturan: klaim WB100% mulai ' + WB_MULAI + ', daftar pakai E-wallet / SEABANK / JENIUS / BTPN / JAGO / ALLO';
+  $('#w-wb-all').style.display = WB_LIST.filter(x => x.teks).length > 1 ? '' : 'none';
+  body.innerHTML = WB_LIST.length ? WB_LIST.map((x, i) => `<tr>
+      <td style="vertical-align:top"><b>${esc(x.user)}</b><div class="hint" style="margin:2px 0 0">${esc(x.pid)} · ${esc(x.d.bank || '-')}</div><div style="margin-top:3px">${x.cancel ? '<span class="bd wbc">CANCEL PROMO</span>' : '<span class="bd wbx">INVALID WB100%</span>'}</div></td>
+      <td>${x.teks ? `<pre class="risk">${esc(x.teks)}</pre>` : ''}<div class="hint" style="margin:2px 0 0">${x.cancel ? 'WB belum dimainkan · WD Rp ' + formatRibuan(x.nominal || 0) : esc((WB_KET[x.d.state] || '') + ' · ' + wbRincian(x.d)) + ' · WD Rp ' + formatRibuan(x.nominal || 0)}</div></td>
+      <td style="vertical-align:top">${x.teks ? `<button class="btn sm ghost" data-wbcp="${i}">⧉ Copy</button>` : ''}<button class="btn sm ghost" data-wbre="${i}" style="margin-top:4px" title="Cek ulang WB member ini">↻ Cek</button></td></tr>`).join('')
+    : `<tr><td colspan="3" class="empty">${!cfg.cekWB ? 'Cek WB100% OFF' : belum ? 'Lagi ngecek WB100% member…' : 'Nggak ada WD pending yang kena INVALID WB100%'}</td></tr>`;
+}
+
 // ===== STYLE =====
 const css = document.createElement('style');
 css.textContent = `
@@ -1630,6 +1875,8 @@ css.textContent = `
 #wdm-root .bd.pc{color:#4ade80;border:1px solid #166534}
 #wdm-root .bd.pr{color:#f87171;border:1px solid #991b1b}
 #wdm-root .bd.pm{color:#a9a5d1;border:1px solid #3a3660}
+#wdm-root .bd.wbx{background:#7f1d1d;color:#fecaca;border:1px solid #ef4444;font-weight:800}
+#wdm-root .bd.wbc{background:#7c2d12;color:#fed7aa;border:1px solid #fb923c;font-weight:800}
 #wdm-root .bd.qh{background:#2a1f0a;color:#fde047;border:1px solid #ca8a04;font-weight:800;letter-spacing:.3px}
 #wdm-root .bd.sp{background:#0a2230;color:#67e8f9;border:1px solid #0891b2}
 #wdm-root .bd.nm{background:#3a0a2a;color:#f9a8d4;border:1px solid #db2777;font-weight:800}
@@ -1827,6 +2074,8 @@ root.innerHTML=`
             <div class="hint">Di luar batas = dibiarkan pending (manual). WD <b style="color:#fca5a5">DOUBLE CONFIRM</b> nggak pernah di-confirm.</div>
             <div style="display:flex;align-items:center;gap:10px;margin-top:10px"><label class="sw" style="align-self:center"><input type="checkbox" id="w-newm"><span></span></label><div class="lbl" style="margin:0">Proses <span style="color:#f472b6">NEW MEMBER</span> <span id="w-newm-st" style="font-weight:800"></span></div></div>
             <div class="hint">WD pertama member (badge <b>First Time</b> di BO). <b>ON</b> = diproses kayak biasa. <b>OFF</b> = nggak di-auto confirm / auto reject, dibiarkan pending (manual). Refund tetap di-reject.</div>
+            <div style="display:flex;align-items:center;gap:10px;margin-top:10px"><label class="sw" style="align-self:center"><input type="checkbox" id="w-wbon"><span></span></label><div class="lbl" style="margin:0">Cek <span style="color:#f87171">INVALID WB100%</span> <span id="w-wbon-st" style="font-weight:800"></span></div></div>
+            <div class="hint">Member ambil WELCOME BONUS 100% + daftar pakai E-wallet / SEABANK / JENIUS / BTPN / JAGO / ALLO. <b>INVALID</b> (WD duluan / saldo WB kebawa / masih main) &amp; <b>CANCEL PROMO</b> (WB belum dimainkan) = nggak di-confirm, format CUT SALDO di panel 🎁 WD Pending. Yang lolos diproses kayak biasa.</div>
           </div>
         </div>
         <button class="btn" id="w-save-c">💾 Simpan Konfigurasi Auto Confirm</button>
@@ -1904,6 +2153,11 @@ root.innerHTML=`
       <div style="overflow-x:auto"><table><thead><tr><th style="width:30px"><input type="checkbox" class="pick" id="w-sel-all" title="Pilih semua di halaman ini"></th><th>Waktu</th><th>Username</th><th>Metode</th><th>No. Rekening</th><th style="text-align:right">Nominal</th><th>Status</th><th>Aksi Auto</th></tr></thead><tbody id="w-pend-body"></tbody></table></div>
       <div class="pg"><span>Tampilkan</span><select id="w-per"><option>10</option><option>25</option><option>50</option></select><span class="grow"></span><span id="w-pg"></span></div>
       <div class="hint">Klik baris / kotak centang untuk memilih. WD <b style="color:#fca5a5">REFUND</b> dan <b style="color:#fca5a5">DOUBLE CONFIRM</b> nggak bisa di-confirm. Double confirm cuma di-auto reject kalau ada di daftar <b style="color:#fca5a5">REFUND</b>. Baris <b style="color:#60a5fa">biru</b> nampilin win/lose per betting type member (Game Statement WIB, kemarin–hari ini). Badge <b style="color:#67e8f9">SPORT</b> = member ada taruhan sport.</div>
+    </div>
+
+    <div class="pnl" style="margin-top:12px">
+      <div class="ph"><div><h3>🎁 INVALID WB100% — CUT SALDO <span style="color:#f87171" id="w-wb-n">(0)</span></h3><small id="w-wb-info">-</small></div><span class="grow"></span><button class="btn sm ghost" id="w-wb-all">⧉ Copy semua</button></div>
+      <div style="overflow-x:auto"><table><thead><tr><th style="width:200px">ID</th><th>Format</th><th style="width:90px"></th></tr></thead><tbody id="w-wb-body"></tbody></table></div>
     </div>
 
     <div class="pnl" style="margin-top:12px">
@@ -2480,7 +2734,7 @@ function renderPending(){
       <td title="${esc(r.metodeTxt)}">${esc(r.gw || r.metodeTxt.slice(0,20) || '-')}</td>
       <td class="rek">${r.rek?`<b>${esc(r.rek)}</b> <button class="cp" data-cp="${esc(r.rek)}" title="Copy nomor rekening">⧉</button>`:'<span style="color:#7d79a8">-</span>'}${r.rekNama?`<div class="hint" style="margin:1px 0 0">${esc(r.rekNama)}</div>`:''}</td>
       <td class="nom">Rp ${r.nominal==null?'-':formatRibuan(r.nominal)}${htmlWL(r)}</td>
-      <td>${r.bo?`<i class="bosw" title="Warna di BO: ${r.bo}" style="background:${r.bo==='kuning'?'rgb(252,172,68)':'rgb(214,216,219)'}"></i>`:''}${r.refund?'<span class="bd dbl" style="background:#c62828;color:#fff">REFUND</span> ':''}${r.dbl?'<span class="bd dbl">DOUBLE CONFIRM</span> ':''}${r.first?'<span class="bd nm" title="WD pertama member (First Time di BO)">NEW MEMBER</span> ':''}${badgeSport(r)}${r.qh?`<span class="bd qh" title="Status di qrishoki · BO: ${esc(r.statusTxt)}">${esc(r.qh.toUpperCase())}</span>`:`<span class="bd pend" title="${esc(r.statusTxt)}">${esc((r.statusTxt||'Pending').slice(0,24))}</span>`}</td>
+      <td>${r.bo?`<i class="bosw" title="Warna di BO: ${r.bo}" style="background:${r.bo==='kuning'?'rgb(252,172,68)':'rgb(214,216,219)'}"></i>`:''}${r.refund?'<span class="bd dbl" style="background:#c62828;color:#fff">REFUND</span> ':''}${r.dbl?'<span class="bd dbl">DOUBLE CONFIRM</span> ':''}${r.first?'<span class="bd nm" title="WD pertama member (First Time di BO)">NEW MEMBER</span> ':''}${badgeWB(r)}${badgeSport(r)}${r.qh?`<span class="bd qh" title="Status di qrishoki · BO: ${esc(r.statusTxt)}">${esc(r.qh.toUpperCase())}</span>`:`<span class="bd pend" title="${esc(r.statusTxt)}">${esc((r.statusTxt||'Pending').slice(0,24))}</span>`}</td>
       <td>${planBadge(rencana(r))}</td></tr>`;
   }).join('') : '<tr><td colspan="8" class="empty">Nggak ada WD pending</td></tr>';
 
@@ -2491,12 +2745,13 @@ function renderPending(){
   $('#w-pg').innerHTML=h;
   renderPilih();
   renderRisk();
+  renderWB();
   if(typeof amRenderUsers==='function') amRenderUsers();
 }
 // v2.24.0: tombol Confirm >= 2 juta (manual, sekali klik). Yang dilewati: refund, double confirm,
 // oren di BO (udah diproses PG), gateway yang lagi diblokir, dan baris tanpa jalur confirm PG.
 function kandidatBesar(){
-  return ROWS.filter(r=>r.nominal!=null && r.nominal>=BATAS_BIRU && !r.refund && !r.dbl && !(r.first && !cfg.newMember) && r.bo!=='kuning'
+  return ROWS.filter(r=>r.nominal!=null && r.nominal>=BATAS_BIRU && !r.refund && !r.dbl && !(r.first && !cfg.newMember) && !wbTahan(r) && r.bo!=='kuning'
     && !(r.gw && (cfg.mode[r.gw]==='reject' || cfg.mode[r.gw]==='biarin')) && viaConfirm(r));
 }
 function renderPilih(){
@@ -2530,6 +2785,19 @@ $('#w-risk-body').addEventListener('click', async e=>{
   const x=RISK_LIST[+b.dataset.copy]; if(!x) return;
   await salin(x.teks);
   b.textContent='✓ Tercopy'; setTimeout(()=>{ b.textContent='⧉ Copy'; },1500);
+});
+$('#w-wb-body').addEventListener('click', async e=>{
+  const re=e.target.closest('button[data-wbre]');
+  if(re){ const x=WB_LIST[+re.dataset.wbre]; if(!x) return; WBC.delete(x.pid); renderPending(); cekWB(); toast('Cek ulang WB '+x.user); return; }
+  const b=e.target.closest('button[data-wbcp]'); if(!b) return;
+  const x=WB_LIST[+b.dataset.wbcp]; if(!x || !x.teks) return;
+  await salin(x.teks);
+  b.textContent='✓ Tercopy'; setTimeout(()=>{ b.textContent='⧉ Copy'; },1500);
+});
+$('#w-wb-all').addEventListener('click', async ()=>{
+  const L=WB_LIST.filter(x=>x.teks); if(!L.length) return;
+  await salin(L.map(x=>x.teks).join('\n\n'));
+  toast(L.length+' format WB100% tercopy');
 });
 $('#w-risk-all').addEventListener('click', async ()=>{
   if(!RISK_LIST.length) return;
@@ -3083,6 +3351,17 @@ $('#w-newm').addEventListener('change', e=>{
   log('info','Proses NEW MEMBER '+(cfg.newMember?'ON — WD First Time diproses kayak biasa':'OFF — WD First Time dibiarkan pending (manual)'));
 });
 isiNewMember();
+function isiCekWB(){
+  const c=$('#w-wbon'), st=$('#w-wbon-st'); if(!c) return;
+  c.checked=!!cfg.cekWB;
+  if(st){ st.textContent=cfg.cekWB?'ON':'OFF — WD nggak dicek WB'; st.style.color=cfg.cekWB?'#4ade80':'#f87171'; }
+}
+$('#w-wbon').addEventListener('change', e=>{
+  cfg.cekWB=e.target.checked; saveCfg(); isiCekWB(); renderPending();
+  if(cfg.cekWB) cekWB();
+  log('info','Cek INVALID WB100% '+(cfg.cekWB?'ON — WD ditahan sampai lolos cek WB':'OFF — WD diproses tanpa cek WB'));
+});
+isiCekWB();
 $('#w-save-c').addEventListener('click', ()=>{
   const mn=unformat($('#w-min-in').value), mx=unformat($('#w-max-in').value);
   if(mx && mn>mx){ toast('Min nggak boleh lebih besar dari Max'); return; }
@@ -7718,6 +7997,7 @@ async function refreshData(cari=true){
   rapikanPilih();
   renderPending(); renderRun(); renderRefund();
   cekWL();   // win/lose + cek sport, jalan di belakang (nggak ditunggu)
+  cekWB();   // v2.92.0: cek INVALID WB100% (WD ditahan sampai selesai dicek)
   if(root.querySelector('.view.act[data-view="account"]')) amIsiAgent();
 }
 
@@ -7948,6 +8228,7 @@ async function prosesManual(aksi){
       fresh.forEach(r=>{
         if(r.refund){ log('info',`Dilewati: ${r.user} – Rp ${formatRibuan(r.nominal||0)} [REFUND]`,'refund nggak pernah di-confirm'); return; }
         if(r.dbl){ log('info',`Dilewati: ${r.user} – Rp ${formatRibuan(r.nominal||0)} [DOUBLE CONFIRM]`,'double confirm nggak boleh di-confirm'); return; }
+        { const w=wbStatus(r); if(w && w.st==='ok' && (wbLanggar(w.state) || w.state==='belumMain')){ log('info',`Dilewati: ${r.user} – Rp ${formatRibuan(r.nominal||0)} [${w.state==='belumMain'?'CANCEL PROMO WB100%':'INVALID WB100%'}]`,'kena aturan WB100% — nggak di-confirm'); return; } }
         const via=viaConfirm(r);
         if(!via){ log('err',`Confirm gagal: ${r.user}`,'nggak ada checkbox / tombol Confirm di BO'); return; }
         list.push(Object.assign({}, r, {plan:{a:'confirm', via, src:'manual'}}));
@@ -8985,6 +9266,7 @@ saveCfg();   // simpan autoDouble=false & rejectDouble=false ke storage
 renderGw(); isiRemark(); renderToggle(); isiSettings(); renderLog(); renderStat(); renderRefund();
 ROWS=scan(); renderPending(); renderRun();
 cekWL();
+cekWB();
 bridgeSync().then(()=>{ tandaiRefund(); renderPending(); renderRefund(); return muatOpsiBO(); });
 console.log(`✅ WD Auto Manager v${VERSI} (Adjust Deposit / Withdrawal + auto confirm + No. Rekening di WD Pending + Tambah/Ganti/Perbaiki cepat + Member ID klik ke Member details + CS Tools lebih cepat + anti manual + DOUBLE CONFIRM wajib cek refund + Account Management + saldo/status/suspend member + cek ID lain) siap. Klik "Stopped" di kanan atas untuk Start.`);
 env.refreshUpd();

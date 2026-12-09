@@ -32,6 +32,20 @@ Reset Password, Buka Kunci / Kunci, Reset PIN, Ganti Nama, Bank Helper.
 
 Auto Confirm / Reject WD di Instant Transaction (UG & GIGA) + cek refund & status qrishoki + auto suspend + Account Management + Adjust Deposit / Withdrawal.
 
+**Cek INVALID WB100% (v2.92.0):** logika script *CEK PROMO WB100% INVALID* masuk ke WD Auto Manager. Tiap WD pending dicek (member ambil **WELCOME BONUS 100%** klaim mulai 2026-12-05 + bank daftar E-wallet / SEABANK / JENIUS / BTPN / JAGO / ALLO):
+- **INVALID WB100%** (WD duluan setelah klaim / redepo tapi saldo WB kebawa / WB masih jalan) → WD **nggak di-confirm** (auto, Confirm ≥ 2jt, maupun Confirm Terpilih), muncul di panel 🎁 dengan format:
+```
+CUT SALDO
+
+username
+1.250.000
+PELANGGARAN WB100%
+```
+  Potongan = saldo sekarang + WD pending − modal (deposit waktu klaim WB). Rinciannya ditampilin di bawah format.
+- **CANCEL PROMO WB100%** (WB belum dimainkan) → WD ditahan juga.
+- Lolos (nggak ambil WB / bank aman / saldo WB udah hangus / udah dicut) → diproses kayak biasa. Selama masih dicek, WD ditahan dulu (beberapa detik).
+- Saklar **Cek INVALID WB100%** ada di panel Auto Confirm (bawah NEW MEMBER). Aturan (bank terlarang, tanggal mulai) di konstanta `WB_*` di `wd-auto-manager.user.js`.
+
 **Copy WD REFUND (v2.87.0):** di Withdraw Report qrishoki, baris status **Refund** yang di BO udah **CONFIRMED** dapet tombol `⧉ Copy WD REFUND` di kolom Status. ID dicari tab BO dari Transaction New Record pakai TID. Isi yang disalin:
 ```
 ID : username
