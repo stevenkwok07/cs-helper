@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Coin Log vs BO (per TID)
 // @namespace    http://tampermonkey.net/
-// @version      0.2.13
+// @version      0.2.14
 // @description  Script terpisah (sementara) dari WD Auto Manager. Coin Log (BO Credit Logs, 1 hari = D 01:00:00 – D+1 00:59:59) dicocokin ke BO Transaction New Record (Confirm, confirm D 00:00 – 23:59 WIB) per TID. Arah harus KEBALIK: BO Credit = Coin Log Debit, BO Debit = Coin Log Credit.
 // @author       You
 // @include      *instant_transaction*
@@ -47,6 +47,7 @@
  * v0.2.10: notes adjustment "QHOKI" (mis. PENDING WD QHOKI) juga dianggap QRISHOKI.
  * v0.2.11: Adjustment BO dipasangin dulu per ID ke baris buku kolom PG (ID + nominal sama) -> tampil per ID (= pas); nggak ada pasangan baru ke total QRISHOKI.
  * v0.2.12: TID Coin Log net 0 (PROMOTION + CANCEL) bukan selisih · BO Cancelled yang cancel-nya di luar periode -> BO ikut Coin Log.
+ * v0.2.14: 📂 File .xlsx — buku dari file download (profile nggak login Google, tanpa akun robot).
  * Saldo: Credit = coin agent naik. Saldo akhir − awal ≠ total trx (Credit − Debit) -> sisanya top up / mutasi di luar trx ber-TID.
  */
 (() => {
@@ -663,13 +664,15 @@ document.head.appendChild(css);
 const btn = document.createElement('button'); btn.id = 'clvb-btn'; btn.textContent = '🪙 Coin Log vs BO';
 const pn = document.createElement('div'); pn.id = 'clvb';
 pn.innerHTML = `<button class="x" type="button" id="clvb-x">×</button>
-  <h3>📒 Buku vs BO · 🪙 Coin Log <small>v0.2.13</small></h3>
+  <h3>📒 Buku vs BO · 🪙 Coin Log <small>v0.2.14</small></h3>
   <small>Coin Log <b>D 01:00:00 – D+1 00:59:59</b> vs BO Transaction New Record <b>Confirm</b>, jam confirm <b>D 00:00 – 23:59</b> WIB.
   Arah harus kebalik: <b>BO Credit = Coin Log Debit</b>, <b>BO Debit = Coin Log Credit</b>.</small>
   <div class="bar"><button type="button" id="clvb-prev">◀</button><input type="date" id="clvb-tgl"><button type="button" id="clvb-next">▶</button>
     <button type="button" id="clvb-go">🔍 Cek</button><span id="clvb-st"></span></div>
   <div class="bar"><span>📒 Buku:</span><input type="text" id="clvb-link" placeholder="Link Google Sheet buku web ini (https://docs.google.com/spreadsheets/d/…)" style="flex:1;min-width:260px;background:#0e0c20;color:#e8e6ff;border:1px solid #4b4590;border-radius:6px;padding:4px 6px;font:inherit">
-    <button type="button" id="clvb-link-ok">💾 Simpan</button><button type="button" id="clvb-sa-t">🤖 Akun robot</button></div>
+    <button type="button" id="clvb-link-ok">💾 Simpan</button><button type="button" id="clvb-sa-t">🤖 Akun robot</button>
+    <button type="button" id="clvb-file-b" title="Profile Chrome nggak login Google: di Google Sheet File → Download → Microsoft Excel (.xlsx), lalu pilih file-nya di sini">📂 File .xlsx</button><input type="file" id="clvb-file" accept=".xlsx" hidden></div>
+  <div id="clvb-file-inf" style="margin:-4px 0 8px"></div>
   <div id="clvb-sa" style="display:none;margin:-4px 0 8px"><small>Profile Chrome ini nggak login Google? Paste isi file kunci <b>.json</b> service account, terus buku di-<b>Bagikan</b> ke email robotnya (Viewer). Disimpan di browser ini aja.</small>
     <textarea id="clvb-sa-isi" rows="3" style="width:100%;background:#0e0c20;color:#e8e6ff;border:1px solid #4b4590;border-radius:6px;font:11px ui-monospace,monospace" placeholder='{"type":"service_account", …}'></textarea>
     <div class="bar" style="margin:4px 0"><button type="button" id="clvb-sa-ok">💾 Simpan kunci</button><button type="button" id="clvb-sa-del">🗑 Hapus kunci</button><small id="clvb-sa-inf"></small></div></div>
@@ -679,6 +682,17 @@ document.body.append(btn, pn);
 const tglEl = $('#clvb-tgl'), st = $('#clvb-st'), hasilEl = $('#clvb-hasil'), bukuEl = $('#clvb-buku');
 $('#clvb-link').value = linkBaca();
 $('#clvb-link-ok').onclick = () => { const v = $('#clvb-link').value.trim(); if(v && !sheetId(v)){ st.className = 'bad'; st.textContent = '⚠ Link bukan Google Sheet'; return; } linkSimpan(v); st.className = ''; st.textContent = v ? '✓ Link buku disimpan buat ' + location.host : 'Link buku dihapus'; };
+// v0.2.14: buku dari file .xlsx (profile Chrome yang nggak login Google, tanpa akun robot). Cuma di tab ini, nggak disimpan.
+let fileWb = null;
+const fileInfo = () => { $('#clvb-file-inf').innerHTML = fileWb ? `<small class="ok">📂 Buku dari file: <b>${esc(fileWb.nama)}</b> (dibuka ${new Date(fileWb.t).toTimeString().slice(0, 5)}) — dipakai duluan daripada link.</small> <button type="button" id="clvb-file-x" style="padding:1px 8px">× tutup file</button>` : ''; };
+$('#clvb-file-b').onclick = () => { $('#clvb-file').value = ''; $('#clvb-file').click(); };
+$('#clvb-file').onchange = async () => {
+  const f = $('#clvb-file').files[0]; if(!f) return;
+  st.className = ''; st.textContent = '⏳ Baca file ' + f.name + '…';
+  try{ const wb = await workbook(await f.arrayBuffer()); if(!wb.tabs['COIN HISTORY']) throw new Error('tab COIN HISTORY nggak ada di file ini'); fileWb = {nama: f.name, wb, t: Date.now()}; fileInfo(); st.textContent = '✓ File buku kebaca: ' + Object.keys(wb.tabs).length + ' tab — klik Cek'; }
+  catch(e){ st.className = 'bad'; st.textContent = '⚠ File buku nggak kebaca: ' + e.message; }
+};
+$('#clvb-file-inf').addEventListener('click', e => { if(e.target.closest('#clvb-file-x')){ fileWb = null; fileInfo(); st.className = ''; st.textContent = 'File buku ditutup — balik pakai link'; } });
 const saInfo = () => { const sa = saBaca(); $('#clvb-sa-inf').textContent = sa ? '✓ pakai robot: ' + sa.client_email : 'belum ada kunci (pakai login Google Chrome ini)'; };
 $('#clvb-sa-t').onclick = () => { const d = $('#clvb-sa'); d.style.display = d.style.display === 'none' ? 'block' : 'none'; saInfo(); };
 $('#clvb-sa-ok').onclick = () => { try{ const j = JSON.parse($('#clvb-sa-isi').value); if(!j.client_email || !j.private_key) throw 0; gmSet(SA_KEY, j); saToken = null; $('#clvb-sa-isi').value = ''; }catch(e){ $('#clvb-sa-inf').textContent = '⚠ bukan file kunci service account'; return; } saInfo(); };
@@ -696,8 +710,8 @@ async function jalan(){
   const tgl = tglEl.value; if(!/^\d{4}-\d{2}-\d{2}$/.test(tgl)) return;
   const id = ++run, t0 = Date.now(), aktif = () => id === run;
   $('#clvb-go').disabled = true; st.className = ''; H = null; HB = null; hasilEl.innerHTML = ''; bukuEl.innerHTML = '';
-  let pLog = '⏳', pBO = '0/?', pBk = linkBaca() ? '⏳' : '—';
-  const pBuku = linkBaca() ? ambilBuku().then(w => { pBk = '✓'; tulis(); return w; }, e => { pBk = '⚠'; tulis(); return e; }) : Promise.resolve(null);
+  let pLog = '⏳', pBO = '0/?', pBk = fileWb || linkBaca() ? '⏳' : '—';
+  const pBuku = fileWb || linkBaca() ? (fileWb ? Promise.resolve(fileWb.wb) : ambilBuku()).then(w => { pBk = '✓'; tulis(); return w; }, e => { pBk = '⚠'; tulis(); return e; }) : Promise.resolve(null);
   const tulis = () => { if(aktif()) st.textContent = `Coin Log ${pLog} · BO ${pBO} · Buku ${pBk}`; };
   tulis();
   try{
@@ -729,7 +743,7 @@ async function jalan(){
     if(!aktif()) return;
     if(wb && !wb.tabs && wb.message != null) HB = {err: wb.message};
     else if(wb){ try{ HB = await bukuVsBO(r, bacaBuku(wb, tgl)); }catch(e){ HB = {err: e.message}; } }
-    else HB = {err: 'Link buku belum diisi — paste link Google Sheet buku di atas, klik Simpan, lalu Cek lagi.'};
+    else HB = {err: 'Buku belum diisi — paste link Google Sheet buku di atas lalu Simpan, atau 📂 File .xlsx, lalu Cek lagi.'};
     if(HB && !HB.err && HB.user.length){
       H = r; renderBuku();
       try{ await lintasTanggal(HB, r, (a, b) => { if(aktif()) st.textContent = `🔁 Cari ID selisih di tanggal lain ${a}/${b}…`; }); }catch(e){ HB.ltErr = e.message; }

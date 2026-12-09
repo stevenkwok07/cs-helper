@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.90.0
+// @version      2.90.1
 // @description  Dashboard auto confirm / reject WD per gateway (jenis bank / e-wallet dibaca dari BO per web) & nominal + Refund Bridge (mode Tab qrishoki: tab mati / ketiduran -> otomatis ambil langsung pakai login qrishoki Chrome ini) + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + NEW MEMBER (WD pertama / "First Time" di BO) bisa ON / OFF: OFF = nggak di-auto confirm / auto reject, dibiarkan pending + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal) + Balance Mutation Report qrishoki (Settlement hari ini, Gross / Nett bisa di-copy) + Selisih Deposit (qrishoki Success per paid date vs BO Transaction New Record Credit Confirm, keluarin ID + nominal + TID yang selisih) + Selisih Withdraw (qrishoki Withdraw Report Success, Total Amount vs BO Debit Confirm yang diproses Payment Gateway) + Cek Buku BO UG & GIGA (COIN buku per tanggal = rumus COIN HISTORY!A3 s/d tanggal itu vs saldo akhir Coin Log 01:00:00 – 00:59:59 besoknya, cek utama + Google Sheet semua tab & semua baris (kecuali tab di-lock) vs BO Transaction Summary per fund method + Withdraw (WD yang di-confirm lalu di-adjust balik nggak dihitung selisih) + Promotion + Rebate, Credit Log ber-ID vs UP / CUT CREDIT, cek ID + nominal kalau nggak pas) + Coin Log (BO Credit Logs per hari 01:00:00 – 00:59:59 besoknya, download Excel + salin saldo akhir). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO + Sesi qrishoki tempel (qrishoki login di profile Chrome lain, tanpa bridge) + Login qrishoki khusus menu Settlement per web (ikut Refund / Chrome ini / Profile lain)
 // @author       You
 // @include      *instant_transaction*
@@ -8080,7 +8080,7 @@ env.log = (...a)=>log(...a);
 
 
 // ==========================================================
-// 📒 BUKU vs BO · 🪙 COIN LOG per TID (v2.89.0 · v2.90.0: tombol 📒 Cek Buku lama dibuang dari menu, panelnya tetap ada tapi nggak kebuka) — dari script terpisah coin-log-vs-bo.user.js v0.2.12
+// 📒 BUKU vs BO · 🪙 COIN LOG per TID (v2.89.0 · v2.90.0: tombol 📒 Cek Buku lama dibuang dari menu, panelnya tetap ada tapi nggak kebuka) — dari script terpisah coin-log-vs-bo.user.js v0.2.14
 // Menu Selisih -> 📒 Buku vs BO. Kode dibungkus sendiri (nama fungsi nggak bentrok sama WD Manager).
 // ==========================================================
 (function BUKU_VS_BO(mount){
@@ -8310,7 +8310,7 @@ const BK_ALIAS = {'QRIS HOKI':'QRISHOKI','QHOKI':'QRISHOKI','QRIS ANDA':'QRISAND
 const gmGet = (k, d) => { try{ return typeof GM_getValue === 'function' ? GM_getValue(k, d) : JSON.parse(localStorage.getItem(k) || 'null') ?? d; }catch(e){ return d; } };
 const gmSet = (k, v) => { try{ if(typeof GM_setValue === 'function') GM_setValue(k, v); else localStorage.setItem(k, JSON.stringify(v)); }catch(e){} };
 const LINK_KEY = 'clvb_buku_link', SA_KEY = 'clvb_buku_sa';
-const linkBaca = () => (gmGet(LINK_KEY, {}) || {})[location.host] || (gmGet('wdm_buku_link', {}) || {})[location.host] || '';   // kosong -> ikut link 📒 Cek Buku
+const linkBaca = () => (gmGet(LINK_KEY, {}) || {})[location.host] || (gmGet('wdm_buku_link', {}) || {})[location.host] || '';   // kosong -> ikut link 📒 Cek Buku lama
 const linkSimpan = v => { const m = gmGet(LINK_KEY, {}) || {}; if(v) m[location.host] = v; else delete m[location.host]; gmSet(LINK_KEY, m); };
 const sheetId = link => (String(link).match(/\/spreadsheets\/d\/([A-Za-z0-9_-]{20,})/) || [])[1] || '';
 function gmBuf(url){
@@ -8385,7 +8385,7 @@ async function workbook(buf){
 }
 // ---- akun robot (Service Account) -> Sheets API readonly ----
 let saToken = null;
-const saBaca = () => { const j = gmGet(SA_KEY, null) || gmGet('wdm_buku_sa', null); return j && j.client_email && j.private_key ? j : null; };   // kosong -> ikut akun robot 📒 Cek Buku
+const saBaca = () => { const j = gmGet(SA_KEY, null) || gmGet('wdm_buku_sa', null); return j && j.client_email && j.private_key ? j : null; };   // kosong -> ikut akun robot 📒 Cek Buku lama
 const b64u = b => btoa(typeof b === 'string' ? unescape(encodeURIComponent(b)) : String.fromCharCode(...new Uint8Array(b))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
 function gmJson(opt){
   return new Promise((res, rej) => GM_xmlhttpRequest(Object.assign({timeout: 60000, anonymous: true,
@@ -8695,13 +8695,15 @@ css.textContent = `
 const btn = document.createElement('button'); btn.id = 'clvb-btn'; btn.textContent = '🪙 Coin Log vs BO';
 const pn = document.createElement('div'); pn.id = 'clvb';
 pn.innerHTML = `<button class="x" type="button" id="clvb-x">×</button>
-  <h3>📒 Buku vs BO · 🪙 Coin Log <small>v0.2.12</small></h3>
+  <h3>📒 Buku vs BO · 🪙 Coin Log <small>v0.2.14</small></h3>
   <small>Coin Log <b>D 01:00:00 – D+1 00:59:59</b> vs BO Transaction New Record <b>Confirm</b>, jam confirm <b>D 00:00 – 23:59</b> WIB.
   Arah harus kebalik: <b>BO Credit = Coin Log Debit</b>, <b>BO Debit = Coin Log Credit</b>.</small>
   <div class="bar"><button type="button" id="clvb-prev">◀</button><input type="date" id="clvb-tgl"><button type="button" id="clvb-next">▶</button>
     <button type="button" id="clvb-go">🔍 Cek</button><span id="clvb-st"></span></div>
   <div class="bar"><span>📒 Buku:</span><input type="text" id="clvb-link" placeholder="Link Google Sheet buku web ini (https://docs.google.com/spreadsheets/d/…)" style="flex:1;min-width:260px;background:#0e0c20;color:#e8e6ff;border:1px solid #4b4590;border-radius:6px;padding:4px 6px;font:inherit">
-    <button type="button" id="clvb-link-ok">💾 Simpan</button><button type="button" id="clvb-sa-t">🤖 Akun robot</button></div>
+    <button type="button" id="clvb-link-ok">💾 Simpan</button><button type="button" id="clvb-sa-t">🤖 Akun robot</button>
+    <button type="button" id="clvb-file-b" title="Profile Chrome nggak login Google: di Google Sheet File → Download → Microsoft Excel (.xlsx), lalu pilih file-nya di sini">📂 File .xlsx</button><input type="file" id="clvb-file" accept=".xlsx" hidden></div>
+  <div id="clvb-file-inf" style="margin:-4px 0 8px"></div>
   <div id="clvb-sa" style="display:none;margin:-4px 0 8px"><small>Profile Chrome ini nggak login Google? Paste isi file kunci <b>.json</b> service account, terus buku di-<b>Bagikan</b> ke email robotnya (Viewer). Disimpan di browser ini aja.</small>
     <textarea id="clvb-sa-isi" rows="3" style="width:100%;background:#0e0c20;color:#e8e6ff;border:1px solid #4b4590;border-radius:6px;font:11px ui-monospace,monospace" placeholder='{"type":"service_account", …}'></textarea>
     <div class="bar" style="margin:4px 0"><button type="button" id="clvb-sa-ok">💾 Simpan kunci</button><button type="button" id="clvb-sa-del">🗑 Hapus kunci</button><small id="clvb-sa-inf"></small></div></div>
@@ -8714,6 +8716,17 @@ pn.prepend(css); mount.appendChild(pn); pn.style.display = 'block';
 const tglEl = $('#clvb-tgl'), st = $('#clvb-st'), hasilEl = $('#clvb-hasil'), bukuEl = $('#clvb-buku');
 $('#clvb-link').value = linkBaca();
 $('#clvb-link-ok').onclick = () => { const v = $('#clvb-link').value.trim(); if(v && !sheetId(v)){ st.className = 'bad'; st.textContent = '⚠ Link bukan Google Sheet'; return; } linkSimpan(v); st.className = ''; st.textContent = v ? '✓ Link buku disimpan buat ' + location.host : 'Link buku dihapus'; };
+// v0.2.14: buku dari file .xlsx (profile Chrome yang nggak login Google, tanpa akun robot). Cuma di tab ini, nggak disimpan.
+let fileWb = null;
+const fileInfo = () => { $('#clvb-file-inf').innerHTML = fileWb ? `<small class="ok">📂 Buku dari file: <b>${esc(fileWb.nama)}</b> (dibuka ${new Date(fileWb.t).toTimeString().slice(0, 5)}) — dipakai duluan daripada link.</small> <button type="button" id="clvb-file-x" style="padding:1px 8px">× tutup file</button>` : ''; };
+$('#clvb-file-b').onclick = () => { $('#clvb-file').value = ''; $('#clvb-file').click(); };
+$('#clvb-file').onchange = async () => {
+  const f = $('#clvb-file').files[0]; if(!f) return;
+  st.className = ''; st.textContent = '⏳ Baca file ' + f.name + '…';
+  try{ const wb = await workbook(await f.arrayBuffer()); if(!wb.tabs['COIN HISTORY']) throw new Error('tab COIN HISTORY nggak ada di file ini'); fileWb = {nama: f.name, wb, t: Date.now()}; fileInfo(); st.textContent = '✓ File buku kebaca: ' + Object.keys(wb.tabs).length + ' tab — klik Cek'; }
+  catch(e){ st.className = 'bad'; st.textContent = '⚠ File buku nggak kebaca: ' + e.message; }
+};
+$('#clvb-file-inf').addEventListener('click', e => { if(e.target.closest('#clvb-file-x')){ fileWb = null; fileInfo(); st.className = ''; st.textContent = 'File buku ditutup — balik pakai link'; } });
 const saInfo = () => { const sa = saBaca(); $('#clvb-sa-inf').textContent = sa ? '✓ pakai robot: ' + sa.client_email : 'belum ada kunci (pakai login Google Chrome ini)'; };
 $('#clvb-sa-t').onclick = () => { const d = $('#clvb-sa'); d.style.display = d.style.display === 'none' ? 'block' : 'none'; saInfo(); };
 $('#clvb-sa-ok').onclick = () => { try{ const j = JSON.parse($('#clvb-sa-isi').value); if(!j.client_email || !j.private_key) throw 0; gmSet(SA_KEY, j); saToken = null; $('#clvb-sa-isi').value = ''; }catch(e){ $('#clvb-sa-inf').textContent = '⚠ bukan file kunci service account'; return; } saInfo(); };
@@ -8731,8 +8744,8 @@ async function jalan(){
   const tgl = tglEl.value; if(!/^\d{4}-\d{2}-\d{2}$/.test(tgl)) return;
   const id = ++run, t0 = Date.now(), aktif = () => id === run;
   $('#clvb-go').disabled = true; st.className = ''; H = null; HB = null; hasilEl.innerHTML = ''; bukuEl.innerHTML = '';
-  let pLog = '⏳', pBO = '0/?', pBk = linkBaca() ? '⏳' : '—';
-  const pBuku = linkBaca() ? ambilBuku().then(w => { pBk = '✓'; tulis(); return w; }, e => { pBk = '⚠'; tulis(); return e; }) : Promise.resolve(null);
+  let pLog = '⏳', pBO = '0/?', pBk = fileWb || linkBaca() ? '⏳' : '—';
+  const pBuku = fileWb || linkBaca() ? (fileWb ? Promise.resolve(fileWb.wb) : ambilBuku()).then(w => { pBk = '✓'; tulis(); return w; }, e => { pBk = '⚠'; tulis(); return e; }) : Promise.resolve(null);
   const tulis = () => { if(aktif()) st.textContent = `Coin Log ${pLog} · BO ${pBO} · Buku ${pBk}`; };
   tulis();
   try{
@@ -8764,7 +8777,7 @@ async function jalan(){
     if(!aktif()) return;
     if(wb && !wb.tabs && wb.message != null) HB = {err: wb.message};
     else if(wb){ try{ HB = await bukuVsBO(r, bacaBuku(wb, tgl)); }catch(e){ HB = {err: e.message}; } }
-    else HB = {err: 'Link buku belum diisi — paste link Google Sheet buku di atas, klik Simpan, lalu Cek lagi.'};
+    else HB = {err: 'Buku belum diisi — paste link Google Sheet buku di atas lalu Simpan, atau 📂 File .xlsx, lalu Cek lagi.'};
     if(HB && !HB.err && HB.user.length){
       H = r; renderBuku();
       try{ await lintasTanggal(HB, r, (a, b) => { if(aktif()) st.textContent = `🔁 Cari ID selisih di tanggal lain ${a}/${b}…`; }); }catch(e){ HB.ltErr = e.message; }
