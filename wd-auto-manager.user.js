@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.90.1
+// @version      2.91.0
 // @description  Dashboard auto confirm / reject WD per gateway (jenis bank / e-wallet dibaca dari BO per web) & nominal + Refund Bridge (mode Tab qrishoki: tab mati / ketiduran -> otomatis ambil langsung pakai login qrishoki Chrome ini) + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + NEW MEMBER (WD pertama / "First Time" di BO) bisa ON / OFF: OFF = nggak di-auto confirm / auto reject, dibiarkan pending + pilih manual (centang) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal) + Balance Mutation Report qrishoki (Settlement hari ini, Gross / Nett bisa di-copy) + Selisih Deposit (qrishoki Success per paid date vs BO Transaction New Record Credit Confirm, keluarin ID + nominal + TID yang selisih) + Selisih Withdraw (qrishoki Withdraw Report Success, Total Amount vs BO Debit Confirm yang diproses Payment Gateway) + Cek Buku BO UG & GIGA (COIN buku per tanggal = rumus COIN HISTORY!A3 s/d tanggal itu vs saldo akhir Coin Log 01:00:00 – 00:59:59 besoknya, cek utama + Google Sheet semua tab & semua baris (kecuali tab di-lock) vs BO Transaction Summary per fund method + Withdraw (WD yang di-confirm lalu di-adjust balik nggak dihitung selisih) + Promotion + Rebate, Credit Log ber-ID vs UP / CUT CREDIT, cek ID + nominal kalau nggak pas) + Coin Log (BO Credit Logs per hari 01:00:00 – 00:59:59 besoknya, download Excel + salin saldo akhir). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO + Sesi qrishoki tempel (qrishoki login di profile Chrome lain, tanpa bridge) + Login qrishoki khusus menu Settlement per web (ikut Refund / Chrome ini / Profile lain)
 // @author       You
 // @include      *instant_transaction*
@@ -1910,6 +1910,11 @@ root.innerHTML=`
       <div class="ph"><div><h3>⚽ Cek Risky Level (Sport) <span style="color:#67e8f9" id="w-risk-n">(0)</span></h3><small id="w-risk-info">-</small></div><span class="grow"></span><button class="btn sm ghost" id="w-risk-all">⧉ Copy semua</button></div>
       <div style="overflow-x:auto"><table><thead><tr><th style="width:170px">ID</th><th>Format</th><th style="width:90px"></th></tr></thead><tbody id="w-risk-body"></tbody></table></div>
     </div>
+
+    <div class="pnl" style="margin-top:12px">
+      <div class="ph"><div><h3>📋 Copy CEK WD (≥ Rp 2.000.000) <span style="color:#67e8f9" id="w-cwd-n">(0)</span></h3><small id="w-cwd-info">-</small></div><span class="grow"></span><button class="btn sm ghost" id="w-cwd-all">⧉ COPY all</button></div>
+      <div style="overflow-x:auto"><table><thead><tr><th style="width:170px">ID</th><th>Format</th><th style="width:90px"></th></tr></thead><tbody id="w-cwd-body"></tbody></table></div>
+    </div>
   </section>
 
   <section class="view" data-view="account">
@@ -2425,8 +2430,25 @@ function badgeSport(r){
   return d && d.st==='ok' && d.adaSport ? '<span class="bd sp">SPORT</span> ' : '';
 }
 
+// v2.91.0 COPY CEK WD: WD pending >= 2 juta. Nama web sama kayak Settlement berjalan (WEB: …, bisa diganti manual di situ).
+//   satu : "CEK WD - MEGA338\nryanh1212 - 3.500.000"
+//   semua: "CEK WD (2 WD) MEGA338\nKomang86 - 30.000.000\nZLEE2026 - 40.000.000"
+const cwdList = () => ROWS.filter(r => (r.nominal || 0) >= BATAS_BIRU);
+const cwdWeb = () => { try{ return sbWeb().nama || ''; }catch(e){ return ''; } };
+const cwdBaris = r => (r.user || '-') + ' - ' + (formatRibuan(r.nominal) || '0');
+const cwdSatu = r => 'CEK WD - ' + cwdWeb() + '\n' + cwdBaris(r);
+const cwdSemua = L => 'CEK WD (' + L.length + ' WD) ' + cwdWeb() + '\n' + L.map(cwdBaris).join('\n');
+function renderCopyWd(){
+  const L = cwdList(), web = cwdWeb();
+  $('#w-cwd-n').textContent = '(' + L.length + ')';
+  $('#w-cwd-info').innerHTML = 'WEB: <b style="color:#fff">' + esc(web || '⚠ belum kebaca — isi di Settlement berjalan (klik WEB)') + '</b>';
+  $('#w-cwd-all').disabled = !L.length;
+  $('#w-cwd-body').innerHTML = L.length ? L.map(r => `<tr><td><b>${esc(r.user || '-')}</b></td><td><pre style="margin:0;white-space:pre-wrap;font:12px ui-monospace,monospace">${esc(cwdSatu(r))}</pre></td><td><button class="btn sm ghost" data-cwd="${esc(r.key)}">⧉ Copy</button></td></tr>`).join('')
+    : '<tr><td colspan="3" class="empty">Nggak ada WD pending ≥ Rp 2.000.000</td></tr>';
+}
 function renderPending(){
   if(appStop) return;
+  try{ renderCopyWd(); }catch(e){}
   const per=cfg.perPage, pages=Math.max(1,Math.ceil(ROWS.length/per));
   if(page>pages) page=pages;
   const slice=ROWS.slice((page-1)*per, page*per);
@@ -2501,6 +2523,8 @@ $('#w-sel-all').addEventListener('change', e=>{
 $('#w-sel-clr').addEventListener('click', ()=>{ PILIH.clear(); renderPending(); });
 
 // Copy format risky level
+$('#w-cwd-all').addEventListener('click', () => { const L = cwdList(); if(!L.length) return; salin(cwdSemua(L)); toast('CEK WD (' + L.length + ' WD) disalin'); });
+$('#w-cwd-body').addEventListener('click', e => { const b = e.target.closest('[data-cwd]'); if(!b) return; const r = ROWS.find(x => x.key === b.dataset.cwd); if(!r) return; salin(cwdSatu(r)); toast('CEK WD ' + (r.user || '') + ' disalin'); });
 $('#w-risk-body').addEventListener('click', async e=>{
   const b=e.target.closest('button[data-copy]'); if(!b) return;
   const x=RISK_LIST[+b.dataset.copy]; if(!x) return;
