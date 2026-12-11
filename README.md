@@ -32,10 +32,10 @@ Reset Password, Buka Kunci / Kunci, Reset PIN, Ganti Nama, Bank Helper.
 
 Auto Confirm / Reject WD di Instant Transaction (UG & GIGA) + cek refund & status qrishoki + auto suspend + Account Management + Adjust Deposit / Withdrawal.
 
-**✋ WD Manual (v2.94.0):** menu baru di dashboard, tampilannya kayak Google Sheet (kolom K–X + nomor baris).
+**✋ WD Manual (v2.95.0):** menu baru di dashboard, tampilannya kayak Google Sheet (kolom K–U + B / G / J + nomor baris).
 - **🏦 Bank MANUAL** (per web): centang bank / e-wallet yang ditransfer manual. Bank yang lagi **Auto Confirm PG** (tanda **⚡ PG**, mis. SEABANK) tetap diproses Payment Gateway, **nggak dimanualin** walau dicentang. Yang masuk manual = bank MANUAL, bukan DOUBLE CONFIRM / REFUND / INVALID WB100%, nggak oren di BO.
-- **Kolom:** K–U = baris tabel BO apa adanya (No. · Transaction Date · Transaction ID · Account Name · Username · Ref No · Fund Method · Bank Details · Status · Receipt · Debit), **V = ID**, **W = NOMINAL**, **X = STATUS** (isi `SUCCESS` atau note di sheet → kebaca balik di panel). `⧉ Copy` = dipisah TAB.
-- **🔗 Auto kirim ke sheet** (per web, **tanpa Apps Script**): paste link sheet → 💾 Simpan link → centang. WD manual otomatis ditulis ke tab dari `#gid` link (nggak ada gid = tab pertama), mulai **kolom K** di bawah baris terakhir yang ada isinya di kolom K. TID yang udah ada di kolom M nggak dikirim ulang (aman beberapa PC). STATUS dibaca ulang tiap ±20 detik. Nulisnya lewat Google Sheets API pakai **🤖 Akun robot** (Selisih → 📒 Buku vs BO); sheet harus di-Bagikan ke email robot sebagai **Editor**.
+- **Kolom:** yang ditulis / di-copy cuma **K–U** = baris tabel BO apa adanya (No. · Transaction Date · Transaction ID · Account Name · Username · Ref No · Fund Method · Bank Details · Status · Receipt · Debit). **B (ID)**, **G (NOMINAL)**, **J (STATUS: SUCCESS / note)** = kolom sheet sendiri, cuma **dibaca** dari baris yang sama & ditampilin di panel. `⧉ Copy` = dipisah TAB.
+- **🔗 Auto kirim ke sheet** (per web, **tanpa Apps Script**): paste link sheet → 💾 Simpan link → centang. WD manual otomatis ditulis ke tab dari `#gid` link (nggak ada gid = tab pertama), mulai **kolom K** di bawah baris terakhir yang ada isinya di kolom K. TID yang udah ada di kolom M nggak dikirim ulang (aman beberapa PC). B / G / J dibaca ulang tiap ±20 detik. Nulisnya lewat Google Sheets API pakai **🤖 Akun robot** (Selisih → 📒 Buku vs BO); sheet harus di-Bagikan ke email robot sebagai **Editor**.
 - **Pengaman:** WD yang udah masuk sheet manual **nggak pernah di-confirm lewat PG** (auto, Confirm ≥ 2jt, Confirm Terpilih). Disimpan per web 3 hari.
 - Belum confirm / reject apa pun. Nanti: STATUS SUCCESS → auto confirm Manual, invalid → reject.
 
