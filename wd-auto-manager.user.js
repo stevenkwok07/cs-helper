@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.94.1
+// @version      2.94.2
 // @description  Dashboard auto confirm / reject WD per gateway (jenis bank / e-wallet dibaca dari BO per web) & nominal + Refund Bridge (mode Tab qrishoki: tab mati / ketiduran -> otomatis ambil langsung pakai login qrishoki Chrome ini) + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + NEW MEMBER (WD pertama / "First Time" di BO) bisa ON / OFF: OFF = nggak di-auto confirm / auto reject, dibiarkan pending + CEK INVALID WB100% (WELCOME BONUS 100% + daftar pakai E-wallet / SEABANK / JENIUS / BTPN / JAGO / ALLO: INVALID / CANCEL PROMO = WD ditahan + format CUT SALDO, yang lolos diproses) + pilih manual (centang) + menu WD Manual (salin baris WD pending persis kayak tabel BO, kolom No. s/d Debit, dipisah tab buat ditempel ke sheet; pilih bank / e-wallet yang MANUAL (yang lagi Auto Confirm PG tetap lewat PG, nggak dimanualin), saklar Auto kirim ke Google Sheet tanpa Apps Script: baris WD + ID + NOMINAL + STATUS ditulis mulai kolom K di bawah baris terakhir lewat akun robot (Sheets API), TID yang udah ada nggak dikirim ulang, STATUS (SUCCESS / note) dibaca balik, WD yang udah masuk sheet manual nggak pernah di-confirm PG) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal) + Balance Mutation Report qrishoki (Settlement hari ini, Gross / Nett bisa di-copy) + Selisih Deposit (qrishoki Success per paid date vs BO Transaction New Record Credit Confirm, keluarin ID + nominal + TID yang selisih) + Selisih Withdraw (qrishoki Withdraw Report Success, Total Amount vs BO Debit Confirm yang diproses Payment Gateway) + Cek Buku BO UG & GIGA (COIN buku per tanggal = rumus COIN HISTORY!A3 s/d tanggal itu vs saldo akhir Coin Log 01:00:00 – 00:59:59 besoknya, cek utama + Google Sheet semua tab & semua baris (kecuali tab di-lock) vs BO Transaction Summary per fund method + Withdraw (WD yang di-confirm lalu di-adjust balik nggak dihitung selisih) + Promotion + Rebate, Credit Log ber-ID vs UP / CUT CREDIT, cek ID + nominal kalau nggak pas) + Coin Log (BO Credit Logs per hari 01:00:00 – 00:59:59 besoknya, download Excel + salin saldo akhir). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO + Sesi qrishoki tempel (qrishoki login di profile Chrome lain, tanpa bridge) + Login qrishoki khusus menu Settlement per web (ikut Refund / Chrome ini / Profile lain)
 // @author       You
 // @include      *instant_transaction*
@@ -2215,7 +2215,7 @@ root.innerHTML=`
       </div>
       <div class="wm-sheet"><table><thead id="w-wm-thead"></thead><tbody id="w-wm-body"></tbody></table></div>
       <div class="hint">Kolom <b>K–U</b> = baris tabel BO apa adanya (No. s/d Debit), <b>V</b> = ID, <b>W</b> = NOMINAL, <b>X</b> = STATUS (isi <b>SUCCESS</b> atau note di sheet, nanti kebaca di sini). Copy = dipisah TAB, langsung kebagi kolom waktu ditempel.<br>
-        <b>🔗 Auto kirim ke sheet</b> (per web, tanpa Apps Script): kalau ON, WD bank MANUAL yang nggak lagi diproses PG otomatis ditulis ke tab dari link (ikut <b>#gid</b>, nggak ada = tab pertama), mulai <b>kolom K</b> di bawah baris terakhir yang ada isinya di kolom K. TID yang udah ada di kolom M nggak dikirim ulang (aman beberapa PC). Nulisnya lewat Google Sheets API pakai <b>🔑 Akun robot</b> (Selisih → 📒 Cek Buku); sheet di-<b>Bagikan</b> ke email robot sebagai <b>Editor</b>.<br>
+        <b>🔗 Auto kirim ke sheet</b> (per web, tanpa Apps Script): kalau ON, WD bank MANUAL yang nggak lagi diproses PG otomatis ditulis ke tab dari link (ikut <b>#gid</b>, nggak ada = tab pertama), mulai <b>kolom K</b> di bawah baris terakhir yang ada isinya di kolom K. TID yang udah ada di kolom M nggak dikirim ulang (aman beberapa PC). Nulisnya lewat Google Sheets API pakai <b>🤖 Akun robot</b> (Selisih → 📒 Buku vs BO); sheet di-<b>Bagikan</b> ke email robot sebagai <b>Editor</b>.<br>
         <b style="color:#fca5a5">Pengaman:</b> WD yang udah masuk sheet manual <b>nggak pernah di-confirm lewat PG</b> (auto, Confirm ≥ 2jt, maupun Confirm Terpilih). WD DOUBLE CONFIRM / REFUND / INVALID WB100% / oren di BO nggak masuk manual.</div>
     </div>
   </section>
@@ -2821,7 +2821,7 @@ function wmsInfo(){
   const el = $('#w-wm-sst'); if(!el) return;
   const c = wmsCfg(), sa = wmsSa();
   el.innerHTML = (c.on ? '<b style="color:#4ade80">ON</b>' : '<b style="color:#9a96c0">OFF</b>') + ' · '
-    + (sa ? 'robot: <b style="color:#fff">' + esc(sa.client_email) + '</b> (share sheet ke email ini sebagai Editor)' : '<b style="color:#f87171">⚠ belum ada 🔑 Akun robot</b> — isi dulu di Selisih → 📒 Cek Buku (🔑 Akun robot)')
+    + (sa ? 'robot: <b style="color:#fff">' + esc(sa.client_email) + '</b> (share sheet ke email ini sebagai Editor)' : '<b style="color:#f87171">⚠ belum ada 🔑 Akun robot</b> — isi dulu di Selisih → 📒 Buku vs BO → 🤖 Akun robot')
     + (wmsTab ? ' · tab <b style="color:#fff">' + esc(wmsTab.title) + '</b>' : '') + (wmsMsg ? '<br>' + wmsMsg : '');
 }
 async function wmsKirim(paksa){
@@ -2831,7 +2831,7 @@ async function wmsKirim(paksa){
   if(!paksa && Date.now() - wmsT < (L.length ? 5000 : 20000)) return;   // ada WD baru: tiap 5 dtk · baca STATUS: tiap 20 dtk
   wmsJalan = true; wmsT = Date.now();
   try{
-    const sa = wmsSa(); if(!sa) throw new Error('belum ada 🔑 Akun robot (Selisih → 📒 Cek Buku / Buku vs BO)');
+    const sa = wmsSa(); if(!sa) throw new Error('belum ada 🤖 Akun robot (Selisih → 📒 Buku vs BO)');
     const x = wmsParse(c.link); if(!x) throw new Error('link Google Sheet belum diisi / salah');
     const H = {Authorization:'Bearer ' + await wmsAkses(sa), 'Content-Type':'application/json'}, api = 'https://sheets.googleapis.com/v4/spreadsheets/' + x.sid;
     if(!wmsTab || wmsTab.sid !== x.sid || wmsTab.gid !== x.gid){
