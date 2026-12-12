@@ -28,6 +28,8 @@ Reset Password, Buka Kunci / Kunci, Reset PIN, Ganti Nama, Bank Helper.
 
 # WD Auto Manager (Dashboard)
 
+**🚫 Auto reject GAGAL PG (v3.2.0):** saklar baru di panel Auto Reject (default OFF, ada konfirmasi pas dinyalain). WD yang udah dikirim ke Payment Gateway dari dashboard, tapi barisnya balik **abu-abu / putih** (nggak oren, nggak In Progress) dan TID-nya **nggak ada sama sekali di qrishoki** (status apa pun) → di-reject pakai **Alasan Reject GAGAL PG** (dropdown, bisa diatur). Sebelum reject, qrishoki dicek ulang detik itu; ada → nggak di-reject. Pengaman 20 detik setelah dikirim ke PG. DOUBLE CONFIRM nggak ikut. Ikut saklar Auto Reject. Catatan kirim PG disimpan per web, per browser (1 hari).
+
 **Selisih Withdraw (v3.1.1):** sisi BO sekarang ngitung WD yang diproses Payment Gateway (tanda `-:` di jam) **plus** WD yang di-approve akun qrishoki (kolom *Comfirmed/Rejected by* = `xxx@qrishoki`, mis. `mega777@qrishoki`), yang nggak ada tanda `-:`.
 
 **Jenis bank / e-wallet per web (v2.44.0):** daftar gateway Auto Confirm / Reject dibaca dari dropdown filter **Bank** (`#bank_id`) di halaman Instant Transaction, jadi ngikutin web masing-masing (UG: value angka / `_e`, GIGA: `Bank / X`, `E-wallet / X`). Pulsa, Payment Gateway, QRIS, dan bank yang namanya sama dengan PG (mis. NETZPAY) dibuang. Hasilnya disimpan per domain; kalau dropdown nggak kebaca, pakai simpanan / daftar cadangan.
