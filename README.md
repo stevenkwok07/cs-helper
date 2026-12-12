@@ -28,6 +28,8 @@ Reset Password, Buka Kunci / Kunci, Reset PIN, Ganti Nama, Bank Helper.
 
 # WD Auto Manager (Dashboard)
 
+**Selisih Withdraw (v3.1.1):** sisi BO sekarang ngitung WD yang diproses Payment Gateway (tanda `-:` di jam) **plus** WD yang di-approve akun qrishoki (kolom *Comfirmed/Rejected by* = `xxx@qrishoki`, mis. `mega777@qrishoki`), yang nggak ada tanda `-:`.
+
 **Jenis bank / e-wallet per web (v2.44.0):** daftar gateway Auto Confirm / Reject dibaca dari dropdown filter **Bank** (`#bank_id`) di halaman Instant Transaction, jadi ngikutin web masing-masing (UG: value angka / `_e`, GIGA: `Bank / X`, `E-wallet / X`). Pulsa, Payment Gateway, QRIS, dan bank yang namanya sama dengan PG (mis. NETZPAY) dibuang. Hasilnya disimpan per domain; kalau dropdown nggak kebaca, pakai simpanan / daftar cadangan.
 
 Auto Confirm / Reject WD di Instant Transaction (UG & GIGA) + cek refund & status qrishoki + auto suspend + Account Management + Adjust Deposit / Withdrawal.
