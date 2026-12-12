@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      3.2.1
+// @version      3.2.2
 // @description  Dashboard auto confirm / reject WD per gateway (jenis bank / e-wallet dibaca dari BO per web) & nominal + Refund Bridge (mode Tab qrishoki: tab mati / ketiduran -> otomatis ambil langsung pakai login qrishoki Chrome ini) + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + NEW MEMBER (WD pertama / "First Time" di BO) bisa ON / OFF: OFF = nggak di-auto confirm / auto reject, dibiarkan pending + CEK INVALID WB100% (WELCOME BONUS 100% + daftar pakai E-wallet / SEABANK / JENIUS / BTPN / JAGO / ALLO: INVALID / CANCEL PROMO = WD ditahan + format CUT SALDO, yang lolos diproses) + pilih manual (centang) + menu WD Manual (salin baris WD pending persis kayak tabel BO, kolom No. s/d Debit, dipisah tab buat ditempel ke sheet; pilih bank / e-wallet yang MANUAL (yang lagi Auto Confirm PG tetap lewat PG, nggak dimanualin), saklar Auto kirim ke Google Sheet tanpa Apps Script: baris WD (K–U) ditulis mulai kolom K di bawah baris terakhir lewat akun robot (Sheets API), TID yang udah ada nggak dikirim ulang, ID (B) / NOMINAL (G) / STATUS (J) + warna MERAH baris itu dibaca balik, dashboard cuma nampilin ID · NOMINAL · STATUS; saklar Auto confirm MANUAL: WD yang udah ketempel & barisnya nggak merah -> J diisi BOT lalu di-confirm di belakang layar pakai payment Manual (payment=0), yang merah dibiarin + note MERAH; WD >= 2 juta baru ditempel & diproses setelah diklik (✓ Proses / ✓ Confirm >= 2jt); WD tetap tampil di dashboard sampai J = SUCCESS; jalur cepat: WD baru langsung ditempel (baca K:M aja), BOT + confirm langsung nyusul, status sheet dibaca tiap 5 detik; 📦 Pindah ke buku coin (E-wallet): baris AUTOWD sampai batas (diatur, default 400) -> stop nempel + LAGI DIPINDAH MOHON TUNGGU -> nunggu semua J SUCCESS (FAILED: tunggu 5 menit / peringatan) -> sheet sumber (pilih dari daftar sheet bot) disalin ke buku tujuan (link + sheet dipilih, ada link buka; kolom dicari dari judul: USERID, TIME, BCA WD xx, NAME, RECEIPT, anti dobel) -> saldo AUTOWD B1-B7 dicocokin sama buku coin baris 4, WD yang udah masuk sheet manual nggak pernah di-confirm PG) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal) + Balance Mutation Report qrishoki (Settlement hari ini, Gross / Nett bisa di-copy) + Selisih Deposit (qrishoki Success per paid date vs BO Transaction New Record Credit Confirm, keluarin ID + nominal + TID yang selisih) + Auto reject GAGAL PG (WD yang udah dikirim ke PG tapi balik abu / putih & nggak ada di qrishoki -> reject, alasan bisa diatur, default OFF) + Selisih Withdraw (qrishoki Withdraw Report Success, Total Amount vs BO Debit Confirm yang diproses Payment Gateway + yang di-approve akun @qrishoki) + Cek Buku BO UG & GIGA (COIN buku per tanggal = rumus COIN HISTORY!A3 s/d tanggal itu vs saldo akhir Coin Log 01:00:00 – 00:59:59 besoknya, cek utama + Google Sheet semua tab & semua baris (kecuali tab di-lock) vs BO Transaction Summary per fund method + Withdraw (WD yang di-confirm lalu di-adjust balik nggak dihitung selisih) + Promotion + Rebate, Credit Log ber-ID vs UP / CUT CREDIT, cek ID + nominal kalau nggak pas) + Coin Log (BO Credit Logs per hari 01:00:00 – 00:59:59 besoknya, download Excel + salin saldo akhir). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO + Sesi qrishoki tempel (qrishoki login di profile Chrome lain, tanpa bridge) + Login qrishoki khusus menu Settlement per web (ikut Refund / Chrome ini / Profile lain)
 // @author       You
 // @include      *instant_transaction*
@@ -755,6 +755,8 @@ function rencana(r){
     if(r.refund) return cfg.refundAuto ? {a:'reject', alasan:cfg.refundRemark, src:'refund'} : {a:'manual', why:'DOUBLE CONFIRM + REFUND (auto reject refund OFF)'};
     if(!cfg.refundOn) return {a:'manual', why:'double confirm — cek refund OFF'};
     if(bridgeErr) return {a:'manual', why:'double confirm — refund nggak bisa dicek (error)'};
+    // v3.2.2: double confirm abu-abu "processing to qrishoki" tapi nggak ada di qrishoki = GAGAL PG (dicek ulang ke qrishoki sebelum reject)
+    { const g=qgRencana(r); if(g) return g; }
     return {a:'manual', why:'double confirm — bukan refund'};
   }
   if(r.refund) return cfg.refundAuto ? {a:'reject', alasan:cfg.refundRemark, src:'refund'} : {a:'manual', why:'REFUND (auto reject refund OFF)'};
@@ -803,13 +805,19 @@ const PGSENT = new Map();   // TID -> waktu dikirim ke PG
 try{ const o = GM_getValue(PGSENT_KEY, {}) || {}; Object.keys(o).forEach(k => { if(Date.now() - o[k] < PGSENT_TTL) PGSENT.set(k, o[k]); }); }catch(e){}
 const pgSentSimpan = () => { const o = {}; PGSENT.forEach((t, k) => { if(Date.now() - t < PGSENT_TTL) o[k] = t; }); try{ GM_setValue(PGSENT_KEY, o); }catch(e){} };
 const pgSentCatat = list => { const t = Date.now(); list.forEach(c => { const id = normTid(c && c.trx); if(id) PGSENT.set(id, t); }); pgSentSimpan(); };
-// baris BO tanpa tanda proses (Pending / In Progress) di kolom status
-const qgBarisBersih = r => !/in\s*progre?ss|processing|waiting|scheduled/i.test(r.statusTxt || '');
+// v3.2.2: status BO "processing to qrishoki" (huruf kecil, tulisan BO) = udah pernah dikirim ke qrishoki -> bukti dikirim PG
+const QG_KE_QH = /processing\s*to\s*qrishoki/i;
+// baris BO tanpa tanda proses (In Progress / Waiting) di kolom status. "processing to qrishoki" bukan tanda proses.
+const qgBarisBersih = r => { const t = String(r.statusTxt || '').replace(QG_KE_QH, ''); return !/in\s*progre?ss|processing|waiting|scheduled/i.test(t); };
+const QG_WAKTU = new Map();   // TID -> waktu transaksi BO (ms), buat rentang cek ulang qrishoki
 function qgRencana(r){
-  if(!cfg.qhGagalOn || r.dbl || r.bo === 'kuning') return null;
-  const id = normTid(r.trx); if(!id || !PGSENT.has(id)) return null;
-  if(Date.now() - PGSENT.get(id) < 20e3) return {a:'manual', why:'barusan dikirim ke PG — nunggu BO / qrishoki update'};   // pengaman balapan 20 dtk
+  if(!cfg.qhGagalOn || r.bo === 'kuning') return null;
+  const id = normTid(r.trx); if(!id) return null;
+  const kirim = PGSENT.has(id), keQh = QG_KE_QH.test(r.statusTxt || '');
+  if(!kirim && !keQh) return null;
+  if(kirim && Date.now() - PGSENT.get(id) < 20e3) return {a:'manual', why:'barusan dikirim ke PG — nunggu BO / qrishoki update'};   // pengaman balapan 20 dtk
   if(r.qh) return null;                                   // masih ada di daftar Pending qrishoki
+  { const w = Date.parse(String(r.waktu || '').slice(0, 19).replace(' ', 'T') + '+07:00'); if(isFinite(w)) QG_WAKTU.set(id, w); }
   if(!qgBarisBersih(r)) return null;
   if(!cfg.autoReject) return {a:'manual', why:'GAGAL PG (nggak masuk qrishoki) — auto reject OFF'};
   if(!alasanValid(cfg.qhGagalRemark)) return {a:'manual', why:'GAGAL PG — alasan reject nggak ada di BO'};
@@ -819,8 +827,9 @@ function qgRencana(r){
 let qgCache = null;
 async function qgDiQrishoki(){
   if(qgCache && Date.now() - qgCache.t < 5000) return qgCache.p;
-  let a = Date.now(); PGSENT.forEach(t => { if(t < a) a = t; });
-  a -= 30 * 60e3;
+  let a = Date.now() - 30 * 60e3; PGSENT.forEach(t => { if(t - 30 * 60e3 < a) a = t - 30 * 60e3; });
+  QG_WAKTU.forEach(t => { if(t - 3 * 3600e3 < a) a = t - 3 * 3600e3; });   // jam BO bisa beda zona -> mundur 3 jam
+  if(a < Date.now() - 3 * 864e5) a = Date.now() - 3 * 864e5;
   const p = (async () => {
     const ada = new Map();
     for(let page = 1; page <= 30; page++){
@@ -2175,7 +2184,7 @@ root.innerHTML=`
         </div>
         <div style="border-top:1px solid #24204a;margin-top:12px;padding-top:12px">
           <div style="display:flex;align-items:center;gap:10px"><label class="sw" style="align-self:center"><input type="checkbox" id="w-qg-on"><span></span></label><div class="lbl" style="margin:0">🚫 Auto reject <span style="color:#fca5a5">GAGAL PG</span> (nggak masuk qrishoki)</div></div>
-          <div class="hint">WD yang <b>udah dikirim ke Payment Gateway</b> dari dashboard ini, tapi barisnya balik <b>abu-abu / putih</b> (nggak oren, nggak ada tanda In Progress) dan TID-nya <b>nggak ada sama sekali di qrishoki</b> (nggak Pending / Processing / Success / Failed / apa pun) → langsung di-reject pakai alasan di bawah. Tiap reject dicek ulang ke qrishoki dulu. DOUBLE CONFIRM nggak ikut. Ikut saklar <b>Auto Reject</b> di atas.</div>
+          <div class="hint">WD yang <b>udah dikirim ke Payment Gateway</b> dari dashboard ini, tapi barisnya balik <b>abu-abu / putih</b> (nggak oren, nggak ada tanda In Progress) dan TID-nya <b>nggak ada sama sekali di qrishoki</b> (nggak Pending / Processing / Success / Failed / apa pun) → langsung di-reject pakai alasan di bawah. Tiap reject dicek ulang ke qrishoki dulu. Termasuk <b>DOUBLE CONFIRM</b> abu-abu yang status BO-nya <b>processing to qrishoki</b> tapi nggak ada di qrishoki. Ikut saklar <b>Auto Reject</b> di atas.</div>
           <div class="lbl" style="margin-top:8px">Alasan Reject GAGAL PG</div><select id="w-qg-rm"></select>
         </div>
         <button class="btn" id="w-save-r">💾 Simpan Konfigurasi Auto Reject</button>
@@ -8733,7 +8742,7 @@ async function doReject(rej, stopped){
       log('info',`Dilewati: ${lbl}`,'lagi diproses PG (oren di BO)');
       return;
     }
-    if(r.plan.src!=='refund' && r.plan.src!=='manual' && (r.dbl || masihDouble(r.key))){
+    if(r.plan.src!=='refund' && r.plan.src!=='manual' && r.plan.src!=='qhgagal' && (r.dbl || masihDouble(r.key))){
       log('info',`Dilewati: ${lbl}`,'DOUBLE CONFIRM — cuma boleh di-reject kalau REFUND');
       return;
     }

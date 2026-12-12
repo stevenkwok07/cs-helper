@@ -28,6 +28,8 @@ Reset Password, Buka Kunci / Kunci, Reset PIN, Ganti Nama, Bank Helper.
 
 # WD Auto Manager (Dashboard)
 
+**GAGAL PG v3.2.2:** DOUBLE CONFIRM abu-abu yang status BO-nya `processing to qrishoki` (tulisan BO, huruf kecil) tapi TID-nya nggak ada di qrishoki (dicek ulang semua status) ikut di-reject. Status qrishoki asli tampil kapital (PENDING / PROCESSING) → nggak disentuh.
+
 **📒 Buku vs BO, kiri kanan (v3.2.1):** baris yang kiri (UP / CUT CREDIT) = total kanan (kolom bank), mis. kiri +10.000 & kanan +10.000 = coin 0 → kanan plus **nggak dihitung deposit bank** (walau ada USER ID), cuma masuk info. Kiri: + nambah coin agent, − kurang. Kanan kebalikannya: + kurang coin agent, − nambah.
 
 **🚫 Auto reject GAGAL PG (v3.2.0):** saklar baru di panel Auto Reject (default OFF, ada konfirmasi pas dinyalain). WD yang udah dikirim ke Payment Gateway dari dashboard, tapi barisnya balik **abu-abu / putih** (nggak oren, nggak In Progress) dan TID-nya **nggak ada sama sekali di qrishoki** (status apa pun) → di-reject pakai **Alasan Reject GAGAL PG** (dropdown, bisa diatur). Sebelum reject, qrishoki dicek ulang detik itu; ada → nggak di-reject. Pengaman 20 detik setelah dikirim ke PG. DOUBLE CONFIRM nggak ikut. Ikut saklar Auto Reject. Catatan kirim PG disimpan per web, per browser (1 hari).
