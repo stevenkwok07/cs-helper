@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      2.98.0
-// @description  Dashboard auto confirm / reject WD per gateway (jenis bank / e-wallet dibaca dari BO per web) & nominal + Refund Bridge (mode Tab qrishoki: tab mati / ketiduran -> otomatis ambil langsung pakai login qrishoki Chrome ini) + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + NEW MEMBER (WD pertama / "First Time" di BO) bisa ON / OFF: OFF = nggak di-auto confirm / auto reject, dibiarkan pending + CEK INVALID WB100% (WELCOME BONUS 100% + daftar pakai E-wallet / SEABANK / JENIUS / BTPN / JAGO / ALLO: INVALID / CANCEL PROMO = WD ditahan + format CUT SALDO, yang lolos diproses) + pilih manual (centang) + menu WD Manual (salin baris WD pending persis kayak tabel BO, kolom No. s/d Debit, dipisah tab buat ditempel ke sheet; pilih bank / e-wallet yang MANUAL (yang lagi Auto Confirm PG tetap lewat PG, nggak dimanualin), saklar Auto kirim ke Google Sheet tanpa Apps Script: baris WD (K–U) ditulis mulai kolom K di bawah baris terakhir lewat akun robot (Sheets API), TID yang udah ada nggak dikirim ulang, ID (B) / NOMINAL (G) / STATUS (J) + warna MERAH baris itu dibaca balik, dashboard cuma nampilin ID · NOMINAL · STATUS; saklar Auto confirm MANUAL: WD yang udah ketempel & barisnya nggak merah -> J diisi BOT lalu di-confirm di belakang layar pakai payment Manual (payment=0), yang merah dibiarin + note MERAH; WD >= 2 juta baru ditempel & diproses setelah diklik (✓ Proses / ✓ Confirm >= 2jt); WD tetap tampil di dashboard sampai J = SUCCESS, WD yang udah masuk sheet manual nggak pernah di-confirm PG) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal) + Balance Mutation Report qrishoki (Settlement hari ini, Gross / Nett bisa di-copy) + Selisih Deposit (qrishoki Success per paid date vs BO Transaction New Record Credit Confirm, keluarin ID + nominal + TID yang selisih) + Selisih Withdraw (qrishoki Withdraw Report Success, Total Amount vs BO Debit Confirm yang diproses Payment Gateway) + Cek Buku BO UG & GIGA (COIN buku per tanggal = rumus COIN HISTORY!A3 s/d tanggal itu vs saldo akhir Coin Log 01:00:00 – 00:59:59 besoknya, cek utama + Google Sheet semua tab & semua baris (kecuali tab di-lock) vs BO Transaction Summary per fund method + Withdraw (WD yang di-confirm lalu di-adjust balik nggak dihitung selisih) + Promotion + Rebate, Credit Log ber-ID vs UP / CUT CREDIT, cek ID + nominal kalau nggak pas) + Coin Log (BO Credit Logs per hari 01:00:00 – 00:59:59 besoknya, download Excel + salin saldo akhir). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO + Sesi qrishoki tempel (qrishoki login di profile Chrome lain, tanpa bridge) + Login qrishoki khusus menu Settlement per web (ikut Refund / Chrome ini / Profile lain)
+// @version      2.99.0
+// @description  Dashboard auto confirm / reject WD per gateway (jenis bank / e-wallet dibaca dari BO per web) & nominal + Refund Bridge (mode Tab qrishoki: tab mati / ketiduran -> otomatis ambil langsung pakai login qrishoki Chrome ini) + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + NEW MEMBER (WD pertama / "First Time" di BO) bisa ON / OFF: OFF = nggak di-auto confirm / auto reject, dibiarkan pending + CEK INVALID WB100% (WELCOME BONUS 100% + daftar pakai E-wallet / SEABANK / JENIUS / BTPN / JAGO / ALLO: INVALID / CANCEL PROMO = WD ditahan + format CUT SALDO, yang lolos diproses) + pilih manual (centang) + menu WD Manual (salin baris WD pending persis kayak tabel BO, kolom No. s/d Debit, dipisah tab buat ditempel ke sheet; pilih bank / e-wallet yang MANUAL (yang lagi Auto Confirm PG tetap lewat PG, nggak dimanualin), saklar Auto kirim ke Google Sheet tanpa Apps Script: baris WD (K–U) ditulis mulai kolom K di bawah baris terakhir lewat akun robot (Sheets API), TID yang udah ada nggak dikirim ulang, ID (B) / NOMINAL (G) / STATUS (J) + warna MERAH baris itu dibaca balik, dashboard cuma nampilin ID · NOMINAL · STATUS; saklar Auto confirm MANUAL: WD yang udah ketempel & barisnya nggak merah -> J diisi BOT lalu di-confirm di belakang layar pakai payment Manual (payment=0), yang merah dibiarin + note MERAH; WD >= 2 juta baru ditempel & diproses setelah diklik (✓ Proses / ✓ Confirm >= 2jt); WD tetap tampil di dashboard sampai J = SUCCESS; jalur cepat: WD baru langsung ditempel (baca K:M aja), BOT + confirm langsung nyusul, status sheet dibaca tiap 5 detik, WD yang udah masuk sheet manual nggak pernah di-confirm PG) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal) + Balance Mutation Report qrishoki (Settlement hari ini, Gross / Nett bisa di-copy) + Selisih Deposit (qrishoki Success per paid date vs BO Transaction New Record Credit Confirm, keluarin ID + nominal + TID yang selisih) + Selisih Withdraw (qrishoki Withdraw Report Success, Total Amount vs BO Debit Confirm yang diproses Payment Gateway) + Cek Buku BO UG & GIGA (COIN buku per tanggal = rumus COIN HISTORY!A3 s/d tanggal itu vs saldo akhir Coin Log 01:00:00 – 00:59:59 besoknya, cek utama + Google Sheet semua tab & semua baris (kecuali tab di-lock) vs BO Transaction Summary per fund method + Withdraw (WD yang di-confirm lalu di-adjust balik nggak dihitung selisih) + Promotion + Rebate, Credit Log ber-ID vs UP / CUT CREDIT, cek ID + nominal kalau nggak pas) + Coin Log (BO Credit Logs per hari 01:00:00 – 00:59:59 besoknya, download Excel + salin saldo akhir). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO + Sesi qrishoki tempel (qrishoki login di profile Chrome lain, tanpa bridge) + Login qrishoki khusus menu Settlement per web (ikut Refund / Chrome ini / Profile lain)
 // @author       You
 // @include      *instant_transaction*
 // @include      *instanttransaction*
@@ -2837,13 +2837,19 @@ function wmsInfo(){
     + (sa ? 'robot: <b style="color:#fff">' + esc(sa.client_email) + '</b> (share sheet ke email ini sebagai Editor)' : '<b style="color:#f87171">⚠ belum ada 🔑 Akun robot</b> — isi dulu di Selisih → 📒 Buku vs BO → 🤖 Akun robot')
     + (wmsTab ? ' · tab <b style="color:#fff">' + esc(wmsTab.title) + '</b>' : '') + (wmsMsg ? '<br>' + wmsMsg : '');
 }
+// v2.99.0 JALUR CEPAT: ada WD baru -> langsung (nggak nunggu jadwal): baca K:M aja (baris terakhir + TID yang udah ada) -> tempel
+//   -> cek warna baris baru -> BOT + confirm MANUAL langsung nyusul. Nggak ada WD baru -> baca A:U (status B/G/J + warna) tiap 5 dtk.
+//   Kena limit Google (429 / quota) -> jeda 30 dtk.
+let wmsLagi = false, wmsTunda = 0;
 async function wmsKirim(paksa){
   const c = wmsCfg();
-  if(appStop || wmsJalan || !(c.on || paksa)) return;
+  if(appStop || !(c.on || paksa)) return;
   const L = ROWS.filter(r => wmManual(r) && r.trx && !diSheetManual(r) && wmBoleh(r));
-  const nungguCek = c.cm && ROWS.some(r => { const st = WM_STAT.get(normTid(r.trx)); return st && !st.done && !(st.tCek >= (st.tTulis || 0)); });
-  if(!paksa && Date.now() - wmsT < (L.length ? 1000 : nungguCek ? 2000 : 10000)) return;   // v2.96.0: ada WD baru: langsung (≥1 dtk) · baca STATUS / warna: tiap 10 dtk
-  wmsJalan = true; wmsT = Date.now();
+  if(wmsJalan){ if(L.length || paksa) wmsLagi = true; return; }
+  if(!paksa && Date.now() < wmsTunda) return;
+  const cepat = L.length > 0;
+  if(!paksa && !cepat && Date.now() - wmsT < 5000) return;
+  wmsJalan = true; if(!cepat) wmsT = Date.now();
   try{
     const sa = wmsSa(); if(!sa) throw new Error('belum ada 🤖 Akun robot (Selisih → 📒 Buku vs BO)');
     const x = wmsParse(c.link); if(!x) throw new Error('link Google Sheet belum diisi / salah');
@@ -2857,46 +2863,62 @@ async function wmsKirim(paksa){
       wmsTab = {sid:x.sid, gid:x.gid, title:t.title};
     }
     const q = "'" + wmsTab.title.replace(/'/g, "''") + "'";
-    const ada = await bkGm({method:'GET', headers:H, url:api + '/values/' + encodeURIComponent(q + '!A:U')});
-    const vals = ada.values || [];
-    let akhir = 0; const adaId = new Set();
-    vals.forEach((rw, i) => {
-      if(wmBersih(rw[10])) akhir = i + 1;   // kolom K
-      const id = normTid(rw[12]); if(!id || /^TRANSACTION$/i.test(id)) return;   // kolom M = Transaction ID
-      adaId.add(id);
-      WM_STAT.set(id, Object.assign(WM_STAT.get(id) || {}, {row: i + 1, id: wmBersih(rw[1]), nominal: wmBersih(rw[6]), status: wmBersih(rw[9])}));
-      if(!WM_SHEET.has(id)) WM_SHEET.set(id, Date.now());
-    });
-    [...WM_STAT.keys()].forEach(k => { if(!adaId.has(k)) WM_STAT.delete(k); });   // baris udah dihapus dari sheet
-    { let ubah = false; WM_LIST.forEach((v, k) => { const st = WM_STAT.get(k); if(wmSukses(st) || Date.now() - (v.t || 0) > 3 * 864e5){ WM_LIST.delete(k); WM_IZIN.delete(k); ubah = true; } });
-      if(ubah){ wmListSimpan(); wmIzinSimpan(); } }
-    wmSheetSimpan();
-    // v2.96.0: warna MERAH baris WD yang masih pending di BO -> dibiarin (nggak di-confirm)
-    try{ await wmsWarna(api, H, q); }catch(e){}
-    { let ubah = false; WM_STAT.forEach((st, k) => { const w = WM_LIST.get(k); if(w && st.merah != null && !!w.merah !== !!st.merah){ w.merah = !!st.merah; ubah = true; } }); if(ubah) wmListSimpan(); }
-    const T = wmTabel(), baru = L.filter(r => !WM_SHEET.has(normTid(r.trx)));
-    if(!baru.length){ wmsMsg = '✓ ' + stJamWIB(Date.now()) + ' WIB · dibaca ' + WM_STAT.size + ' WD dari sheet · nggak ada WD baru'; return; }
-    const awal = akhir + 1;
-    await bkGm({method:'PUT', headers:H, url:api + '/values/' + encodeURIComponent(q + '!K' + awal) + '?valueInputOption=USER_ENTERED', data:JSON.stringify({values: baru.map(r => wmSel(r, T))})});
-    baru.forEach((r, i) => { const id = normTid(r.trx); WM_SHEET.set(id, Date.now()); WM_STAT.set(id, {row: awal + i, id: '', nominal: '', status: '', tTulis: Date.now()});
-      WM_LIST.set(id, {user: r.user, nominal: r.nominal, t: Date.now()}); });
-    wmListSimpan();
-    wmSheetSimpan();
-    try{ await wmsWarna(api, H, q); }catch(e){}   // v2.98.0: warna langsung dicek habis ditempel (merah langsung kelihatan)
-    { let ubah = false; baru.forEach(r => { const id = normTid(r.trx), st = WM_STAT.get(id), w = WM_LIST.get(id); if(w && st && st.merah){ w.merah = true; ubah = true; } }); if(ubah) wmListSimpan(); }
-    wmsMsg = '<span style="color:#4ade80">✓ ' + stJamWIB(Date.now()) + ' WIB · ' + baru.length + ' WD ditulis ke K' + awal + ':U' + (awal + baru.length - 1) + '</span>';
-    log('ok', 'WD Manual → sheet: ' + baru.length + ' WD', baru.map(r => r.user + ' ' + formatRibuan(r.nominal || 0)).join(', '));
+    if(cepat){
+      // --- jalur cepat: K:M aja ---
+      const ada = await bkGm({method:'GET', headers:H, url:api + '/values/' + encodeURIComponent(q + '!K:M')});
+      let akhir = 0;
+      (ada.values || []).forEach((rw, i) => {
+        if(wmBersih(rw[0])) akhir = i + 1;
+        const id = normTid(rw[2]); if(!id || /^TRANSACTION$/i.test(id)) return;
+        if(!WM_STAT.has(id)) WM_STAT.set(id, {row: i + 1, id: '', nominal: '', status: ''});
+        if(!WM_SHEET.has(id)) WM_SHEET.set(id, Date.now());
+      });
+      const T = wmTabel(), baru = L.filter(r => !WM_SHEET.has(normTid(r.trx)));
+      if(baru.length){
+        const awal = akhir + 1;
+        await bkGm({method:'PUT', headers:H, url:api + '/values/' + encodeURIComponent(q + '!K' + awal) + '?valueInputOption=USER_ENTERED', data:JSON.stringify({values: baru.map(r => wmSel(r, T))})});
+        const now = Date.now();
+        baru.forEach((r, i) => { const id = normTid(r.trx); WM_SHEET.set(id, now); WM_STAT.set(id, {row: awal + i, id: '', nominal: '', status: '', tTulis: now});
+          WM_LIST.set(id, {user: r.user, nominal: r.nominal, t: now}); });
+        wmListSimpan(); wmSheetSimpan();
+        try{ await wmsWarna(api, H, q, new Set(baru.map(r => normTid(r.trx)))); }catch(e){}
+        { let ubah = false; baru.forEach(r => { const id = normTid(r.trx), st = WM_STAT.get(id), w = WM_LIST.get(id); if(w && st && st.merah){ w.merah = true; ubah = true; } }); if(ubah) wmListSimpan(); }
+        wmsMsg = '<span style="color:#4ade80">✓ ' + stJamWIB(Date.now()) + ' WIB · ' + baru.length + ' WD ditulis ke K' + awal + ':U' + (awal + baru.length - 1) + '</span>';
+        log('ok', 'WD Manual → sheet: ' + baru.length + ' WD', baru.map(r => r.user + ' ' + formatRibuan(r.nominal || 0)).join(', '));
+      } else wmSheetSimpan();
+    } else {
+      // --- baca lengkap: status B / G / J + warna + bersihin yang udah SUCCESS ---
+      const ada = await bkGm({method:'GET', headers:H, url:api + '/values/' + encodeURIComponent(q + '!A:U')});
+      const adaId = new Set();
+      (ada.values || []).forEach((rw, i) => {
+        const id = normTid(rw[12]); if(!id || /^TRANSACTION$/i.test(id)) return;   // kolom M = Transaction ID
+        adaId.add(id);
+        WM_STAT.set(id, Object.assign(WM_STAT.get(id) || {}, {row: i + 1, id: wmBersih(rw[1]), nominal: wmBersih(rw[6]), status: wmBersih(rw[9])}));
+        if(!WM_SHEET.has(id)) WM_SHEET.set(id, Date.now());
+      });
+      [...WM_STAT.keys()].forEach(k => { if(!adaId.has(k)) WM_STAT.delete(k); });   // baris udah dihapus dari sheet
+      { let ubah = false; WM_LIST.forEach((v, k) => { const st = WM_STAT.get(k); if(wmSukses(st) || Date.now() - (v.t || 0) > 3 * 864e5){ WM_LIST.delete(k); WM_IZIN.delete(k); ubah = true; } });
+        if(ubah){ wmListSimpan(); wmIzinSimpan(); } }
+      wmSheetSimpan();
+      try{ await wmsWarna(api, H, q); }catch(e){}
+      { let ubah = false; WM_STAT.forEach((st, k) => { const w = WM_LIST.get(k); if(w && st.merah != null && !!w.merah !== !!st.merah){ w.merah = !!st.merah; ubah = true; } }); if(ubah) wmListSimpan(); }
+      wmsMsg = '✓ ' + stJamWIB(Date.now()) + ' WIB · dibaca ' + WM_STAT.size + ' WD dari sheet';
+    }
   }catch(e){
-    wmsMsg = '<span style="color:#f87171">⚠ ' + esc(e.message || 'gagal') + '</span>';
+    if(/quota|rate limit|429|too many/i.test(e.message || '')) wmsTunda = Date.now() + 30000;
+    wmsMsg = '<span style="color:#f87171">⚠ ' + esc(e.message || 'gagal') + (Date.now() < wmsTunda ? ' · kena limit Google, jeda 30 dtk' : '') + '</span>';
   }finally{
     wmsJalan = false; wmsInfo(); try{ renderWdManual(true); }catch(e){}
-    if(wmsCfg().cm) setTimeout(() => wmCm(), 0);
+    if(wmsCfg().cm) wmCm();
+    if(wmsLagi){ wmsLagi = false; setTimeout(() => wmsKirim(), 0); }
   }
 }
+// detak 1 dtk: baca status tiap 5 dtk walau tabel BO lagi diem (wmsKirim yang ngatur jedanya)
+setInterval(() => { try{ if(wmsCfg().on) wmsKirim(); }catch(e){} }, 1000);
 // merah = latar sel (atau teks) dominan merah di salah satu sel A–U baris itu
 const wmMerah = c => { if(!c) return false; const r = c.red || 0, g = c.green || 0, b = c.blue || 0; return r >= 0.6 && r - Math.max(g, b) >= 0.15 && Math.abs(g - b) <= 0.2; };
-async function wmsWarna(api, H, q){
-  const pend = new Set(ROWS.map(r => normTid(r.trx)));
+async function wmsWarna(api, H, q, cuma){
+  const pend = cuma || new Set(ROWS.map(r => normTid(r.trx)));
   const rows = [...WM_STAT.entries()].filter(([id, st]) => pend.has(id) && st.row > 0).map(([id, st]) => [id, st]);
   if(!rows.length) return;
   const url = api + '?' + rows.map(([, st]) => 'ranges=' + encodeURIComponent(q + '!A' + st.row + ':U' + st.row)).join('&')
@@ -2926,19 +2948,26 @@ const wmBesar = r => (r.nominal || 0) >= BATAS_BIRU;
 const wmBoleh = r => !wmBesar(r) || WM_IZIN.has(normTid(r.trx));   // >= 2jt cuma kalau udah diklik
 const wmSukses = st => !!(st && /^SUCC?ESS?$/i.test(String(st.status || '').trim()));
 // tulis "BOT" di kolom J baris itu (dicek dulu kolom M baris itu masih TID yang sama)
-async function wmsTulisJ(row, tid){
+async function wmsTulisJ(row, tid, yakin){
   const sa = wmsSa(), x = wmsParse(wmsCfg().link);
   if(!sa || !x || !wmsTab) throw new Error('sheet / akun robot belum siap');
   const H = {Authorization:'Bearer ' + await wmsAkses(sa), 'Content-Type':'application/json'}, api = 'https://sheets.googleapis.com/v4/spreadsheets/' + x.sid;
   const q = "'" + wmsTab.title.replace(/'/g, "''") + "'";
-  const m = await bkGm({method:'GET', headers:H, url:api + '/values/' + encodeURIComponent(q + '!M' + row)});
-  if(normTid(((m.values || [])[0] || [])[0]) !== tid) throw new Error('baris ' + row + ' di sheet udah bukan WD ini (geser / dihapus?)');
+  // baru ditempel barusan -> nggak perlu dicek ulang. Selain itu baca J:M baris itu: M harus TID ini, J harus kosong
+  //   (J udah BOT / SUCCESS -> nggak ditulis ulang, lanjut confirm · J isi lain -> dibiarin)
+  const m = yakin ? {values:[['', '', '', tid]]} : await bkGm({method:'GET', headers:H, url:api + '/values/' + encodeURIComponent(q + '!J' + row + ':M' + row)});
+  const rw = (m.values || [])[0] || [];
+  if(normTid(rw[3]) !== tid) throw new Error('baris ' + row + ' di sheet udah bukan WD ini (geser / dihapus?)');
+  const j = wmBersih(rw[0]);
+  if(/^(BOT|SUCC?ESS?)$/i.test(j)) return 'ada';
+  if(j) throw new Error('J baris ' + row + ' udah diisi "' + j + '" — dibiarin');
   await bkGm({method:'PUT', headers:H, url:api + '/values/' + encodeURIComponent(q + '!J' + row) + '?valueInputOption=USER_ENTERED', data:JSON.stringify({values:[['BOT']]})});
 }
 let wmCmJalan = false;
 const wmSiapCm = r => {
   const id = normTid(r.trx), st = WM_STAT.get(id);
   if(!st || st.done || !diSheetManual(r)) return '';
+  { const w = WM_LIST.get(id); if(w && w.done) return ''; }   // udah di-confirm (kesimpen walau halaman di-refresh)
   if(st.merah) return 'merah';
   if(!(st.tCek >= (st.tTulis || 0))) return 'nunggu cek warna';
   if(wmBlok(r)) return 'blok';
@@ -2962,8 +2991,10 @@ async function confirmManualReq(r){
   const m = d.m || d.message || '';
   return {ok, pesan:'via MANUAL' + (m ? ' · BO: ' + String(m).slice(0, 120) : '')};
 }
+let wmCmLagi = false;
 async function wmCm(){
-  if(appStop || wmCmJalan || !wmsCfg().cm) return;
+  if(appStop || !wmsCfg().cm) return;
+  if(wmCmJalan){ wmCmLagi = true; return; }
   wmCmJalan = true;
   const kelar = [];
   try{
@@ -2975,7 +3006,7 @@ async function wmCm(){
       let h;
       try{
         if(!st.bot){
-          try{ await wmsTulisJ(st.row, id); st.bot = Date.now(); st.status = st.status || 'BOT'; }
+          try{ await wmsTulisJ(st.row, id, Date.now() - (st.tTulis || 0) < 120000); st.bot = Date.now(); st.status = st.status || 'BOT'; }
           catch(e){ h = {ok:false, pesan:'J nggak bisa diisi BOT (' + (e.message || 'error') + ') — nggak di-confirm'}; }
         }
         if(!h) h = await confirmManualReq(r);
@@ -2987,7 +3018,7 @@ async function wmCm(){
         log('ok', `BOT + Confirm MANUAL: ${lbl}`, 'J baris ' + st.row + ' = BOT · ' + h.pesan); }
       else { WM_CM_GAGAL.set(id, Date.now()); if(h.ok === null) st.done = Date.now(); log(h.ok === null ? 'info' : 'err', `Confirm MANUAL ${h.ok === null ? 'belum pasti' : 'nggak jalan'}: ${lbl}`, h.pesan); }
     });
-  }finally{ wmCmJalan = false; try{ renderWdManual(true); }catch(e){} }
+  }finally{ wmCmJalan = false; try{ renderWdManual(true); }catch(e){} if(wmCmLagi){ wmCmLagi = false; setTimeout(() => wmCm(), 0); } }
   // pengaman: WD yang barusan di-confirm MANUAL kok jadi oren (diproses PG) -> matiin saklar
   if(kelar.length) setTimeout(() => {
     const oren = kelar.filter(r => { const e = ROWEL.get(r.key); return e && e.tr && e.tr.isConnected && (/table-orange/.test(e.tr.className) || /in progress pending/i.test(e.tr.innerText)); });
