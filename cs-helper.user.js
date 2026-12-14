@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CS Inbox Helper + Sapaan + Auto Reply (LiveChat & Text)
 // @namespace    botmega-cs
-// @version      2.12.0
+// @version      2.12.1
 // @description  Tandai chat belum dibalas (biru/merah), jumlah Waiting, urut chat transfer, tutup chat Archived. + (LiveChat) sapaan otomatis pagi/siang/sore/malam ke chat baru & chat transfer ("Transferred - by ..."). + Cek withdraw ke panel + auto balas #dc/#wal + tombol Cek WD di header chat (jalur Bridge / 1 Profil, semua di belakang layar). + Tombol Cek TO (sisa Target TO + Promotion Turnover, gambar bisa di-copy). + Tombol Update tanpa refresh. + (LiveChat & Text) catat nama CS yang membalas (disimpan lokal, disetor berkala ke Google Drive, double-click pesan agent = "Dibalas oleh"). + (LiveChat & Text) 📤 Export arsip chat ke Excel, dinilai pakai aturan Kode.gs (kasar / tidak sopan / balas asal).
 // @match        https://my.livechatinc.com/*
 // @match        https://*.text.com/app/*
@@ -209,7 +209,9 @@ https://webaman.com/mega288`
 
     // 1.6.0: CANNED RESPONSE. LiveChat sendiri mengambil daftar canned dari /v2/canned_responses waktu halaman dibuka;
     // jawabannya ikut dibaca di sini (tanpa request tambahan). Shortcut = tag canned (tanpa #).
-    let canned = GM_getValue('cannedCache', {}) || {};   // tag -> teks
+    // 2.12.1: simpanan canned dipisah per situs (akun LiveChat & Text bisa beda isi canned-nya)
+    const CANNED_KEY = SITE === 'text' ? 'cannedCacheText' : 'cannedCache';
+    let canned = GM_getValue(CANNED_KEY, {}) || {};   // tag -> teks
     function storeCanned(data) {
       const list = Array.isArray(data) ? data : (data && (data.canned_responses || data.items || data.result)) || [];
       if (!Array.isArray(list) || !list.length) return;
@@ -220,10 +222,41 @@ https://webaman.com/mega288`
         for (const t of (c.tags || [])) { const k = normTag(t); if (k && !m[k]) m[k] = text; }
       }
       if (!Object.keys(m).length) return;
+      const same = JSON.stringify(m) === JSON.stringify(canned);
       canned = m;
-      GM_setValue('cannedCache', m);
+      if (same) return;
+      GM_setValue(CANNED_KEY, m);
       log(`Canned response kebaca: ${Object.keys(m).length} shortcut`);
     }
+    // 2.12.1: Text nggak pakai /v2/canned_responses. Canned-nya ada di memori react-query Text (HANYA BACA):
+    //   ["configuration-api","canned-responses",<id>] = {id, text, tags}
+    function textCannedQC() {
+      const root = PW.document.querySelector('[aria-label="Chat list"]') || PW.document.getElementById('root');
+      const fk = root && Object.keys(root).find((k) => k.startsWith('__reactFiber$'));
+      for (let f = fk && root[fk], n = 0; f && n < 800; f = f.return, n++) {
+        for (const c of [f.memoizedProps, f.memoizedProps && f.memoizedProps.value]) {
+          if (c && typeof c.getQueryCache === 'function') return c;
+          if (c && c.client && typeof c.client.getQueryCache === 'function') return c.client;
+        }
+      }
+      return null;
+    }
+    let txCannedN = -1;
+    function readTextCanned() {
+      if (stopped) return;
+      try {
+        const qc = textCannedQC();
+        if (!qc) return;
+        const list = qc.getQueryCache().getAll()
+          .filter((q) => q.queryKey[0] === 'configuration-api' && q.queryKey[1] === 'canned-responses'
+            && q.queryKey.length === 3 && q.state && q.state.data && q.state.data.text)
+          .map((q) => q.state.data);
+        if (!list.length || list.length === txCannedN) return;
+        txCannedN = list.length;
+        storeCanned(list);
+      } catch (e) { /* */ }
+    }
+    if (SITE === 'text') { setTimeout(readTextCanned, 3000); setInterval(readTextCanned, 15000); }
     const CANNED_RE = /\/v2\/canned_responses(\?|$)/;
     const origFetch = W.fetch;
     W.fetch = function (input) {
@@ -474,11 +507,11 @@ https://webaman.com/mega288`
 
     // =================== SWEEP (cadangan) ===================
     let seeded = GM_getValue('seededAt', 0) > Date.now() - 6 * 3600000;
-    let sweeping = false, lastSweep = 0;
+    let sweeping = false, lastSweep = 0, holdUntil = 0;   // 2.12.1: holdUntil = jeda kalau server nolak (Too many requests)
     let mine = null;   // chat yang di sweep sebelumnya udah dipegang lo (buat deteksi transfer yang notifnya kelewat)
 
     async function sweep() {
-      if (!sock || sweeping) return;
+      if (!sock || sweeping || Date.now() < holdUntil) return;
       sweeping = true;
       try {
         const all = [];
@@ -520,6 +553,10 @@ https://webaman.com/mega288`
         lastSweep = Date.now();
       } catch (e) {
         log('⚠️ ' + e.message);
+        // 2.12.1: gagal -> coba lagi nanti (dulu ngulang tiap 1 detik -> makin kena Too many requests)
+        const wait = /too many|rate|limit/i.test(String(e.message)) ? 30000 : 5000;
+        holdUntil = Date.now() + wait;
+        lastSweep = holdUntil - SWEEP_SEC * 1000;
       } finally {
         sweeping = false;
       }
@@ -696,14 +733,25 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
     const lastSent = new Map();
     const lastPhrase = new Map();
     let sweepT = null, sweeping = false, again = false, lastSweep = 0;
+    // 2.12.1: tiap pesan member dulu langsung narik daftar chat (member spam = request beruntun) & kalau ditolak ngulang tiap 1 detik.
+    //         Sekarang minimal SWEEP_GAP ms antar tarikan, ditolak (Too many requests) -> jeda 30 dtk.
+    const SWEEP_GAP = 3000;
+    let lastTry = 0, holdUntil = 0;
 
-    function scheduleSweep(ms) { clearTimeout(sweepT); sweepT = setTimeout(sweep, ms); }
+    function scheduleSweep(ms) {
+      const now = Date.now();
+      const wait = Math.max(ms, lastTry + SWEEP_GAP - now, holdUntil - now, 0);
+      clearTimeout(sweepT);
+      sweepT = setTimeout(sweep, wait);
+    }
 
     async function sweep() {
       if (!sock) return;
+      if (Date.now() < holdUntil || Date.now() - lastTry < SWEEP_GAP) { if (!sweeping) scheduleSweep(0); else again = true; return; }
       if (!S.on && !(S.autoRemove && tracked.size)) return;
       if (sweeping) { again = true; return; }
       sweeping = true;
+      lastTry = Date.now();
       try {
         let page = null, n = 0;
         do {
@@ -714,7 +762,10 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
         } while (page && n < 5);
         lastSweep = Date.now();
       } catch (e) {
-        log('⚠️ ' + e.message);
+        const limited = /too many|rate|limit/i.test(String(e.message));
+        log('⚠️ ' + e.message + (limited ? ' (jeda 30 dtk)' : ''));
+        holdUntil = Date.now() + (limited ? 30000 : 5000);
+        lastSweep = holdUntil - S.sweepSec * 1000;     // interval 1 dtk di bawah nggak langsung ngulang
       } finally {
         sweeping = false;
         if (again) { again = false; scheduleSweep(300); }
@@ -3419,7 +3470,10 @@ html[data-csw-dark] #csw-bar .csw-need{background:rgba(92,145,255,.2);color:#9db
 html[data-csw-dark] #csw-bar .csw-need.red{background:#e5484d;color:#fff}
 #csw-native{border-top:1px solid rgba(128,128,128,.25);margin-top:4px;padding-top:4px;padding-bottom:4px;cursor:default;
   list-style:none;color:inherit}
-html[data-csw-site="text"] #csw-native{min-width:300px}   /* 2.12.0: menu Text sempit -> tulisan kepotong */
+html[data-csw-site="text"] #csw-native{min-width:300px}
+/* 2.12.1: Text -> centang auto reply sebaris dengan nama (dulu kedorong ke bawah & ketutup) */
+html[data-csw-site="text"] :has(> .csw-ar){display:flex !important;align-items:center;min-width:0}
+html[data-csw-site="text"] :has(> .csw-ar) > :not(.csw-ar){min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}   /* 2.12.0: menu Text sempit -> tulisan kepotong */
 #csw-native .r{min-height:var(--csw-h,32px);padding:0 var(--csw-px,16px);box-sizing:border-box;display:flex;align-items:center;
   justify-content:space-between;gap:24px;cursor:pointer;user-select:none}
 #csw-native .r:hover{background:rgba(128,128,128,.08)}
