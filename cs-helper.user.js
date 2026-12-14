@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CS Inbox Helper + Sapaan + Auto Reply (LiveChat & Text)
 // @namespace    botmega-cs
-// @version      2.12.1
+// @version      2.12.2
 // @description  Tandai chat belum dibalas (biru/merah), jumlah Waiting, urut chat transfer, tutup chat Archived. + (LiveChat) sapaan otomatis pagi/siang/sore/malam ke chat baru & chat transfer ("Transferred - by ..."). + Cek withdraw ke panel + auto balas #dc/#wal + tombol Cek WD di header chat (jalur Bridge / 1 Profil, semua di belakang layar). + Tombol Cek TO (sisa Target TO + Promotion Turnover, gambar bisa di-copy). + Tombol Update tanpa refresh. + (LiveChat & Text) catat nama CS yang membalas (disimpan lokal, disetor berkala ke Google Drive, double-click pesan agent = "Dibalas oleh"). + (LiveChat & Text) 📤 Export arsip chat ke Excel, dinilai pakai aturan Kode.gs (kasar / tidak sopan / balas asal).
 // @match        https://my.livechatinc.com/*
 // @match        https://*.text.com/app/*
@@ -3473,7 +3473,9 @@ html[data-csw-dark] #csw-bar .csw-need.red{background:#e5484d;color:#fff}
 html[data-csw-site="text"] #csw-native{min-width:300px}
 /* 2.12.1: Text -> centang auto reply sebaris dengan nama (dulu kedorong ke bawah & ketutup) */
 html[data-csw-site="text"] :has(> .csw-ar){display:flex !important;align-items:center;min-width:0}
-html[data-csw-site="text"] :has(> .csw-ar) > :not(.csw-ar){min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}   /* 2.12.0: menu Text sempit -> tulisan kepotong */
+html[data-csw-site="text"] :has(> .csw-ar) > :not(.csw-ar){min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* 2.12.2: kartu chat Text ditutup tombol transparan (message-list-item__action) -> centang dinaikin ke atasnya biar bisa diklik */
+html[data-csw-site="text"] .csw-ar{position:relative;z-index:5;pointer-events:auto}   /* 2.12.0: menu Text sempit -> tulisan kepotong */
 #csw-native .r{min-height:var(--csw-h,32px);padding:0 var(--csw-px,16px);box-sizing:border-box;display:flex;align-items:center;
   justify-content:space-between;gap:24px;cursor:pointer;user-select:none}
 #csw-native .r:hover{background:rgba(128,128,128,.08)}
