@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         CS Inbox Helper + Sapaan + Auto Reply (LiveChat & Text)
 // @namespace    botmega-cs
-// @version      2.11.0
-// @description  Tandai chat belum dibalas (biru/merah), jumlah Waiting, urut chat transfer, tutup chat Archived. + (LiveChat) sapaan otomatis pagi/siang/sore/malam ke chat baru & chat transfer ("Transferred - by ..."). + Cek withdraw ke panel + auto balas #dc/#wal + tombol Cek WD di header chat (jalur Bridge / 1 Profil, semua di belakang layar). + Tombol Cek TO (sisa Target TO + Promotion Turnover, gambar bisa di-copy). + Tombol Update tanpa refresh. + (LiveChat) catat nama CS yang membalas (disimpan lokal, disetor berkala ke Google Drive, double-click pesan agent = "Dibalas oleh"). + (LiveChat) 📤 Export arsip chat ke Excel, dinilai pakai aturan Kode.gs (kasar / tidak sopan / balas asal).
+// @version      2.12.0
+// @description  Tandai chat belum dibalas (biru/merah), jumlah Waiting, urut chat transfer, tutup chat Archived. + (LiveChat) sapaan otomatis pagi/siang/sore/malam ke chat baru & chat transfer ("Transferred - by ..."). + Cek withdraw ke panel + auto balas #dc/#wal + tombol Cek WD di header chat (jalur Bridge / 1 Profil, semua di belakang layar). + Tombol Cek TO (sisa Target TO + Promotion Turnover, gambar bisa di-copy). + Tombol Update tanpa refresh. + (LiveChat & Text) catat nama CS yang membalas (disimpan lokal, disetor berkala ke Google Drive, double-click pesan agent = "Dibalas oleh"). + (LiveChat & Text) 📤 Export arsip chat ke Excel, dinilai pakai aturan Kode.gs (kasar / tidak sopan / balas asal).
 // @match        https://my.livechatinc.com/*
 // @match        https://*.text.com/app/*
 // @match        https://text.com/app/*
@@ -2929,7 +2929,7 @@ Terima kasih atas pengertian dan kesabarannya, bossku ❤️`;
     } catch (e) { /* */ }
     function saveCfg() { try { localStorage.setItem(KEY_SET, JSON.stringify(cfg)); } catch (e) { /* */ } }
 
-    // ===================== 2.6.0 NAMA CS YANG MEMBALAS (dari "Inbox Helper" 1.7.2, hanya LiveChat) =====================
+    // ===================== 2.6.0 NAMA CS YANG MEMBALAS (dari "Inbox Helper" 1.7.2; 2.12.0: LiveChat & Text) =====================
     // Isi SEKALI (sama di semua komputer): link Web app Apps Script + kode rahasia (= KEY di Apps Script).
     const WHO_URL = 'https://script.google.com/macros/s/AKfycbz7yrPzilAT82CWh590kJMp-j2IFUU1hYrmb6QNr1kfKKg-VhIomEubsNKxCvQCtb3bXg/exec';
     const WHO_KEY = 'Tester123';
@@ -2939,7 +2939,9 @@ Terima kasih atas pengertian dan kesabarannya, bossku ❤️`;
     // Sapaan / auto reply / #dc / #wal dari script TIDAK ikut tercatat (bukan lewat kolom balasan).
     // Double-click bubble agent -> popup "Dibalas oleh" (punya sendiri langsung; komputer lain dari Google sesudah disetor;
     // belum disetor -> "Kawan"). Isi pesan TIDAK diubah, member tidak melihat apa pun.
-    const COMPOSER = '[data-testid="chat-feed-text-area-test-id"]';
+    // 2.12.0: Text ikut (kolom balasan Text = contenteditable di dalam message-box)
+    const WHO_SITE = SITE === 'lc' || SITE === 'text';
+    const COMPOSER = SITE === 'text' ? '[class*="_message-box_"] [contenteditable="true"]' : '[data-testid="chat-feed-text-area-test-id"]';
     // cfg.log = [[jam, Nama saya, Nama kawan], ...] riwayat setelan -> pesan lama tetap diberi nama yang berlaku SAAT itu.
     if (!Array.isArray(cfg.log)) cfg.log = [];
     if (!cfg.log.length && (cfg.name || cfg.mate)) cfg.log.push([Date.now(), cfg.name, cfg.mate]);
@@ -2960,7 +2962,7 @@ Terima kasih atas pengertian dan kesabarannya, bossku ❤️`;
     const MEM = new Map();
     let db = null;
     const dbReady = new Promise((res) => {
-      if (SITE !== 'lc') return res();
+      if (!WHO_SITE) return res();
       try {
         const rq = indexedDB.open('csInboxWho2', 1);
         rq.onupgradeneeded = () => rq.result.createObjectStore('who', { keyPath: 'id' });
@@ -2988,7 +2990,58 @@ Terima kasih atas pengertian dan kesabarannya, bossku ❤️`;
     }
     const isAgentMsg = (e) => e && e.authorType === 'agent' && !e.isDeleted
       && /^(message|file|attachment|rich_message)$/.test(e.type) && /^[A-Z0-9]+_\d+$/.test(e.id || '');
-    function lcState() { const s = lcStore(); try { return s && s.getState(); } catch (e) { return null; } }
+    // 2.12.0: Text -> data react-query disusun ulang ke bentuk yang sama dengan Redux LiveChat (HANYA BACA),
+    // jadi catat nama / Dibalas oleh / setor jalan pakai kode yang sama.
+    //   ["agent-chat-api","chats",<chat>,"threads",<thread>,"events",<ID>] = {id, created_at, visibility, type, text, author_id}
+    //   ["agent-chat-api","chats",<chat>,"users"] = [{id, type customer|agent, name}]
+    //   ["configuration-api","agents",<login>] = {id, name}   ["sso","accounts","me"] = {email}
+    const TXS = { s: null, at: 0 };
+    function txState() {
+      const qc = TX.findQC();
+      if (!qc) return null;
+      const now = Date.now();
+      if (TXS.s && now - TXS.at < 1500) return TXS.s;
+      let all;
+      try { all = qc.getQueryCache().getAll(); } catch (e) { return null; }
+      const byIds = {}, threads = {}, agents = {}, cu = {};
+      const addAgent = (a) => { if (a && a.id && a.name && !agents[a.id]) agents[a.id] = { name: a.name }; };
+      for (const q of all) {
+        const k = q.queryKey, d = q.state && q.state.data;
+        if (!Array.isArray(k) || !d) continue;
+        if (k[0] === 'agent-chat-api' && k[1] === 'chats' && k.length === 4 && k[3] === 'users') {
+          const m = cu[k[2]] = {};
+          for (const u of Array.isArray(d) ? d : Object.values(d)) if (u && u.id) m[u.id] = u;
+        } else if (k[0] === 'configuration-api' && k[1] === 'agents') {
+          if (Array.isArray(d)) d.forEach(addAgent); else addAgent(d);
+        }
+      }
+      for (const q of all) {
+        const k = q.queryKey, e = q.state && q.state.data;
+        if (!Array.isArray(k) || k.length !== 7 || k[0] !== 'agent-chat-api' || k[1] !== 'chats' || k[3] !== 'threads'
+          || k[5] !== 'events' || !e || !e.id || !e.created_at) continue;
+        const ck = k[2], tk = k[4], users = cu[ck] || {};
+        const u = users[e.author_id];
+        const type = (u && u.type) || (/@/.test(String(e.author_id || '')) ? 'agent' : '');
+        (byIds[tk] = byIds[tk] || {})[e.id] = {
+          id: e.id, type: e.type, text: e.text, name: e.name, elements: e.elements, template: e.template_id,
+          authorId: e.author_id, authorType: e.visibility === 'agents' ? 'internal' : type,   // Internal note dilewati
+          timestampInMs: Date.parse(e.created_at) || 0, isDeleted: false,
+        };
+        if (!threads[tk]) {
+          const c = Object.values(users).find((x) => x && x.type === 'customer');
+          threads[tk] = { chatId: ck, customerName: (c && c.name) || '', currentAgentId: '' };
+        }
+      }
+      let me = '';
+      try { const m = qc.getQueryData(['sso', 'accounts', 'me']); me = (m && (m.email || m.id)) || ''; } catch (e) { /* */ }
+      TXS.s = { entities: { chats: { events: { byIds }, threads }, agents: { loggedInAgentLogin: me, agents } } };
+      TXS.at = now;
+      return TXS.s;
+    }
+    function lcState() {
+      if (SITE === 'text') return txState();
+      const s = lcStore(); try { return s && s.getState(); } catch (e) { return null; }
+    }
     function myLogin(S, tid) {                // akun LiveChat yang login (dipakai bersama) / pemegang chat
       let a = '';
       try { a = S.entities.agents.loggedInAgentLogin || ''; } catch (e) { /* */ }
@@ -3049,7 +3102,7 @@ Terima kasih atas pengertian dan kesabarannya, bossku ❤️`;
         if (dt && dt.files && dt.files.length) onSend({ file: true });
       }
     };
-    if (SITE === 'lc') for (const ev of ['keydown', 'click', 'paste', 'drop', 'change']) on(window, ev, sendHook, true);
+    if (WHO_SITE) for (const ev of ['keydown', 'click', 'paste', 'drop', 'change']) on(window, ev, sendHook, true);
     // isi balasan ikut dicatat (maks 1000 huruf) -> tampil & bisa dicari di halaman Search
     const msgText = (e) => {
       if (/^(file|attachment)$/.test(e.type)) return '[file] ' + (e.name || '');
@@ -3078,7 +3131,7 @@ Terima kasih atas pengertian dan kesabarannya, bossku ❤️`;
       return t === want || (want.length >= 20 && t.slice(0, 40) === want.slice(0, 40));
     };
     function whoTrack() {
-      if (SITE !== 'lc' || !db || !whoPend.size) return;
+      if (!WHO_SITE || !db || !whoPend.size) return;
       const S = lcState();
       const byIds = S && S.entities.chats.events && S.entities.chats.events.byIds;
       if (!byIds) return;
@@ -3105,7 +3158,7 @@ Terima kasih atas pengertian dan kesabarannya, bossku ❤️`;
       }
       if (out.length) putMany(out);
     }
-    if (SITE === 'lc') setInterval(() => { try { whoTrack(); } catch (e) { console.error('[CS Inbox]', e); } }, 2000);
+    if (WHO_SITE) setInterval(() => { try { whoTrack(); } catch (e) { console.error('[CS Inbox]', e); } }, 2000);
 
     // 2.8.0: SEMUA balasan agent (manusia, login berisi @) di chat yang kebaca browser ini ikut dicatat, bukan cuma kiriman PC ini.
     //  - kiriman manual PC ini  -> Nama saya (whoTrack di atas)
@@ -3124,7 +3177,7 @@ Terima kasih atas pengertian dan kesabarannya, bossku ❤️`;
       return true;
     }
     function scanAll() {
-      if (SITE !== 'lc' || !db) return;
+      if (!WHO_SITE || !db) return;
       const S = lcState();
       const byIds = S && S.entities.chats.events && S.entities.chats.events.byIds;
       if (!byIds) return;
@@ -3147,7 +3200,7 @@ Terima kasih atas pengertian dan kesabarannya, bossku ❤️`;
       }
       if (out.length) putMany(out);
     }
-    if (SITE === 'lc') setInterval(() => { try { scanAll(); } catch (e) { console.error('[CS Inbox]', e); } }, 10000);
+    if (WHO_SITE) setInterval(() => { try { scanAll(); } catch (e) { console.error('[CS Inbox]', e); } }, 10000);
 
     // ---------- setor ke Google (sekali tiap SETOR_MENIT, paket berisi banyak catatan) ----------
     function http(method, url, body) {
@@ -3158,7 +3211,7 @@ Terima kasih atas pengertian dan kesabarannya, bossku ❤️`;
           onerror: () => rej(new Error('jaringan error')), ontimeout: () => rej(new Error('timeout')) });
       });
     }
-    const whoOn = SITE === 'lc' && !!(WHO_URL && WHO_KEY);
+    const whoOn = WHO_SITE && !!(WHO_URL && WHO_KEY);
     let upBusy = false, upLast = 0, upErr = '';
     const pending = () => { let n = 0; for (const r of MEM.values()) if (!r.up && !r.u) n++; return n; };
     const waitLain = () => { let n = 0; for (const r of MEM.values()) if (r.u) n++; return n; };
@@ -3270,9 +3323,26 @@ Terima kasih atas pengertian dan kesabarannya, bossku ❤️`;
     const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
     const hhmm = (ms) => { const d = new Date(ms); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
     const okHtml = (n, ts, note) => 'Dibalas oleh <b>' + esc(n) + '</b> <span class="s">· ' + hhmm(ts) + (note ? ' · ' + note : '') + '</span>';
-    if (SITE === 'lc') {
+    // 2.12.0: Text -> bubble agent ([data-testid=bubble-core].message-bubble--agent), ID pesan dari props React bubble itu
+    function msgIdText(x, y) {
+      const el = PD.elementFromPoint(x, y);              // elemen dari dokumen asli (properti React kebaca)
+      const b = el && el.closest && el.closest('[data-testid="bubble-core"]');
+      if (!b || !/message-bubble--agent/.test(String(b.className))) return null;
+      const fk = Object.keys(b).find((k) => k.startsWith('__reactFiber$'));
+      const ok = (v) => typeof v === 'string' && /^[A-Z0-9]+_\d+$/.test(v);
+      for (let f = fk && b[fk], n = 0; f && n < 40; f = f.return, n++) {
+        const p = f.memoizedProps;
+        if (!p || typeof p !== 'object') continue;
+        for (const v of Object.values(p)) {
+          if (ok(v)) return v;
+          if (v && typeof v === 'object' && !Array.isArray(v) && ok(v.id)) return v.id;
+        }
+      }
+      return null;
+    }
+    if (WHO_SITE) {
       on(document, 'dblclick', async (e) => {
-        const id = e.target && e.target.closest && msgId(e.target);
+        const id = SITE === 'text' ? msgIdText(e.clientX, e.clientY) : e.target && e.target.closest && msgId(e.target);
         if (!id) return;
         const x = e.clientX, y = e.clientY;
         await dbReady;
@@ -3349,6 +3419,7 @@ html[data-csw-dark] #csw-bar .csw-need{background:rgba(92,145,255,.2);color:#9db
 html[data-csw-dark] #csw-bar .csw-need.red{background:#e5484d;color:#fff}
 #csw-native{border-top:1px solid rgba(128,128,128,.25);margin-top:4px;padding-top:4px;padding-bottom:4px;cursor:default;
   list-style:none;color:inherit}
+html[data-csw-site="text"] #csw-native{min-width:300px}   /* 2.12.0: menu Text sempit -> tulisan kepotong */
 #csw-native .r{min-height:var(--csw-h,32px);padding:0 var(--csw-px,16px);box-sizing:border-box;display:flex;align-items:center;
   justify-content:space-between;gap:24px;cursor:pointer;user-select:none}
 #csw-native .r:hover{background:rgba(128,128,128,.08)}
@@ -3431,11 +3502,11 @@ html[data-csw-dark] [data-csw="red"][data-csw-t]::after{background:#e5484d;color
         + (SAPA ? '<div class="r" data-row="sapa" title="Utama = langsung sapa. Cadangan = sapa cuma kalau komputer Utama belum nyapa (±5 dtk). '
           + '1 akun di 2 komputer: pilih Utama di SATU komputer saja."><span class="t">Sapaan otomatis</span>'
           + '<button type="button" class="mode"></button></div>' : '')
-        + (SITE === 'lc' ? '<div class="r" data-row="jalur" title="Bridge = panel UG login di profil lain (bridge.py + tab worker 127.0.0.1:8765/worker di profil panel). '
+        + (SITE === 'lc' || SITE === 'text' ? '<div class="r" data-row="jalur" title="Bridge = panel UG login di profil lain (bridge.py + tab worker 127.0.0.1:8765/worker di profil panel). '
           + '1 Profil = panel UG login di profil Chrome ini, dicek di belakang layar tanpa bridge & tanpa buka panel."><span class="t">Jalur cek WD</span>'
           + '<button type="button" class="mode jalur"></button></div>' : '')
         // 2.6.0 nama CS yang membalas
-        + (SITE === 'lc' ? '<div class="r n" title="Nama saya = nama CS yang memakai komputer ini. Ganti setiap ganti shift / ganti orang.">'
+        + (WHO_SITE ? '<div class="r n" title="Nama saya = nama CS yang memakai komputer ini. Ganti setiap ganti shift / ganti orang.">'
           + '<span class="t">Saya</span><input type="text" maxlength="30" placeholder="isi nama" data-k="name"></div>'
           + '<div class="r x" title="Catatan nama di komputer ini yang belum disetor ke Google. Klik = setor sekarang.">'
           + '<span class="t">Setor sekarang</span><span class="t c"></span></div>' : '')
