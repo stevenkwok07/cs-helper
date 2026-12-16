@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CS Inbox Helper + Sapaan + Auto Reply (LiveChat & Text)
 // @namespace    botmega-cs
-// @version      2.12.2
+// @version      2.12.3
 // @description  Tandai chat belum dibalas (biru/merah), jumlah Waiting, urut chat transfer, tutup chat Archived. + (LiveChat) sapaan otomatis pagi/siang/sore/malam ke chat baru & chat transfer ("Transferred - by ..."). + Cek withdraw ke panel + auto balas #dc/#wal + tombol Cek WD di header chat (jalur Bridge / 1 Profil, semua di belakang layar). + Tombol Cek TO (sisa Target TO + Promotion Turnover, gambar bisa di-copy). + Tombol Update tanpa refresh. + (LiveChat & Text) catat nama CS yang membalas (disimpan lokal, disetor berkala ke Google Drive, double-click pesan agent = "Dibalas oleh"). + (LiveChat & Text) 📤 Export arsip chat ke Excel, dinilai pakai aturan Kode.gs (kasar / tidak sopan / balas asal).
 // @match        https://my.livechatinc.com/*
 // @match        https://*.text.com/app/*
@@ -72,6 +72,12 @@
   // 2.3.0: 'worker' = halaman kecil bridge.py (http://127.0.0.1:8765/worker) di profil panel UG
   const SITE = /(^|\.)text\.com$/i.test(location.hostname) ? 'text' : /(^|\.)livechatinc\.com$/i.test(location.hostname) ? 'lc'
     : (location.hostname === '127.0.0.1' && location.pathname.startsWith('/worker')) ? 'worker' : 'ug';
+
+  // 2.12.3: LiveChat & Text = akun beda -> simpanan (tab pengirim, akun agent, setelan sapaan & auto reply) dipisah per situs.
+  //         Dulu jadi satu: kalau LiveChat kebuka, tab Text dianggap "bukan tab pengirim" -> auto reply diam.
+  const siteKey = (k) => (SITE === 'text' ? k + 'Text' : k);
+  // setelan Text yang belum pernah disimpan -> mulai dari setelan lama (yang dulu dipakai bareng)
+  const siteGet = (k, def) => { const v = GM_getValue(siteKey(k), undefined); return v === undefined ? GM_getValue(k, def) : v; };
 
   // 1.7.0: semua yang dipasang script dicatat di sini, biar pas update bisa dicopot bersih (ga dobel)
   let stopped = false;
@@ -179,7 +185,7 @@ https://webaman.com/mega288`
     // 1.5.3: ANTI-DOBEL ANTAR TAB. Kalau LiveChat kebuka di >1 tab/jendela di browser ini, cuma SATU tab
     // ("tab pengirim") yang boleh kirim sapaan & auto reply. Tab pengirim lapor tiap 2 dtk; kalau tab itu
     // ditutup / koneksinya putus, sesudah ±6 dtk tab lain otomatis gantiin.
-    const LEAD_KEY = 'sapaLeader', LEAD_TTL = 6000;
+    const LEAD_KEY = siteKey('sapaLeader'), LEAD_TTL = 6000;
     function isLeader() {
       const l = GM_getValue(LEAD_KEY, null);
       return !!l && l.tab === TAB_ID && Date.now() - l.ts < LEAD_TTL;
@@ -194,7 +200,7 @@ https://webaman.com/mega288`
     }
     setInterval(beat, 2000);
     // mode dibaca ulang tiap kali (diganti di 1 tab -> semua tab ikut)
-    const curMode = () => GM_getValue('modeSapa', 'utama');
+    const curMode = () => siteGet('modeSapa', 'utama');
     // ID thread -> ID chat (daftar chat di LiveChat pakai ID thread)
     const thr2chat = new Map();
 
@@ -202,7 +208,7 @@ https://webaman.com/mega288`
     const SLOTS = ['pagi', 'siang', 'sore', 'malam'];
     const JAM_AWAL = { pagi: 2, siang: 12, sore: 15, malam: 19 };   // jam MULAI (WIB)
     const SET = (() => {
-      const s = GM_getValue('sapaSet', {}) || {};
+      const s = siteGet('sapaSet', {}) || {};
       return { teks: Object.assign({}, TEKS_AWAL, s.teks), jam: Object.assign({}, JAM_AWAL, s.jam), tag: Object.assign({}, TAG_AWAL, s.tag) };
     })();
     const normTag = t => String(t || '').trim().replace(/^#/, '').toLowerCase();
@@ -283,7 +289,7 @@ https://webaman.com/mega288`
     onStop(() => { if (W.XMLHttpRequest.prototype.open === myOpen) W.XMLHttpRequest.prototype.open = xo; });
     const cannedText = tag => canned[normTag(tag)] || '';
     const TEKS = SET.teks;
-    const saveSet = () => GM_setValue('sapaSet', SET);
+    const saveSet = () => GM_setValue(siteKey('sapaSet'), SET);
 
     // waktu = slot yang jam mulainya paling akhir <= jam sekarang (lewat tengah malam -> slot paling akhir)
     function slotNow() {
@@ -301,8 +307,8 @@ https://webaman.com/mega288`
 
     // =================== KONEKSI (numpang WebSocket LiveChat) ===================
     let sock = null;
-    let myId = GM_getValue('myId', null);
-    let mode = GM_getValue('modeSapa', 'utama');   // 1.4.2: utama | cadangan | off (disimpan per komputer)
+    let myId = GM_getValue(siteKey('myId'), null);
+    let mode = siteGet('modeSapa', 'utama');   // 1.4.2: utama | cadangan | off (disimpan per komputer)
     let reqN = 0;
     const pend = new Map();
 
@@ -352,7 +358,7 @@ https://webaman.com/mega288`
       }
       if (m.action === 'login' && m.type === 'response' && m.payload?.my_profile?.id) {
         myId = m.payload.my_profile.id;
-        GM_setValue('myId', myId);
+        GM_setValue(siteKey('myId'), myId);
         log('Akun agent kebaca:', myId, m.payload.my_profile.name || '');
       }
       if (m.type !== 'push') return;
@@ -590,7 +596,7 @@ https://webaman.com/mega288`
       setTeks(k, v) { SET.teks[k] = v; saveSet(); },
       getJam: (k) => SET.jam[k],
       setJam(k, v) { SET.jam[k] = v; saveSet(); },
-      setMode(m) { mode = m; GM_setValue('modeSapa', m); log(`Mode sapaan komputer ini: ${m}`); },
+      setMode(m) { mode = m; GM_setValue(siteKey('modeSapa'), m); log(`Mode sapaan komputer ini: ${m}`); },
     };
   }
 
@@ -610,13 +616,13 @@ https://webaman.com/mega288`
       on: true,              // saklar utama auto-reply
       onlyMine: true,        // cuma balas chat yang lagi dipegang akun gw (aman kalau dipakai bareng partner)
       filterIds: '',         // ID yang dibalas (diisi otomatis lewat centang di daftar chat)
-      phrases: `**1**
+      phrases: `1
 Mohon maaf bossku.. menang kalahnya anda dalam permainan semua tergantung bagaimana cara anda memainkan permainan tersebut ya bossku..semua murni dari keberuntungan masing-masing pemain bossku 🙏😉
 
-**2**
+2
 Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kalah ataupun menang, semoga selalu diberi keberuntungan, rezeki yang lancar, dan pikiran yang tenang. Jangan lupa, yang terpenting tetap bermain dengan bijak dan tahu batas. Semoga hari-hari berikutnya membawa kabar baik dan rezeki yang lebih besar. Aamiin 🤲💫
 
-**3**
+3
 ✨ SETIAP PUTARAN MEMBAWA CERITA BARU, BOSKU! 🎰🌟 Nikmati setiap permainan dengan santai dan jangan biarkan emosi menguasai diri. 🔄💫 Siapa tahu hari ini menjadi momen yang menyenangkan, tetapi ingat bahwa hasil setiap putaran tetap bergantung pada keberuntungan dan tidak ada kemenangan yang bisa dijamin. 🍀🔥 Tetapkan batas permainan dan bermainlah sesuai kemampuan. Jika mendapatkan hasil yang bagus, syukuri dan gunakan dengan bijak. Jika belum beruntung, jangan mengejar kekalahan dan jangan memaksakan diri. 💪✨ Yang terpenting adalah tetap tenang, bermain dengan tanggung jawab, serta tahu kapan waktunya berhenti. 🌈🎉 Semoga hari Bosku dipenuhi keberuntungan, rezeki, dan keputusan yang bijaksana. 🤲💖`,
       delayMode: 'random',   // instant | random
       delayMin: 3,
@@ -630,14 +636,23 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
       minimized: false,
       panelOpen: false,      // 1.5.0: panel setelan dibuka/ditutup lewat tombol 🤖 di menu kiri
     };
-    const S = Object.assign({}, DEF, GM_getValue('settings', {}));
-    const saveS = () => GM_setValue('settings', S);
+    const S = Object.assign({}, DEF, siteGet('settings', {}));
+    const saveS = () => GM_setValue(siteKey('settings'), S);
+    // 2.12.3: penanda balasan sekarang angka saja (1, 2, dst); tulisan lama **1** otomatis dirapikan
+    S.phrases = String(S.phrases).replace(/^[ \t]*\*\*[ \t]*(\d+)[ \t]*\*\*[ \t]*$/gm, '$1');
+    // 2.12.3: centang / setelan yang diubah di tab lain (situs sama) ikut kebaca di tab pengirim
+    function pullS() {
+      const v = GM_getValue(siteKey('settings'), null);
+      if (!v) return;
+      for (const k of ['on', 'onlyMine', 'filterIds', 'autoRemove']) if (k in v) S[k] = v[k];
+      syncFilterBox();
+    }
 
     const rand = (a, b) => a + Math.random() * Math.max(0, b - a);
 
     // =================== KONEKSI REALTIME (numpang koneksi LiveChat) ===================
     let sock = null;
-    let myId = GM_getValue('myId', null);
+    let myId = GM_getValue(siteKey('myId'), null);
     let reqN = 0;
     const pend = new Map();
 
@@ -686,7 +701,7 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
       }
       if (m.action === 'login' && m.type === 'response' && m.payload?.my_profile?.id) {
         myId = m.payload.my_profile.id;
-        GM_setValue('myId', myId);
+        GM_setValue(siteKey('myId'), myId);
         ui();
       }
       if (m.type !== 'push') return;
@@ -747,6 +762,7 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
 
     async function sweep() {
       if (!sock) return;
+      pullS();
       if (Date.now() < holdUntil || Date.now() - lastTry < SWEEP_GAP) { if (!sweeping) scheduleSweep(0); else again = true; return; }
       if (!S.on && !(S.autoRemove && tracked.size)) return;
       if (sweeping) { again = true; return; }
@@ -773,6 +789,15 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
       }
     }
 
+    // 2.12.3: alasan chat yang dicentang TIDAK dibalas ditulis di log (sekali per alasan), ga diam-diam lagi
+    const skipped = new Map();
+    function skip(chatId, name, why) {
+      cancel(chatId, why);
+      if (skipped.get(chatId) === why) return;
+      skipped.set(chatId, why);
+      log(`⏭️ ${name}: ga dibalas (${why})`);
+    }
+
     function cancel(chatId, why) {
       const j = timers.get(chatId);
       if (!j) return;
@@ -797,11 +822,12 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
       const name = cust.name || 'kak';
       tracked.set(c.id, { entry, name });
       if (!S.on) return;
-      if (SAPA && !SAPA.isLeader()) return cancel(c.id, 'bukan tab pengirim');   // 1.5.3: cuma 1 tab yang balas
+      if (SAPA && !SAPA.isLeader()) return skip(c.id, name, 'yang ngirim tab ' + (SITE === 'text' ? 'Text' : 'LiveChat') + ' lain');   // 1.5.3: cuma 1 tab yang balas
       if (S.onlyMine) {
-        if (!myId) return;
-        if (!(c.users || []).some((u) => u.id === myId && u.present !== false)) return cancel(c.id, 'chat dipegang agent lain');
+        if (!myId) return skip(c.id, name, 'akun agent belum kebaca, refresh halaman sekali');
+        if (!(c.users || []).some((u) => u.id === myId && u.present !== false)) return skip(c.id, name, 'chat dipegang agent lain');
       }
+      skipped.delete(c.id);
 
       const L = c.last_event_per_type || {};
       const ev = ['message', 'file']
@@ -813,7 +839,7 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
       const key = c.id + ':' + ev.id;
       if (handled.has(key)) return;
       handled.add(key);
-      if (S.maxAgeMin > 0 && (Date.now() - new Date(ev.created_at)) / 60000 > S.maxAgeMin) return;
+      if (S.maxAgeMin > 0 && (Date.now() - new Date(ev.created_at)) / 60000 > S.maxAgeMin) return log(`⏭️ ${name}: ga dibalas (pesan terakhir lebih dari ${S.maxAgeMin} menit)`);
       if (timers.has(c.id)) return;
 
       const cd = S.cooldown * 1000 - (Date.now() - (lastSent.get(c.id) || 0));
@@ -827,7 +853,7 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
       log(`⏳ ${name}: ${what} → balas ${Math.round(delay / 1000)} dtk lagi`);
     }
 
-    const MARK = /^\s*\*{0,2}\s*\d+\s*[.)]?\s*\*{0,2}\s*$/;
+    const MARK = /^\s*\*{0,2}\s*\d{1,3}\s*[.)]?\s*\*{0,2}\s*$/;
     function parsePhrases() {
       const lines = S.phrases.replace(/\r/g, '').split('\n');
       let blocks;
@@ -992,8 +1018,8 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
           <label><input type="checkbox" data-k="removeOffline"> Hapus juga kalau member offline</label>
 
           <div style="margin-top:8px;font-weight:bold">💬 Isi balasan (random)</div>
-          <textarea data-k="phrases" rows="8" placeholder="**1**&#10;baris pertama&#10;baris kedua&#10;&#10;**2**&#10;..." style="width:100%;${inp}"></textarea>
-          <div style="color:#888">Kasih penanda **1**, **2**, dst → tiap nomor dikirim utuh (semua barisnya). Penanda nomornya ga ikut terkirim. {nama} = nama customer.</div>
+          <textarea data-k="phrases" rows="8" placeholder="1&#10;kata kata&#10;&#10;2&#10;kata kata" style="width:100%;${inp}"></textarea>
+          <div style="color:#888">Tulis angka 1, 2, dst di baris sendiri, kata-katanya di bawahnya → tiap nomor dikirim utuh (semua barisnya). Angkanya ga ikut terkirim. {nama} = nama customer.</div>
           <div id="ar-count" style="color:#8c8"></div>
 
           <div style="margin-top:8px;font-weight:bold">⚙️ Config</div>
@@ -1557,7 +1583,7 @@ Terima kasih atas pengertian dan kesabarannya, bossku ❤️`;
     onStop(() => { if (badge) badge.remove(); });
 
     // ---------- numpang koneksi WebSocket LiveChat ----------
-    let sock = null, myId = GM_getValue('myId', null), reqN = 0;
+    let sock = null, myId = GM_getValue(siteKey('myId'), null), reqN = 0;
     const pend = new Map();
     const proto = W.WebSocket.prototype;
     const origSend = proto.send;
