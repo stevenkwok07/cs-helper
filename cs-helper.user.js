@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CS Inbox Helper + Sapaan + Auto Reply (LiveChat & Text)
 // @namespace    botmega-cs
-// @version      2.12.3
+// @version      2.12.4
 // @description  Tandai chat belum dibalas (biru/merah), jumlah Waiting, urut chat transfer, tutup chat Archived. + (LiveChat) sapaan otomatis pagi/siang/sore/malam ke chat baru & chat transfer ("Transferred - by ..."). + Cek withdraw ke panel + auto balas #dc/#wal + tombol Cek WD di header chat (jalur Bridge / 1 Profil, semua di belakang layar). + Tombol Cek TO (sisa Target TO + Promotion Turnover, gambar bisa di-copy). + Tombol Update tanpa refresh. + (LiveChat & Text) catat nama CS yang membalas (disimpan lokal, disetor berkala ke Google Drive, double-click pesan agent = "Dibalas oleh"). + (LiveChat & Text) 📤 Export arsip chat ke Excel, dinilai pakai aturan Kode.gs (kasar / tidak sopan / balas asal).
 // @match        https://my.livechatinc.com/*
 // @match        https://*.text.com/app/*
@@ -525,7 +525,8 @@ https://webaman.com/mega288`
         do {
           const r = await rtm('list_chats', page ? { page_id: page } : { limit: 100 });
           all.push(...(r.chats_summary || []));
-          page = r.next_page_id;
+          // 2.12.4: halaman yang isinya udah selesai semua -> stop (dulu selalu narik 5 halaman -> Too many requests)
+          page = (r.chats_summary || []).some((c) => c.last_thread_summary?.active !== false) ? r.next_page_id : null;
           n++;
         } while (page && n < 5);
         all.forEach(c => { if (c.last_thread_summary?.id) thr2chat.set(c.last_thread_summary.id, c.id); });
@@ -560,8 +561,7 @@ https://webaman.com/mega288`
       } catch (e) {
         log('⚠️ ' + e.message);
         // 2.12.1: gagal -> coba lagi nanti (dulu ngulang tiap 1 detik -> makin kena Too many requests)
-        const wait = /too many|rate|limit/i.test(String(e.message)) ? 30000 : 5000;
-        holdUntil = Date.now() + wait;
+        holdUntil = Date.now() + 5000;   // 2.12.4: dulu 30 dtk
         lastSweep = holdUntil - SWEEP_SEC * 1000;
       } finally {
         sweeping = false;
@@ -708,9 +708,23 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
       if (m.action === 'chat_deactivated' && m.payload?.chat_id) {
         memberLeft(m.payload.chat_id, 'chat selesai');
       }
-      if (/incoming_event|incoming_chat|chat_deactivated|chat_transferred|user_added_to_chat|user_removed_from_chat/.test(m.action)) {
+      if (m.action === 'incoming_event') return onEvent(m.payload || {});
+      if (/incoming_chat|chat_deactivated|chat_transferred|user_added_to_chat|user_removed_from_chat/.test(m.action)) {
+        const t = tracked.get(m.payload?.chat_id);
+        if (t) t.c = null;               // isi chat / agent berubah -> baca ulang dulu
         scheduleSweep(400);
       }
+    }
+
+    // 2.12.4: pesan masuk di chat yang dicentang -> diproses LANGSUNG dari notif (tanpa narik daftar chat).
+    //         Tarik daftar chat tinggal cadangan tiap sweepSec detik.
+    function onEvent(p) {
+      const t = tracked.get(p.chat_id), e = p.event;
+      if (!t || !e || (e.type !== 'message' && e.type !== 'file')) return;
+      if (!t.c || (p.thread_id && t.c.last_thread_summary?.id !== p.thread_id)) return scheduleSweep(400);
+      t.c.last_event_per_type = Object.assign({}, t.c.last_event_per_type, { [e.type]: { event: e } });
+      handleChat(t.c);
+      ui();
     }
 
     // =================== FILTER ID ===================
@@ -749,7 +763,7 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
     const lastPhrase = new Map();
     let sweepT = null, sweeping = false, again = false, lastSweep = 0;
     // 2.12.1: tiap pesan member dulu langsung narik daftar chat (member spam = request beruntun) & kalau ditolak ngulang tiap 1 detik.
-    //         Sekarang minimal SWEEP_GAP ms antar tarikan, ditolak (Too many requests) -> jeda 30 dtk.
+    //         Sekarang minimal SWEEP_GAP ms antar tarikan, ditolak -> ulang 5 dtk lagi.
     const SWEEP_GAP = 3000;
     let lastTry = 0, holdUntil = 0;
 
@@ -765,6 +779,7 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
       pullS();
       if (Date.now() < holdUntil || Date.now() - lastTry < SWEEP_GAP) { if (!sweeping) scheduleSweep(0); else again = true; return; }
       if (!S.on && !(S.autoRemove && tracked.size)) return;
+      if (!entries().length && !tracked.size) { lastSweep = Date.now(); return; }   // 2.12.4: ga ada yang dicentang -> ga usah narik
       if (sweeping) { again = true; return; }
       sweeping = true;
       lastTry = Date.now();
@@ -773,14 +788,13 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
         do {
           const r = await rtm('list_chats', page ? { page_id: page } : { limit: 100 });
           (r.chats_summary || []).forEach(handleChat);
-          page = r.next_page_id;
+          page = (r.chats_summary || []).some((c) => c.last_thread_summary?.active !== false) ? r.next_page_id : null;
           n++;
         } while (page && n < 5);
         lastSweep = Date.now();
       } catch (e) {
-        const limited = /too many|rate|limit/i.test(String(e.message));
-        log('⚠️ ' + e.message + (limited ? ' (jeda 30 dtk)' : ''));
-        holdUntil = Date.now() + (limited ? 30000 : 5000);
+        log('⚠️ Cek daftar chat: ' + e.message + ' (ulang 5 dtk lagi, balasan tetap jalan)');
+        holdUntil = Date.now() + 5000;
         lastSweep = holdUntil - S.sweepSec * 1000;     // interval 1 dtk di bawah nggak langsung ngulang
       } finally {
         sweeping = false;
@@ -820,7 +834,7 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
       const entry = matchEntry(c, cust);
       if (!entry) { tracked.delete(c.id); return cancel(c.id, 'udah ga ada di filter'); }
       const name = cust.name || 'kak';
-      tracked.set(c.id, { entry, name });
+      tracked.set(c.id, { entry, name, c });
       if (!S.on) return;
       if (SAPA && !SAPA.isLeader()) return skip(c.id, name, 'yang ngirim tab ' + (SITE === 'text' ? 'Text' : 'LiveChat') + ' lain');   // 1.5.3: cuma 1 tab yang balas
       if (S.onlyMine) {
@@ -903,7 +917,15 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
       if (!p) { log('⚠️ Isi balasan masih kosong'); return; }
       const reply = p.replace(/\{nama\}/gi, job.name);
       try {
-        await rtm('send_event', { chat_id: job.chatId, event: { type: 'message', text: reply, visibility: 'all' } });
+        for (let i = 0; ; i++) {
+          try {
+            await rtm('send_event', { chat_id: job.chatId, event: { type: 'message', text: reply, visibility: 'all' } });
+            break;
+          } catch (e) {                  // 2.12.4: ditolak server karena kebanyakan request -> coba lagi (maks 3x)
+            if (i >= 3 || !/too many/i.test(String(e.message))) throw e;
+            await new Promise((ok) => setTimeout(ok, 1500));
+          }
+        }
         lastSent.set(job.chatId, Date.now());
         log(`✅ ${job.name}: ${reply.replace(/\n/g, ' ').slice(0, 50)}`);
       } catch (e) {
