@@ -101,3 +101,21 @@ Dipisah dari WD Auto Manager biar revisinya nggak numpuk. Tombol **🪙 Coin Log
 
 **Revisi:** edit `coin-log-vs-bo.user.js`, naikin `@version`, commit. Tampermonkey update otomatis (atau Utilities → Check for updates).
 
+---
+
+# Kunci Member (UG & GIGA)
+
+Kunci / buka kunci sampai 20 member sekaligus dari halaman Account Listing, lewat GET/POST langsung (tanpa klik tabel, tanpa iframe). Kotaknya di kanan bawah.
+
+**Install:** buka https://raw.githubusercontent.com/stevenkwok07/cs-helper/main/kunci-member.user.js lalu klik Install di Tampermonkey.
+
+- **Cek** = cuma baca status. **Kunci** = Status Off + Suspended. **Buka** = Status On + Suspend No.
+- Username harus persis sama. Yang statusnya udah sesuai dilewati. Sesudah simpan, member dicek ulang.
+- UG: `POST /_account_listing/<ID>` · GIGA: `POST /update_account_listing`. Isian lain dikirim apa adanya.
+- Pencarian udah dicoba di BO UG asli. Kunci / Buka baru dites di BO tiruan, jadi coba pakai akun tes dulu.
+
+---
+
+# Desain baru WD Manager (contoh tampilan)
+
+Folder `design/wd-manager/`: buka `index.html` di browser. Semua data di situ contoh, dan tombolnya nggak ngirim apa-apa ke BO. **Belum dipasang** ke `wd-auto-manager.user.js`.

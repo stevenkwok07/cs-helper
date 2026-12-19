@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pengaturan WD Manager (desain)</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Orbitron:wght@600;700;800&family=Rajdhani:wght@500;600;700&display=swap">
+<style>
+body{margin:0;background:#03060f;color-scheme:dark}
+a{color:#67e8f9}a:hover{color:#a5f3fc}
+button,input,select{font-family:inherit}
+button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid #67e8f9;outline-offset:2px}
+.t{border-collapse:separate;border-spacing:0;overflow:clip}
+.t tbody tr:last-child td,.t tbody tr:last-child th{border-bottom:0}
+</style>
+</head>
+<body>
+<div id="layar"></div>
+<template id="desain">
+<div style="min-height: 100vh; display: flex; flex-wrap: wrap; align-items: stretch; background: #03060f; color: #e6f0ff; font-family: Rajdhani, 'Segoe UI', sans-serif; font-size: 17px; font-weight: 600; line-height: 1.35">
+<nav aria-label="Menu utama" style="flex: 1 1 220px; max-width: 100%; box-sizing: border-box; padding: 22px 14px; border-right: 1px solid #16306b; background: #060d20; display: flex; flex-direction: column; gap: 18px">
+<div style="padding: 0 12px; display: flex; flex-direction: column; gap: 4px"><span style="font: 800 19px/1.2 Orbitron, sans-serif; letter-spacing: 0.05em; color: #67e8f9">WD MANAGER</span><span style="font-size: 15px; color: #8aa4d6">WEB A</span></div>
+<div style="display: flex; flex-direction: column; gap: 2px"><span style="padding: 0 12px 4px; font-size: 14px; color: #8aa4d6">Transaksi</span>
+<a href="index.html" style="min-height: 44px; box-sizing: border-box; padding: 0 12px; border-radius: 9px; display: flex; align-items: center; gap: 12px; text-decoration: none; font-size: 17px; font-weight: 600; color: #c7d6f5"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0"><path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/></svg><span>Beranda</span><span style="margin-left: auto; min-width: 22px; box-sizing: border-box; padding: 1px 7px; border-radius: 999px; background: #fbbf24; color: #1c1200; font-size: 14px; font-weight: 700; text-align: center">5</span></a>
+<a href="#" style="min-height: 44px; box-sizing: border-box; padding: 0 12px; border-radius: 9px; display: flex; align-items: center; gap: 12px; text-decoration: none; font-size: 17px; font-weight: 600; color: #c7d6f5"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0"><path d="M4 7h16v10H4z"/><circle cx="12" cy="12" r="2.5"/></svg><span>WD manual</span></a>
+<a href="cek-wd.html" style="min-height: 44px; box-sizing: border-box; padding: 0 12px; border-radius: 9px; display: flex; align-items: center; gap: 12px; text-decoration: none; font-size: 17px; font-weight: 600; color: #c7d6f5"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0"><path d="M17.500 11a6.500 6.500 0 1 1-13 0 6.500 6.500 0 0 1 13 0zM16 16l4 4M8.500 11l1.800 1.800L13.800 9.300"></path></svg><span>Cek WD</span></a>
+</div>
+<div style="display: flex; flex-direction: column; gap: 2px"><span style="padding: 0 12px 4px; font-size: 14px; color: #8aa4d6">Member</span>
+<a href="akun-rekening.html" style="min-height: 44px; box-sizing: border-box; padding: 0 12px; border-radius: 9px; display: flex; align-items: center; gap: 12px; text-decoration: none; font-size: 17px; font-weight: 600; color: #c7d6f5"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0"><circle cx="12" cy="8" r="3.5"/><path d="M5 20c.8-4 3.500-6 7-6s6.200 2 7 6"/></svg><span>Akun &amp; rekening</span></a>
+</div>
+<div style="display: flex; flex-direction: column; gap: 2px"><span style="padding: 0 12px 4px; font-size: 14px; color: #8aa4d6">Laporan</span>
+<a href="settlement.html" style="min-height: 44px; box-sizing: border-box; padding: 0 12px; border-radius: 9px; display: flex; align-items: center; gap: 12px; text-decoration: none; font-size: 17px; font-weight: 600; color: #c7d6f5"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6"/></svg><span>Settlement</span></a>
+<a href="selisih.html" style="min-height: 44px; box-sizing: border-box; padding: 0 12px; border-radius: 9px; display: flex; align-items: center; gap: 12px; text-decoration: none; font-size: 17px; font-weight: 600; color: #c7d6f5"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0"><path d="M12 4v16M7 20h10M5 7h14M5 7l-2.500 6h5zM19 7l-2.500 6h5z"/></svg><span>Selisih</span></a>
+<a href="riwayat.html" style="min-height: 44px; box-sizing: border-box; padding: 0 12px; border-radius: 9px; display: flex; align-items: center; gap: 12px; text-decoration: none; font-size: 17px; font-weight: 600; color: #c7d6f5"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0"><circle cx="12" cy="12" r="8"/><path d="M12 7.500V12l3 2"/></svg><span>Riwayat</span></a>
+<a href="statistik.html" style="min-height: 44px; box-sizing: border-box; padding: 0 12px; border-radius: 9px; display: flex; align-items: center; gap: 12px; text-decoration: none; font-size: 17px; font-weight: 600; color: #c7d6f5"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0"><path d="M5 20V11M12 20V4M19 20v-6"/></svg><span>Statistik</span></a>
+</div>
+<div style="display: flex; flex-direction: column; gap: 2px"><span style="padding: 0 12px 4px; font-size: 14px; color: #8aa4d6">Lainnya</span>
+<a href="pengaturan.html" aria-current="page" style="min-height: 44px; box-sizing: border-box; padding: 0 12px; border-radius: 9px; display: flex; align-items: center; gap: 12px; text-decoration: none; font-size: 17px; font-weight: 600; background: #0c3a5c; color: #ffffff; box-shadow: inset 0 0 0 1px #0891b2"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.600 5.600l2.100 2.100M16.300 16.300l2.100 2.100M18.400 5.600l-2.100 2.100M7.700 16.300l-2.100 2.100"/></svg><span>Pengaturan</span></a>
+<a href="#" style="min-height: 44px; box-sizing: border-box; padding: 0 12px; border-radius: 9px; display: flex; align-items: center; gap: 12px; text-decoration: none; font-size: 17px; font-weight: 600; color: #c7d6f5"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0"><circle cx="12" cy="12" r="8"/><path d="M9.800 9.500a2.300 2.300 0 1 1 3.200 2.200c-.7.300-1 .8-1 1.600M12 16.300v.1"/></svg><span>Bantuan</span></a>
+</div>
+</nav>
+<main style="flex: 999 1 560px; min-width: 0; box-sizing: border-box; padding: 24px 28px 36px; display: flex; flex-direction: column; gap: 20px">
+<header style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px"><h1 style="margin: 0 auto 0 0; font: 800 28px/1.2 Orbitron, sans-serif; color: #ffffff">Pengaturan</h1><button type="button" style="min-height: 44px; padding: 0 16px; border: 1px solid #2f5bb8; border-radius: 9px; background: #0b1736; color: #e6f0ff; font-size: 16px; font-weight: 700; cursor: pointer; white-space: nowrap">Batal</button><button type="button" style="min-height: 44px; padding: 0 18px; border: 0; border-radius: 9px; background: linear-gradient(90deg, #0e7490, #2563eb); color: #ffffff; font-size: 16px; font-weight: 700; cursor: pointer">Simpan perubahan</button></header>
+<div style="display: flex; flex-wrap: wrap; align-items: flex-start; gap: 18px">
+<section aria-labelledby="bank" style="flex: 1 1 480px; min-width: 0; border: 1px solid #16306b; border-radius: 14px; background: #08112a; padding: 18px 20px"><h2 id="bank" style="margin: 0; font: 700 17px/1.3 Orbitron, sans-serif; letter-spacing: 0.02em; color: #ffffff">Bank dan e-wallet</h2><p style="margin: 4px 0 10px; color: #a9bfe8">Pilih satu aksi untuk tiap metode.</p>
+<template data-for="{{banks}}" data-as="b"><div style="padding: 7px 0; border-top: 1px solid #132a5c; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px"><span style="flex: 1 1 110px; font-size: 18px; font-weight: 700; color: #ffffff">{{b.name}}</span>
+<div role="group" aria-label="{{b.name}}" style="display: flex; gap: 4px; padding: 3px; border-radius: 10px; background: #050b1d; border: 1px solid #1e3f8a"><template data-for="{{b.opts}}" data-as="o"><button type="button" aria-pressed="{{o.on}}" onClick="{{o.pick}}" style="min-height: 44px; min-width: 88px; padding: 0 12px; border: 0; border-radius: 8px; background: {{o.bg}}; color: {{o.fg}}; font-size: 16px; font-weight: 700; cursor: pointer">{{o.label}}</button></template></div></div></template></section>
+<div style="flex: 1 1 400px; min-width: 0; display: flex; flex-direction: column; gap: 18px">
+<section aria-labelledby="batas" style="border: 1px solid #16306b; border-radius: 14px; background: #08112a; padding: 18px 20px"><h2 id="batas" style="margin: 0; font: 700 17px/1.3 Orbitron, sans-serif; letter-spacing: 0.02em; color: #ffffff">Batas confirm otomatis</h2>
+<div style="margin-top: 14px; display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 14px"><div style="display: flex; flex-direction: column; gap: 6px"><label for="min" style="color: #c7d6f5">Paling kecil (Rp)</label><input id="min" type="text" inputmode="numeric" value="25.000" style="width: 100%; box-sizing: border-box; min-height: 46px; padding: 0 14px; border: 1px solid #2f5bb8; border-radius: 9px; background: #050b1d; color: #ffffff; font-size: 18px; font-weight: 700"></div><div style="display: flex; flex-direction: column; gap: 6px"><label for="max" style="color: #c7d6f5">Paling besar (Rp)</label><input id="max" type="text" inputmode="numeric" value="1.999.999" style="width: 100%; box-sizing: border-box; min-height: 46px; padding: 0 14px; border: 1px solid #2f5bb8; border-radius: 9px; background: #050b1d; color: #ffffff; font-size: 18px; font-weight: 700"></div></div><p style="margin: 12px 0 0; color: #a9bfe8">Di luar batas ini, WD tetap pending sampai kamu cek.</p></section>
+<section aria-labelledby="atur" style="border: 1px solid #16306b; border-radius: 14px; background: #08112a; padding: 18px 20px"><h2 id="atur" style="margin: 0; font: 700 17px/1.3 Orbitron, sans-serif; letter-spacing: 0.02em; color: #ffffff; margin-bottom: 8px">Aturan otomatis</h2>
+<template data-for="{{rules}}" data-as="r"><div style="padding: 11px 0; border-top: 1px solid #132a5c; display: flex; align-items: center; gap: 16px"><div style="flex: 1; min-width: 0"><div style="font-size: 18px; font-weight: 700; color: #ffffff">{{r.name}}</div><div style="font-size: 16px; color: #a9bfe8">{{r.desc}}</div></div>
+<button type="button" aria-pressed="{{r.on}}" aria-label="{{r.name}}" onClick="{{r.flip}}" style="min-height: 44px; min-width: 76px; border: 1px solid {{r.line}}; border-radius: 999px; background: {{r.bg}}; color: {{r.fg}}; font-size: 16px; font-weight: 700; cursor: pointer">{{r.label}}</button></div></template></section>
+<section aria-labelledby="alasan" style="border: 1px solid #16306b; border-radius: 14px; background: #08112a; padding: 18px 20px"><h2 id="alasan" style="margin: 0; font: 700 17px/1.3 Orbitron, sans-serif; letter-spacing: 0.02em; color: #ffffff">Alasan reject</h2><div style="margin-top: 12px; display: flex; flex-direction: column; gap: 6px"><label for="rs" style="color: #c7d6f5">Dipakai untuk metode yang di-reject</label><select id="rs" style="width: 100%; box-sizing: border-box; min-height: 46px; padding: 0 14px; border: 1px solid #2f5bb8; border-radius: 9px; background: #050b1d; color: #ffffff; font-size: 18px; font-weight: 700"><option>BANK OFFLINE / BANK GANGGUAN</option></select></div></section>
+</div></div>
+</main>
+</div>
+</template>
+<script src="tampil.js"></script>
+<script>
+class Component extends DCLogic {
+  state = { m: { BCA: 0, BNI: 0, MANDIRI: 0, BRI: 0, SEABANK: 0, DANA: 1, OVO: 0, GOPAY: 2 }, r: [true, true, true, false] };
+  renderVals() {
+    const tone = [['#0f5c45', '#ffffff'], ['#8f2430', '#ffffff'], ['#6b4e12', '#ffffff']];
+    const info = [['Proses member baru', 'WD pertama ikut diproses otomatis.'], ['Cek INVALID WB100%', 'WD yang melanggar ditahan.'], ['Reject refund', 'WD yang refund di qrishoki di-reject.'], ['Reject gagal PG', 'WD yang tidak masuk qrishoki di-reject.']];
+    return {
+      banks: Object.keys(this.state.m).map((name) => ({ name, opts: ['Confirm', 'Reject', 'Biarin'].map((label, i) => {
+        const on = this.state.m[name] === i;
+        return { label, on, bg: on ? tone[i][0] : 'transparent', fg: on ? tone[i][1] : '#a9bfe8', pick: () => this.setState({ m: { ...this.state.m, [name]: i } }) };
+      }) })),
+      rules: info.map(([name, desc], i) => {
+        const on = this.state.r[i];
+        return { name, desc, on, label: on ? 'Aktif' : 'Mati', bg: on ? '#0f5c45' : '#0b1736', fg: on ? '#ffffff' : '#a9bfe8', line: on ? '#34d399' : '#2f5bb8', flip: () => this.setState({ r: this.state.r.map((v, k) => (k === i ? !v : v)) }) };
+      })
+    };
+  }
+}
+mulai(Component);
+</script>
+</body>
+</html>
