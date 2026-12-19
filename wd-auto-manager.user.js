@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      3.3.2
+// @version      3.3.3
 // @description  Dashboard auto confirm / reject WD per gateway (jenis bank / e-wallet dibaca dari BO per web) & nominal + Refund Bridge (mode Tab qrishoki: tab mati / ketiduran -> otomatis ambil langsung pakai login qrishoki Chrome ini) + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + NEW MEMBER (WD pertama / "First Time" di BO) bisa ON / OFF: OFF = nggak di-auto confirm / auto reject, dibiarkan pending + CEK INVALID WB100% (WELCOME BONUS 100% + daftar pakai E-wallet / SEABANK / JENIUS / BTPN / JAGO / ALLO: INVALID / CANCEL PROMO = WD ditahan + format CUT SALDO, yang lolos diproses) + pilih manual (centang) + menu WD Manual (salin baris WD pending persis kayak tabel BO, kolom No. s/d Debit, dipisah tab buat ditempel ke sheet; pilih bank / e-wallet yang MANUAL (yang lagi Auto Confirm PG tetap lewat PG, nggak dimanualin), saklar Auto kirim ke Google Sheet tanpa Apps Script: baris WD (K–U) ditulis mulai kolom K di bawah baris terakhir lewat akun robot (Sheets API), TID yang udah ada nggak dikirim ulang, ID (B) / NOMINAL (G) / STATUS (J) + warna MERAH baris itu dibaca balik, dashboard cuma nampilin ID · NOMINAL · STATUS; saklar Auto confirm MANUAL: WD yang udah ketempel & barisnya nggak merah -> J diisi BOT lalu di-confirm di belakang layar pakai payment Manual (payment=0), yang merah dibiarin + note MERAH; WD >= 2 juta baru ditempel & diproses setelah diklik (✓ Proses / ✓ Confirm >= 2jt); WD tetap tampil di dashboard sampai J = SUCCESS; jalur cepat: WD baru langsung ditempel (baca K:M aja), BOT + confirm langsung nyusul, status sheet dibaca tiap 5 detik; 📦 Pindah ke buku coin (E-wallet): baris AUTOWD sampai batas (diatur, default 400) -> stop nempel + LAGI DIPINDAH MOHON TUNGGU -> nunggu semua J SUCCESS (FAILED: tunggu 5 menit / peringatan) -> sheet sumber (pilih dari daftar sheet bot) disalin ke buku tujuan (link + sheet dipilih, ada link buka; kolom dicari dari judul: USERID, TIME, BCA WD xx, NAME, RECEIPT, anti dobel) -> saldo AUTOWD B1-B7 dicocokin sama buku coin baris 4, WD yang udah masuk sheet manual nggak pernah di-confirm PG) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal) + Balance Mutation Report qrishoki (Settlement hari ini, Gross / Nett bisa di-copy) + Selisih Deposit (qrishoki Success per paid date vs BO Transaction New Record Credit Confirm, keluarin ID + nominal + TID yang selisih) + Auto reject GAGAL PG (WD yang udah dikirim ke PG tapi balik abu / putih & nggak ada di qrishoki -> reject, alasan bisa diatur, default OFF) + Selisih Withdraw (qrishoki Withdraw Report Success, Total Amount vs BO Debit Confirm yang diproses Payment Gateway + yang di-approve akun @qrishoki) + Cek Buku BO UG & GIGA (COIN buku per tanggal = rumus COIN HISTORY!A3 s/d tanggal itu vs saldo akhir Coin Log 01:00:00 – 00:59:59 besoknya, cek utama + Google Sheet semua tab & semua baris (kecuali tab di-lock) vs BO Transaction Summary per fund method + Withdraw (WD yang di-confirm lalu di-adjust balik nggak dihitung selisih) + Promotion + Rebate, Credit Log ber-ID vs UP / CUT CREDIT, cek ID + nominal kalau nggak pas) + Coin Log (BO Credit Logs per hari 01:00:00 – 00:59:59 besoknya, download Excel + salin saldo akhir). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO + Sesi qrishoki tempel (qrishoki login di profile Chrome lain, tanpa bridge) + Login qrishoki khusus menu Settlement per web (ikut Refund / Chrome ini / Profile lain)
 // @author       You
 // @include      *instant_transaction*
@@ -3759,7 +3759,7 @@ async function stHitung(opsi){
   if(gagal){ st.style.color = '#f87171'; st.textContent = '⚠ Gagal update: ' + gagal + ' (' + qhSbSaran() + ', lalu Hitung lagi)' + (stHasil && stHasil.tot.n ? ' · angka di bawah dari simpanan, mungkin belum terbaru' : ''); return; }
   selesai = tarik.length; tampil();
   const r = stHasil; st.style.color = '';
-  st.textContent = '✓ ' + tgl + ' · ' + formatRibuan(r.tot.n) + ' transaksi · update ' + stJamWIB(Date.now()) + ' WIB' + (tarik.length ? ' (' + tarik.length + ' jam ditarik, ' + ((Date.now()-t0)/1000).toFixed(1) + ' dtk)' : ' (semua dari simpanan)')
+  st.textContent = '✓ ' + tgl + ' · ' + sbFmt(r.tot.n) + ' transaksi · update ' + stJamWIB(Date.now()) + ' WIB' + (tarik.length ? ' (' + tarik.length + ' jam ditarik, ' + ((Date.now()-t0)/1000).toFixed(1) + ' dtk)' : ' (semua dari simpanan)')
     + (r.lengkap ? '' : ' · hari ini: update otomatis tiap 1 menit');
 }
 // v2.55.0: Download Excel per sesi — narik ulang detail transaksi (jam transaksi sama kayak hitungan kartu), dikelompokkan per Paid Date
@@ -3807,7 +3807,7 @@ async function stUnduh(pilih){
     if(!stJalan && $('#st-tgl').value === tgl){
       const potong = {}; Object.entries(simpan).forEach(([k,e]) => potong[k] = e.d);
       stHasil = stRingkas(tgl, potong, now); stRender();
-      lama = '✓ ' + tgl + ' · ' + formatRibuan(stHasil.tot.n) + ' transaksi · update ' + stJamWIB(Date.now()) + ' WIB (dari tarikan Excel)';
+      lama = '✓ ' + tgl + ' · ' + sbFmt(stHasil.tot.n) + ' transaksi · update ' + stJamWIB(Date.now()) + ' WIB (dari tarikan Excel)';
     }
     const hari = rows.filter(r => r.pd.slice(0,10) === tgl).sort((a,b) => a.pd < b.pd ? -1 : a.pd > b.pd ? 1 : 0);
     const sesiDari = r => { const h = +r.pd.slice(11,13); return h < 6 ? 'S1' : h < 18 ? 'S2' : 'S3'; };
@@ -10391,10 +10391,10 @@ function uiStatistik(){
 }
 // Settlement per sesi: tabel, bukan kartu. Tombol Excel tetap lewat data-stdl yang sama.
 function uiSesi(){
-  const r=stHasil, g=$('#st-grid'), f=x=>x?[formatRibuan(x.n)||'0', stRp(x.k), stRp(x.k-x.b), stRp(x.b)]:['-','-','-','-'];
+  const r=stHasil, g=$('#st-grid'), f=x=>x?[x.n, x.k, x.b, x.k-x.b].map(v=>sbFmt(v)):['-','-','-','-'];
   const xl=(x,s)=>x && x.n ? `<button type="button" class="btn sm ghost" data-stdl="${s}">Excel</button>` : '';
   const bar=(a,b,x,s)=>`<tr><td><b>${a}</b></td><td>${b}</td>${f(x).map(v=>`<td class="r">${v}</td>`).join('')}<td class="r">${xl(x,s)}</td></tr>`;
-  g.innerHTML='<table><thead><tr><th>Sesi</th><th>Jam bayar</th><th class="r">Transaksi</th><th class="r">Kotor</th><th class="r">Fee</th><th class="r">Bersih</th><th></th></tr></thead><tbody>'
+  g.innerHTML='<table><thead><tr><th>Sesi</th><th>Jam bayar</th><th class="r">Transaksi</th><th class="r">Kotor</th><th class="r">Bersih</th><th class="r">Fee</th><th></th></tr></thead><tbody>'
     + ST_SESI.map(([s,,,j])=>bar('Sesi '+s.slice(1), esc(j)+(r && r.sesi[s].ket?`<div class="hint" style="margin:0">${esc(r.sesi[s].ket)}</div>`:''), r && r.sesi[s], s)).join('')+'</tbody><tfoot>'+bar('Total','',r && r.tot,'all')+'</tfoot></table>';
 }
 

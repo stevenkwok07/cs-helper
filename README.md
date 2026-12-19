@@ -28,6 +28,8 @@ Reset Password, Buka Kunci / Kunci, Reset PIN, Ganti Nama, Bank Helper.
 
 # WD Auto Manager (Dashboard)
 
+**v3.3.3:** Settlement › Deposit per sesi: angka pakai koma (224,302,107), kolom Bersih sekarang sebelum Fee.
+
 **v3.3.2:** kolom Status nampilin status qrishoki (PENDING / PREPROCESSING / SUCCESS / REFUND dll) buat WD yang udah dikirim ke PG, bukan tulisan Double confirm. Confirm buat double confirm tetap dikunci. Cek WD sekarang ada turnover & win/lose per provider (dari WD Checker), per hari, dan link tiket di BO. GIGA cuma nama provider.
 
 **Tampilan baru (v3.3.1):** susunannya ngikutin `design/wd-manager`. **Beranda** = status JALAN / BERHENTI, tabel WD pending (salin username, nomor rekening, dan CEK WD / CUT SALDO dari kolom Status; Confirm / Reject per baris), aktivitas. **Cek WD** = turnover dan win/lose per jenis taruhan (WD 2 juta ke atas), risky level, INVALID WB100%. **Pengaturan** = aksi per bank, batas nominal, aturan otomatis, refund, alasan reject. Tombol **Tampilan lama** balikin tampilan sebelumnya (Adjust saldo cuma ada di situ). Logika confirm / reject nggak berubah.
