@@ -28,6 +28,8 @@ Reset Password, Buka Kunci / Kunci, Reset PIN, Ganti Nama, Bank Helper.
 
 # WD Auto Manager (Dashboard)
 
+**v3.3.2:** kolom Status nampilin status qrishoki (PENDING / PREPROCESSING / SUCCESS / REFUND dll) buat WD yang udah dikirim ke PG, bukan tulisan Double confirm. Confirm buat double confirm tetap dikunci. Cek WD sekarang ada turnover & win/lose per provider (dari WD Checker), per hari, dan link tiket di BO. GIGA cuma nama provider.
+
 **Tampilan baru (v3.3.1):** susunannya ngikutin `design/wd-manager`. **Beranda** = status JALAN / BERHENTI, tabel WD pending (salin username, nomor rekening, dan CEK WD / CUT SALDO dari kolom Status; Confirm / Reject per baris), aktivitas. **Cek WD** = turnover dan win/lose per jenis taruhan (WD 2 juta ke atas), risky level, INVALID WB100%. **Pengaturan** = aksi per bank, batas nominal, aturan otomatis, refund, alasan reject. Tombol **Tampilan lama** balikin tampilan sebelumnya (Adjust saldo cuma ada di situ). Logika confirm / reject nggak berubah.
 
 **GAGAL PG v3.2.2:** DOUBLE CONFIRM abu-abu yang status BO-nya `processing to qrishoki` (tulisan BO, huruf kecil) tapi TID-nya nggak ada di qrishoki (dicek ulang semua status) ikut di-reject. Status qrishoki asli tampil kapital (PENDING / PROCESSING) → nggak disentuh.
@@ -120,4 +122,4 @@ Kunci / buka kunci sampai 20 member sekaligus dari halaman Account Listing, lewa
 
 # Desain baru WD Manager (contoh tampilan)
 
-Folder `design/wd-manager/`: buka `index.html` di browser. Semua data di situ contoh, dan tombolnya nggak ngirim apa-apa ke BO. Dasar tampilan WD Auto Manager v3.3.1.
+Folder `design/wd-manager/`: buka `index.html` di browser. Semua data di situ contoh, dan tombolnya nggak ngirim apa-apa ke BO. Dasar tampilan WD Auto Manager v3.3.1 ke atas.

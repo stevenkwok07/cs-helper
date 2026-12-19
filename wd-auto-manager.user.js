@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      3.3.1
+// @version      3.3.2
 // @description  Dashboard auto confirm / reject WD per gateway (jenis bank / e-wallet dibaca dari BO per web) & nominal + Refund Bridge (mode Tab qrishoki: tab mati / ketiduran -> otomatis ambil langsung pakai login qrishoki Chrome ini) + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + NEW MEMBER (WD pertama / "First Time" di BO) bisa ON / OFF: OFF = nggak di-auto confirm / auto reject, dibiarkan pending + CEK INVALID WB100% (WELCOME BONUS 100% + daftar pakai E-wallet / SEABANK / JENIUS / BTPN / JAGO / ALLO: INVALID / CANCEL PROMO = WD ditahan + format CUT SALDO, yang lolos diproses) + pilih manual (centang) + menu WD Manual (salin baris WD pending persis kayak tabel BO, kolom No. s/d Debit, dipisah tab buat ditempel ke sheet; pilih bank / e-wallet yang MANUAL (yang lagi Auto Confirm PG tetap lewat PG, nggak dimanualin), saklar Auto kirim ke Google Sheet tanpa Apps Script: baris WD (K–U) ditulis mulai kolom K di bawah baris terakhir lewat akun robot (Sheets API), TID yang udah ada nggak dikirim ulang, ID (B) / NOMINAL (G) / STATUS (J) + warna MERAH baris itu dibaca balik, dashboard cuma nampilin ID · NOMINAL · STATUS; saklar Auto confirm MANUAL: WD yang udah ketempel & barisnya nggak merah -> J diisi BOT lalu di-confirm di belakang layar pakai payment Manual (payment=0), yang merah dibiarin + note MERAH; WD >= 2 juta baru ditempel & diproses setelah diklik (✓ Proses / ✓ Confirm >= 2jt); WD tetap tampil di dashboard sampai J = SUCCESS; jalur cepat: WD baru langsung ditempel (baca K:M aja), BOT + confirm langsung nyusul, status sheet dibaca tiap 5 detik; 📦 Pindah ke buku coin (E-wallet): baris AUTOWD sampai batas (diatur, default 400) -> stop nempel + LAGI DIPINDAH MOHON TUNGGU -> nunggu semua J SUCCESS (FAILED: tunggu 5 menit / peringatan) -> sheet sumber (pilih dari daftar sheet bot) disalin ke buku tujuan (link + sheet dipilih, ada link buka; kolom dicari dari judul: USERID, TIME, BCA WD xx, NAME, RECEIPT, anti dobel) -> saldo AUTOWD B1-B7 dicocokin sama buku coin baris 4, WD yang udah masuk sheet manual nggak pernah di-confirm PG) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal) + Balance Mutation Report qrishoki (Settlement hari ini, Gross / Nett bisa di-copy) + Selisih Deposit (qrishoki Success per paid date vs BO Transaction New Record Credit Confirm, keluarin ID + nominal + TID yang selisih) + Auto reject GAGAL PG (WD yang udah dikirim ke PG tapi balik abu / putih & nggak ada di qrishoki -> reject, alasan bisa diatur, default OFF) + Selisih Withdraw (qrishoki Withdraw Report Success, Total Amount vs BO Debit Confirm yang diproses Payment Gateway + yang di-approve akun @qrishoki) + Cek Buku BO UG & GIGA (COIN buku per tanggal = rumus COIN HISTORY!A3 s/d tanggal itu vs saldo akhir Coin Log 01:00:00 – 00:59:59 besoknya, cek utama + Google Sheet semua tab & semua baris (kecuali tab di-lock) vs BO Transaction Summary per fund method + Withdraw (WD yang di-confirm lalu di-adjust balik nggak dihitung selisih) + Promotion + Rebate, Credit Log ber-ID vs UP / CUT CREDIT, cek ID + nominal kalau nggak pas) + Coin Log (BO Credit Logs per hari 01:00:00 – 00:59:59 besoknya, download Excel + salin saldo akhir). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO + Sesi qrishoki tempel (qrishoki login di profile Chrome lain, tanpa bridge) + Login qrishoki khusus menu Settlement per web (ikut Refund / Chrome ini / Profile lain)
 // @author       You
 // @include      *instant_transaction*
@@ -80,14 +80,14 @@ function qhIsoWIB(mundur, awal){
   return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) - 7*3600e3 + (awal ? 0 : 864e5-1)).toISOString();
 }
 function bikinMesinQH(ambil){
-  const M = { wl:new Map(), refundFull:new Set(), statFull:new Map(), fastMap:new Map(), tFull:0, tFast:0, errFull:'', errFast:'', jFull:false, jFast:false };
+  const M = { wl:new Map(), semua:new Map(), refundFull:new Set(), statFull:new Map(), fastMap:new Map(), tFull:0, tFast:0, errFull:'', errFast:'', jFull:false, jFast:false };
   const idDari = x => { const id = qhTid(x.whitelabel_transaction_id); return id && id.length >= 8 ? id : ''; };
   const dataDari = j => { const d = Array.isArray(j && j.data) ? j.data : null; if(!d) throw new Error('format data qrishoki berubah'); return d; };
   M.fast = async () => {
     if(M.jFast) return; M.jFast = true;
     try{
       const data = dataDari(await ambil(QH_API + '?' + new URLSearchParams({page:'1', limit:String(QH_LIMIT)})));
-      const m = new Map(); data.forEach(x => { const id = idDari(x); if(id){ m.set(id, String(x.status||'')); M.wl.set(id, String(x.whitelabel_transaction_id)); } });
+      const m = new Map(); data.forEach(x => { const id = idDari(x); if(id){ m.set(id, String(x.status||'')); M.semua.set(id, String(x.status||'')); M.wl.set(id, String(x.whitelabel_transaction_id)); } });
       M.fastMap = m; M.tFast = Date.now(); M.errFast = '';
     }catch(e){ M.errFast = e.message || 'error'; throw e; }
     finally{ M.jFast = false; }
@@ -110,6 +110,8 @@ function bikinMesinQH(ambil){
       const r = new Set(); rf.forEach(x => { if(/^refund$/i.test(String(x.status||''))){ const id = idDari(x); if(id) r.add(id); } });
       const m = new Map(); sts.flat().forEach(x => { const id = idDari(x); if(id) m.set(id, String(x.status||'')); });
       [...rf, ...sts.flat()].forEach(x => { const id = idDari(x); if(id) M.wl.set(id, String(x.whitelabel_transaction_id)); });
+      [...rf, ...sts.flat()].forEach(x => { const id = idDari(x); if(id) M.semua.set(id, String(x.status||'')); });
+      if(M.semua.size > 5000) M.semua = new Map([...M.semua].slice(-3000));
       if(M.wl.size > 3000) M.wl = new Map([...M.wl].slice(-1500));
       M.refundFull = r; M.statFull = m; M.tFull = Date.now(); M.errFull = '';
     }catch(e){ M.errFull = e.message || 'error'; M.tFull = Date.now() - QH_FULL_MS + 5000; throw e; }   // gagal -> coba lagi 5 dtk
@@ -1390,7 +1392,7 @@ async function postStatement(pid){
 
 async function ambilWL(pid){
   const doc = new DOMParser().parseFromString(await postStatement(pid), 'text/html');
-  const tipe = {}, toTipe = {};
+  const tipe = {}, toTipe = {}, harian = [];
   let total = null, to = null, sportUrl = '', sumTo = 0;
   doc.querySelectorAll('tr').forEach(tr => {
     // baris TOTAL: di sebagian BO pakai <th>, bukan <td>
@@ -1409,12 +1411,11 @@ async function ambilWL(pid){
     tipe[nama] = (tipe[nama] || 0) + v;
     toTipe[nama] = (toTipe[nama] || 0) + (angka(c[3]) || 0);
     sumTo += angka(c[3]) || 0;
-    // link Turn Over di baris sport: window.open(`...player_report_new_v2...`, ...) — pakai backtick
-    if(/sport/i.test(c[2]) && !sportUrl){
-      const a = tds[3] && tds[3].querySelector('a[onclick]');
-      const m = a && a.getAttribute('onclick').match(/window\.open\(\s*(['"`])(.+?)\1/);
-      if(m) sportUrl = m[2];
-    }
+    // link Turn Over: window.open(`...player_report_new_v2...`, ...) — pakai backtick
+    const a = tds[3] && tds[3].querySelector('a[onclick]');
+    const m = a && a.getAttribute('onclick').match(/window\.open\(\s*(['"`])(.+?)\1/);
+    harian.push({tgl:c[1], tipe:nama, to:angka(c[3]) || 0, wl:v, url: m ? m[2] : ''});
+    if(m && /sport/i.test(c[2]) && !sportUrl) sportUrl = m[2];
   });
   const adaSport = Object.keys(tipe).some(k => /SPORT/.test(k));
   let sport = null;
@@ -1426,7 +1427,97 @@ async function ambilWL(pid){
   // kalau baris TOTAL nggak kebaca, hitung sendiri dari per betting type
   if(total == null) total = Object.values(tipe).reduce((a, b) => a + b, 0);
   if(to == null) to = sumTo;
-  return {tipe, toTipe, total, to, adaSport, sport};
+  return {tipe, toTipe, harian, total, to, adaSport, sport};
+}
+
+// ===== RINCIAN PER PROVIDER (v3.3.2, dipindah dari WD Checker: repo admin/net.js) =====
+// Cuma WD >= 2 juta. Tiap baris Game Statement -> halaman Turn Over-nya dibuka di belakang, dropdown provider dibaca,
+// lalu turnover & win/lose diminta per provider dan dicocokin sama totalnya. Cuma baca data, nggak ngubah apa-apa di BO.
+// Hasil disimpan per (member, tanggal, jenis, turnover, win/lose): selama angkanya sama nggak diminta ulang.
+const PROV = new Map(), PROV_MAKS = 8, PROV_LINK_MAKS = 8, PROV_CTX = new Map();
+const provKey = (pid, h) => [pid, h.tgl, h.tipe, h.to, h.wl].join('|');
+async function provKonteks(link){
+  const u = new URL(link, location.origin + '/');
+  if(u.origin !== location.origin) throw new Error('link Turn Over bukan ke BO ini');
+  if(PROV_CTX.has(u.href)) return PROV_CTX.get(u.href);
+  const r = await fetch(u.href, {credentials:'include'}); cekRes(r);
+  const doc = new DOMParser().parseFromString(await r.text(), 'text/html');
+  const sc = [...doc.scripts].filter(x => !x.src).map(x => x.textContent).join('\n');
+  const v = n => { const m = sc.match(new RegExp('\\b' + n + '\\s*=\\s*["\'`]([^"\'`]*)["\'`]')); return m ? m[1] : (u.searchParams.get(n) || u.searchParams.get(n.replace(/^_/, '')) || ''); };
+  const sel = doc.querySelector('select[name="game_selection"]') || doc.querySelector('select[name="provider_option"]') || doc.querySelector('select[name="provider"]');
+  const c = {u, v, baru: /new_v2/i.test(u.pathname) || /_player_agent_id/.test(sc), sel: sel ? sel.name : '',
+    opts: sel ? [...sel.options].map(o => ({v:o.value, t:o.textContent.trim().replace(/\s+/g, ' ').toUpperCase()})).filter(o => o.v && o.t && !/^all\b/i.test(o.t)) : []};
+  if(PROV_CTX.size > 200) PROV_CTX.clear();
+  PROV_CTX.set(u.href, c);
+  return c;
+}
+// ringkasan Turn Over 1 provider (prov kosong = semua provider) -> {wl, to}
+async function provMinta(c, prov){
+  const P = n => c.u.searchParams.get(n) || '';
+  const body = new URLSearchParams({_token: csrf(), date: P('date'), date_end: P('date_end'), game: P('game'), value: '', currency: P('currency'), turnover: c.v('turnover') || '0',
+    request_time: c.v('request_time'), provider: prov, rows: '', search_option: 'ticket_id', win_lose_status: '0', page: '1', sort_by: ''});
+  const r = await fetch(c.u.pathname, {method:'POST', credentials:'include', headers:HDR_POST, body:body.toString()}); cekRes(r);
+  const doc = new DOMParser().parseFromString(await r.text(), 'text/html');
+  let H = null, V = null;
+  for(const tr of doc.querySelectorAll('tr')){
+    const x = selTeks(tr.querySelectorAll(':scope > th, :scope > td')); if(!x.length) continue;
+    if(/game provider/i.test(x[0])){ H = x.map(t => t.toLowerCase()); continue; }
+    if(H && x[0] !== '#'){ V = x; break; }
+  }
+  if(!H || !V) return null;
+  const i = H.findIndex(t => /^total winlose/.test(t)), wl = angka(V[i >= 0 ? i : V.length - 1]), to = angka(V[H.findIndex(t => /total turnover/.test(t))]);
+  return wl == null ? null : {wl, to: to || 0};
+}
+async function provBaris(h){
+  const c = await provKonteks(h.url), names = c.opts.map(o => o.t);
+  // BO yang formatnya beda (GIGA) cuma ngasih nama provider, sama kayak di WD Checker
+  if(c.baru || c.sel !== 'game_selection' || !names.length || names.length > PROV_MAKS) return {names, rinci:null};
+  if(names.length === 1) return {names, rinci:[{nama:names[0], wl:h.wl, to:h.to || 0}]};
+  let hasil = {names, rinci:null};
+  for(let coba = 0; coba < 2; coba++){
+    const x = await Promise.all([provMinta(c, ''), ...c.opts.map(o => provMinta(c, o.v))]);
+    if(x.some(y => !y)) return {names, rinci:null};
+    const rinci = x.slice(1).map((y, i) => ({nama:names[i], wl:y.wl, to:y.to}));
+    const sWL = rinci.reduce((t, y) => t + y.wl, 0), sTO = rinci.reduce((t, y) => t + y.to, 0);
+    const pas = Math.abs(sWL - x[0].wl) <= 1 && Math.abs(sTO - x[0].to) <= 1, dekat = Math.abs(sTO - x[0].to) <= Math.max(1, Math.abs(x[0].to) * 0.05);
+    hasil = {names, rinci: pas || dekat ? rinci : null, kira: !pas};   // kira = member masih main, angkanya jalan terus
+    if(pas) break;
+  }
+  return hasil;
+}
+let provJalan = false;
+async function cekProvider(){
+  if(appStop || provJalan) return;
+  provJalan = true;
+  try{
+    const pids = [...new Set(ROWS.filter(r => (r.nominal || 0) >= BATAS_BIRU).map(r => playerIdDari(r.key)).filter(Boolean))];
+    for(const pid of pids){
+      const d = WL.get(pid); if(!d || d.st !== 'ok') continue;
+      const antre = (d.harian || []).filter(h => h.url).slice(0, PROV_LINK_MAKS).filter(h => { const p = PROV.get(provKey(pid, h)); return !p || (p.err && Date.now() - p.t > WL_TTL_MS); });
+      for(const h of antre){
+        if(appStop) return;
+        let x; try{ x = await provBaris(h); }catch(e){ x = {err: e.message || 'error'}; }
+        if(PROV.size > 600) PROV.clear();
+        PROV.set(provKey(pid, h), Object.assign(x, {t: Date.now()}));
+        uiRender();
+        if(x.err && /sesi BO habis/.test(x.err)) return;
+      }
+    }
+  } finally { provJalan = false; }
+}
+// Gabungan semua tanggal untuk 1 jenis taruhan -> {rinci:[{nama,wl,to}], kira} / {names} / {muat} / {}
+function provJenis(pid, d, jenis){
+  const L = (d.harian || []).filter(h => h.tipe === jenis), per = new Map(), names = new Set();
+  let lengkap = L.length > 0, kira = false, muat = false;
+  L.forEach(h => {
+    const p = PROV.get(provKey(pid, h));
+    if(!p){ lengkap = false; if(h.url && (d.harian || []).filter(y => y.url).indexOf(h) < PROV_LINK_MAKS) muat = true; return; }
+    (p.names || []).forEach(n => names.add(n));
+    if(!p.rinci){ lengkap = false; return; }
+    if(p.kira) kira = true;
+    p.rinci.forEach(y => { const o = per.get(y.nama) || {wl:0, to:0}; o.wl += y.wl; o.to += y.to; per.set(y.nama, o); });
+  });
+  return {muat, kira, names: [...names], rinci: lengkap && per.size ? [...per].map(([nama, o]) => ({nama, ...o})).sort((a, b) => b.to - a.to) : null};
 }
 
 // Baca detail tiket sport (isi popup Turn Over). Halamannya ngambil data lewat POST ke URL yang sama.
@@ -1528,6 +1619,7 @@ async function cekWL(){
   } finally {
     wlJalan = false;
     if(berubah) renderPending();
+    if(UI_BARU) cekProvider().catch(e => console.error('[WD Manager] provider', e));
   }
 }
 
@@ -10011,7 +10103,7 @@ env.refreshUpd();
 if(env.autoStart){ env.autoStart=false; mulai(); }
 
 // #####################################################################
-// TAMPILAN BARU (v3.3.1: susunan ngikutin design/wd-manager)
+// TAMPILAN BARU (v3.3.1+: susunan ngikutin design/wd-manager)
 // Elemen asli cuma dipindah & ID-nya tetap, jadi tombol, saklar, dan pengaman (popup konfirmasi, DOUBLE CONFIRM,
 // REFUND, WB100%) jalan lewat kode yang sama. Error di bagian ini nggak boleh ngeganggu proses WD.
 // #####################################################################
@@ -10089,6 +10181,7 @@ ${V}.ui-wl{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,40
 ${V}.ui-wl>.pnl{padding:16px 20px}${V}.hd{display:flex;align-items:center;gap:14px;margin-bottom:8px}${V}.hd b{font-size:21px;color:#67e8f9}${V}.hd span{font-size:18px;color:#fff;margin-right:auto}${V}.hd .btn{width:auto;margin:0}
 ${V}.r,${V}th.r{text-align:right!important;font-variant-numeric:tabular-nums}${V}tfoot td{font-weight:700;color:#fff;border-top:1px solid #2f5bb8;border-bottom:0}
 ${V}pre.risk{font:500 15px/1.45 Consolas,Menlo,monospace;background:#050b1d}
+${V}tr.sub td{padding:5px 8px;border-bottom:0;color:#c7d6f5;font-size:16px}${V}.ui-wl td .ulink{color:#67e8f9;text-decoration:underline}${V}.ui-wl .ui-d{margin-top:10px}
 /* Pengaturan */
 ${V}.ui-set{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:18px;align-items:start}${V}.ui-set>div{display:flex;flex-direction:column;gap:18px;min-width:0}
 ${V}.ui-b{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;padding:7px 0;border-top:1px solid #132a5c}${V}.ui-b>span{flex:1 1 110px;font-size:18px;font-weight:700;color:#fff}
@@ -10134,12 +10227,54 @@ function uiTahan(r){
   if(!viaConfirm(r)) return 'nggak ada tombol Confirm di BO';
   return '';
 }
+// Status WD di qrishoki buat ditampilin: PENDING / PREPROCESSING / SUCCESS / REFUND dll. Cuma tampilan:
+// yang nentuin confirm / reject tetap r.refund, r.qh, dan r.dbl. MQ.semua = semua status yang pernah kebaca.
+var QHS=new Map(), qhsJalan=false;   // TID -> {st, err, t} hasil cari ulang (st '' = nggak ada di qrishoki)
+function uiQh(r){
+  if(r.refund) return 'Refund';
+  if(r.qh) return r.qh;
+  const id=normTid(r.trx), s=MQ.semua.get(id), l=QHS.get(id);
+  if(s && !qhBelumSelesai(s)) return s;
+  return (l && l.st) || '';
+}
+function uiQhTeks(st){
+  const t=String(st).toUpperCase().replace(/^PRE[- ]?PROCESSING$/,'PREPROCESSING');
+  return [t, /^(SUCCESS|COMPLETED)$/.test(t)?'plus':/^(REFUND|FAILED|REJECTED|CANCEL)/.test(t)?'min':/PROCESSING/.test(t)?'bir':'kun', ''];
+}
+// WD yang udah dikirim ke PG tapi statusnya belum kebaca (mis. SUCCESS yang udah lama) -> dicari sekali, diulang paling cepat tiap 30 detik
+async function uiCariQh(){
+  if(appStop || qhsJalan || !cfg.refundOn || cfg.refundSrc==='bridge' || (cfg.refundSrc==='chrome' && !MQ.tFull)) return;
+  const L=ROWS.filter(r=>{ if(!(r.dbl || r.bo==='kuning') || !normTid(r.trx)) return false; const l=QHS.get(normTid(r.trx)); return l ? (!l.st || qhBelumSelesai(l.st)) && !r.refund && !r.qh && Date.now()-l.t>30e3 : !uiQh(r); });
+  if(!L.length) return;
+  qhsJalan=true;
+  try{
+    const W=L.map(r=>Date.parse(String(r.waktu||'').slice(0,19).replace(' ','T')+'+07:00')).filter(isFinite), batas=Date.now()-3*864e5;
+    const a=Math.max(batas, Math.min(Date.now(), ...W)-3*3600e3), ada=new Map(); let err='';
+    try{
+      for(let page=1; page<=10; page++){
+        const j=await gmJson(QH_API+'?'+new URLSearchParams({page:String(page), limit:'1000', 'filter[transaction_date]':new Date(a).toISOString()+','+new Date(Date.now()+60e3).toISOString()}), 40000);
+        if(!j || !Array.isArray(j.data)) throw new Error('format qrishoki berubah');
+        j.data.forEach(x=>{ const id=qhTid(x.whitelabel_transaction_id); if(id) ada.set(id, String(x.status||'')); });
+        if(j.data.length<1000) break;
+        if(page===10) err='data qrishoki kebanyakan';
+      }
+    }catch(e){ err=e.message||'error'; }
+    if(QHS.size>1000) QHS.clear();
+    L.forEach(r=>{ const id=normTid(r.trx), st=ada.get(id)||''; QHS.set(id, {st, err:st?'':err, t:Date.now()}); });
+  }finally{ qhsJalan=false; }
+  if(!appStop) renderPending();
+}
 // [teks, warna, yang disalin ('' | 'wb' | 'cwd')]
 function uiStatus(r){
   const p=rencana(r), wb=wbStatus(r);
   if(udahDitolak(r.key)) return ['Sudah di-reject','min',''];
-  if(r.refund) return [p.a==='reject'?'Refund, akan di-reject':'Refund','min',''];
-  if(r.dbl) return ['Double confirm','kun',''];
+  const q=uiQh(r);
+  if(r.refund || q) return uiQhTeks(q);
+  if(r.dbl){
+    if(!cfg.refundOn || cfg.refundSrc==='bridge') return ['Status qrishoki mati','kun',''];
+    const l=QHS.get(normTid(r.trx));
+    return bridgeErr || (l && l.err) ? ['qrishoki gagal dicek','min',''] : l ? ['Tidak ada di qrishoki','min',''] : ['Cek qrishoki…','',''];
+  }
   if(diSheetManual(r)) return ['Masuk WD manual','bir',''];
   if(r.bo==='kuning') return ['Diproses PG','bir',''];
   if(p.a==='reject') return [scriptActive?'Akan di-reject':'Bank diblokir','min',''];
@@ -10154,9 +10289,9 @@ function uiStatus(r){
 function uiCp(v,l){ return `<button type="button" class="ui-cp" data-cp="${esc(v)}" title="${esc(l)}" aria-label="${esc(l)}">${uiIkonSalin()}</button>`; }
 function uiBaris(r){
   const k=esc(r.key), pil=PILIH.has(r.key); let s=['Cek di BO','kun',''], t='gagal dicek', why='';
-  try{ s=uiStatus(r); t=uiTahan(r); why=rencana(r).why||''; }catch(e){ console.error('[WD Manager] status baris', e); }
+  try{ s=uiStatus(r); t=uiTahan(r); why=rencana(r).why||''; if(r.dbl) why='BO: Need Double Confirm'+(why?' · '+why:''); }catch(e){ console.error('[WD Manager] status baris', e); }
   const nama = ANCHORS.has(r.key) ? `<a class="ulink" href="#" data-key="${k}" title="Buka member details (tab baru)">${esc(r.user||'-')}</a>` : `<b>${esc(r.user||'-')}</b>`;
-  const tanda=[r.first?'Member baru':'', /SPORT/.test(badgeSport(r))?'Main sport':'', r.qh?'qrishoki: '+r.qh:''].filter(Boolean).join(' · ');
+  const tanda=[r.first?'Member baru':'', /SPORT/.test(badgeSport(r))?'Main sport':''].filter(Boolean).join(' · ');
   return `<tr class="${pil?'sel':''}" data-key="${k}">
     <td><input type="checkbox" class="pick" data-key="${k}" aria-label="Pilih ${esc(r.user||'')}" ${pil?'checked':''}></td>
     <td>${esc(String(jamSaja(r.waktu)).slice(0,5))}</td>
@@ -10184,7 +10319,7 @@ function uiSalinStatus(jenis, key){
 
 // ---------- isi layar ----------
 function uiAman(f){ if(!UI_BARU || !uiSiap || appStop) return; try{ f(); }catch(e){ console.error('[WD Manager] tampilan', e); } }
-function uiRender(){ uiAman(uiIsi); }
+function uiRender(){ uiAman(uiIsi); if(UI_BARU && uiSiap) uiCariQh().catch(e=>console.error('[WD Manager] status qrishoki', e)); }
 function uiIsi(){
   const Q=q=>root.querySelector(q), box=Q('.ui-st');
   box.classList.toggle('off', !scriptActive);
@@ -10201,15 +10336,35 @@ function uiIsi(){
   $('#w-sel-c').textContent='Confirm terpilih ('+np+')'; $('#w-sel-r').textContent='Reject terpilih ('+np+')';
   Q('.brand span').textContent=(cwdWeb()||location.host)+' · v'+VERSI;
 
-  const besar=ROWS.filter(r=>(r.nominal||0)>=BATAS_BIRU), tanda=x=>`<span class="${x<0?'min':'plus'}">${fmtWL(x)}</span>`;
+  const besar=ROWS.filter(r=>(r.nominal||0)>=BATAS_BIRU); 
   Q('[data-ui="semua"]').disabled=!besar.length;
-  Q('.ui-wl').innerHTML = besar.length ? besar.map(r=>{
-    const d=WL.get(playerIdDari(r.key)), T=(d && d.toTipe)||{};
-    const isi = !d || d.st==='load' ? '<div class="hint">Lagi dicek…</div>' : d.st==='err' ? `<div class="hint min">Gagal dicek: ${esc(d.pesan||'')}</div>`
-      : `<table><thead><tr><th>Jenis</th><th class="r">Turnover</th><th class="r">Win/Lose</th></tr></thead><tbody>${Object.entries(d.tipe||{}).map(([k,v])=>`<tr><td>${esc(k)}</td><td class="r">${formatRibuan(Math.round(T[k]||0))||'0'}</td><td class="r">${tanda(v)}</td></tr>`).join('')||'<tr><td colspan="3" class="empty">Belum ada taruhan</td></tr>'}</tbody>`
-        + `<tfoot><tr><td>Total</td><td class="r">${formatRibuan(Math.round(d.to||0))||'0'}</td><td class="r">${tanda(d.total||0)}</td></tr></tfoot></table>`;
-    return `<div class="pnl"><div class="hd"><b>${esc(r.user||'-')}</b><span>WD ${formatRibuan(r.nominal||0)}</span><button type="button" class="btn ghost" data-ui="cwd" data-key="${esc(r.key)}">Salin</button></div>${isi}</div>`;
-  }).join('') : '<div class="pnl empty">Tidak ada WD 2 juta ke atas</div>';
+  const isi=besar.length ? besar.map(uiKartu).join('') : '<div class="pnl empty">Tidak ada WD 2 juta ke atas</div>';
+  if(isi!==uiWlIsi){ uiWlIsi=isi; Q('.ui-wl').innerHTML=isi; }
+}
+var uiWlIsi='', uiBuka=new Set();   // uiBuka = member yang rincian per harinya lagi dibuka
+function uiKartu(r){
+  const pid=playerIdDari(r.key), d=WL.get(pid), rb=x=>formatRibuan(Math.round(x||0))||'0', tanda=x=>`<span class="${x<0?'min':'plus'}">${fmtWL(x)}</span>`;
+  const bar=(a,b,to,wl,k)=>`<tr${k?' class="sub"':''}><td>${a}</td><td>${b}</td><td class="r">${to}</td><td class="r">${wl}</td></tr>`;
+  let isi='';
+  if(!d || d.st==='load') isi='<div class="hint">Lagi dicek…</div>';
+  else if(d.st==='err') isi=`<div class="hint min">Gagal dicek: ${esc(d.pesan||'')}</div>`;
+  else {
+    const T=d.toTipe||{};
+    isi='<div style="overflow-x:auto"><table><thead><tr><th>Jenis</th><th>Provider</th><th class="r">Turnover</th><th class="r">Win/Lose</th></tr></thead><tbody>'
+      + (Object.entries(d.tipe||{}).map(([k,v])=>{
+          const p=provJenis(pid,d,k), j=`<b>${esc(k)}</b>`, kr=p.kira?'≈ ':'';
+          if(p.rinci && p.rinci.length===1) return bar(j, esc(p.rinci[0].nama), rb(T[k]), tanda(v));
+          if(p.rinci) return bar(j, 'Semua', rb(T[k]), tanda(v))+p.rinci.map(x=>bar('', esc(x.nama), kr+rb(x.to), kr+tanda(x.wl), 1)).join('');
+          return bar(j, p.names.length ? esc(p.names.slice(0,12).join(', '))+(p.names.length>12?', +'+(p.names.length-12)+' lagi':'') : p.muat ? 'Lagi dicek…' : '-', rb(T[k]), tanda(v));
+        }).join('') || '<tr><td colspan="4" class="empty">Belum ada taruhan</td></tr>')
+      + `</tbody><tfoot>${bar('Total','',rb(d.to),tanda(d.total||0))}</tfoot></table></div>`;
+    const sp=d.sport;
+    if(sp) isi+=`<div class="hint">${sp.err?'Detail sport gagal dimuat':'Sport: '+(sp.tiket??sp.list.length)+' tiket, '+esc(Object.entries(sp.status).map(([k,n])=>n+' '+k.toLowerCase()).join(', ')||'-')}</div>`;
+    if((d.harian||[]).length) isi+=`<details class="ui-d" data-pid="${esc(pid)}"${uiBuka.has(pid)?' open':''}><summary>Per hari dan tiket</summary><table><thead><tr><th>Tanggal</th><th>Jenis</th><th class="r">Turnover</th><th class="r">Win/Lose</th></tr></thead><tbody>`
+      + d.harian.map(h=>{ let u=''; try{ const x=new URL(h.url, location.origin+'/'); if(h.url && x.origin===location.origin) u=x.href; }catch(e){}
+          return bar(esc(h.tgl), esc(h.tipe), u?`<a class="ulink" href="${esc(u)}" target="_blank" rel="noopener" title="Buka daftar tiket di BO">${rb(h.to)}</a>`:rb(h.to), tanda(h.wl)); }).join('')+'</tbody></table></details>';
+  }
+  return `<div class="pnl"><div class="hd"><b>${esc(r.user||'-')}</b><span>WD ${formatRibuan(r.nominal||0)}</span><button type="button" class="btn ghost" data-ui="cwd" data-key="${esc(r.key)}">Salin</button></div>${isi}</div>`;
 }
 function uiBank(){
   const el=root.querySelector('.ui-bank'); if(!el) return;
@@ -10300,10 +10455,11 @@ function uiPasang(){
   [pRisk,pWb].forEach(p=>{ p.style.margin='0'; C.querySelector('.ui-2').appendChild(p); p.querySelectorAll('th[style]').forEach(t=>{ t.style.width='130px'; }); });
   pCwd.classList.add('ui-sembunyi'); C.appendChild(pCwd);
   pRisk.querySelector('h3').firstChild.nodeValue='Risky level sport '; pWb.querySelector('h3').firstChild.nodeValue='INVALID WB100% ';
+  C.addEventListener('toggle', e=>{ const x=e.target, p=x.dataset && x.dataset.pid; if(p){ if(x.open) uiBuka.add(p); else uiBuka.delete(p); } }, true);
   C.addEventListener('click', e=>{ const b=e.target.closest('[data-ui]'); if(!b || b.disabled) return; const a=b.dataset.ui;
     if(a==='cwd') uiSalinStatus('cwd', b.dataset.key);
     if(a==='semua') $('#w-cwd-all').click();
-    if(a==='ulang'){ ROWS.forEach(r=>WL.delete(playerIdDari(r.key))); renderPending(); cekWL(); } });
+    if(a==='ulang'){ ROWS.forEach(r=>WL.delete(playerIdDari(r.key))); PROV.clear(); PROV_CTX.clear(); renderPending(); cekWL(); } });
 
   // ----- Pengaturan
   const baris=(sw,n,d)=>{ const x=el(`<div class="ui-r"><div><b>${n}</b><small>${d}</small></div></div>`); x.appendChild($(sw).closest('.sw')); return x; };
