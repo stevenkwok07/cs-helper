@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      3.3.0
+// @version      3.3.1
 // @description  Dashboard auto confirm / reject WD per gateway (jenis bank / e-wallet dibaca dari BO per web) & nominal + Refund Bridge (mode Tab qrishoki: tab mati / ketiduran -> otomatis ambil langsung pakai login qrishoki Chrome ini) + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + NEW MEMBER (WD pertama / "First Time" di BO) bisa ON / OFF: OFF = nggak di-auto confirm / auto reject, dibiarkan pending + CEK INVALID WB100% (WELCOME BONUS 100% + daftar pakai E-wallet / SEABANK / JENIUS / BTPN / JAGO / ALLO: INVALID / CANCEL PROMO = WD ditahan + format CUT SALDO, yang lolos diproses) + pilih manual (centang) + menu WD Manual (salin baris WD pending persis kayak tabel BO, kolom No. s/d Debit, dipisah tab buat ditempel ke sheet; pilih bank / e-wallet yang MANUAL (yang lagi Auto Confirm PG tetap lewat PG, nggak dimanualin), saklar Auto kirim ke Google Sheet tanpa Apps Script: baris WD (K–U) ditulis mulai kolom K di bawah baris terakhir lewat akun robot (Sheets API), TID yang udah ada nggak dikirim ulang, ID (B) / NOMINAL (G) / STATUS (J) + warna MERAH baris itu dibaca balik, dashboard cuma nampilin ID · NOMINAL · STATUS; saklar Auto confirm MANUAL: WD yang udah ketempel & barisnya nggak merah -> J diisi BOT lalu di-confirm di belakang layar pakai payment Manual (payment=0), yang merah dibiarin + note MERAH; WD >= 2 juta baru ditempel & diproses setelah diklik (✓ Proses / ✓ Confirm >= 2jt); WD tetap tampil di dashboard sampai J = SUCCESS; jalur cepat: WD baru langsung ditempel (baca K:M aja), BOT + confirm langsung nyusul, status sheet dibaca tiap 5 detik; 📦 Pindah ke buku coin (E-wallet): baris AUTOWD sampai batas (diatur, default 400) -> stop nempel + LAGI DIPINDAH MOHON TUNGGU -> nunggu semua J SUCCESS (FAILED: tunggu 5 menit / peringatan) -> sheet sumber (pilih dari daftar sheet bot) disalin ke buku tujuan (link + sheet dipilih, ada link buka; kolom dicari dari judul: USERID, TIME, BCA WD xx, NAME, RECEIPT, anti dobel) -> saldo AUTOWD B1-B7 dicocokin sama buku coin baris 4, WD yang udah masuk sheet manual nggak pernah di-confirm PG) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal) + Balance Mutation Report qrishoki (Settlement hari ini, Gross / Nett bisa di-copy) + Selisih Deposit (qrishoki Success per paid date vs BO Transaction New Record Credit Confirm, keluarin ID + nominal + TID yang selisih) + Auto reject GAGAL PG (WD yang udah dikirim ke PG tapi balik abu / putih & nggak ada di qrishoki -> reject, alasan bisa diatur, default OFF) + Selisih Withdraw (qrishoki Withdraw Report Success, Total Amount vs BO Debit Confirm yang diproses Payment Gateway + yang di-approve akun @qrishoki) + Cek Buku BO UG & GIGA (COIN buku per tanggal = rumus COIN HISTORY!A3 s/d tanggal itu vs saldo akhir Coin Log 01:00:00 – 00:59:59 besoknya, cek utama + Google Sheet semua tab & semua baris (kecuali tab di-lock) vs BO Transaction Summary per fund method + Withdraw (WD yang di-confirm lalu di-adjust balik nggak dihitung selisih) + Promotion + Rebate, Credit Log ber-ID vs UP / CUT CREDIT, cek ID + nominal kalau nggak pas) + Coin Log (BO Credit Logs per hari 01:00:00 – 00:59:59 besoknya, download Excel + salin saldo akhir). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO + Sesi qrishoki tempel (qrishoki login di profile Chrome lain, tanpa bridge) + Login qrishoki khusus menu Settlement per web (ikut Refund / Chrome ini / Profile lain)
 // @author       You
 // @include      *instant_transaction*
@@ -414,7 +414,7 @@ const SUDAH_TTL_MS = 3 * 60 * 1000;   // baris yang udah diproses (per aksi) ngg
 const RETRY_GAGAL_MS = 30 * 1000;     // baris yang gagal diproses dicoba lagi setelah 30 detik
 const WARNA_DEFAULT = 'rgb(214, 216, 219)'; // warna baris pending di tabel BO
 const BATAS_BIRU = 2000000;           // nominal >= ini = baris biru
-// v3.3.0: TAMPILAN BARU (Beranda, Cek WD, menu satu di kiri). Logika confirm / reject nggak berubah.
+// v3.3.0 / v3.3.1: TAMPILAN BARU (susunan ngikutin design/wd-manager). Logika confirm / reject nggak berubah.
 //   Balik ke tampilan lama: tombol "Tampilan lama" di kanan atas (disimpan per web, per browser).
 const KEY_UI = 'wdm_ui';
 const UI_BARU = (() => { try{ return localStorage.getItem(KEY_UI) !== 'lama'; }catch(e){ return true; } })();
@@ -1390,7 +1390,7 @@ async function postStatement(pid){
 
 async function ambilWL(pid){
   const doc = new DOMParser().parseFromString(await postStatement(pid), 'text/html');
-  const tipe = {};
+  const tipe = {}, toTipe = {};
   let total = null, to = null, sportUrl = '', sumTo = 0;
   doc.querySelectorAll('tr').forEach(tr => {
     // baris TOTAL: di sebagian BO pakai <th>, bukan <td>
@@ -1407,6 +1407,7 @@ async function ambilWL(pid){
     const v = angka(c[4]); if(v == null) return;
     const nama = c[2].replace(/\s*games?$/i,'').toUpperCase() || '?';
     tipe[nama] = (tipe[nama] || 0) + v;
+    toTipe[nama] = (toTipe[nama] || 0) + (angka(c[3]) || 0);
     sumTo += angka(c[3]) || 0;
     // link Turn Over di baris sport: window.open(`...player_report_new_v2...`, ...) — pakai backtick
     if(/sport/i.test(c[2]) && !sportUrl){
@@ -1425,7 +1426,7 @@ async function ambilWL(pid){
   // kalau baris TOTAL nggak kebaca, hitung sendiri dari per betting type
   if(total == null) total = Object.values(tipe).reduce((a, b) => a + b, 0);
   if(to == null) to = sumTo;
-  return {tipe, total, to, adaSport, sport};
+  return {tipe, toTipe, total, to, adaSport, sport};
 }
 
 // Baca detail tiket sport (isi popup Turn Over). Halamannya ngambil data lewat POST ke URL yang sama.
@@ -2678,6 +2679,7 @@ function renderGw(){
   if(src) src.textContent = GW_SRC==='BO' ? `Daftar bank / e-wallet dari BO web ini (${ALL_OPTS.length}).`
     : GW_SRC==='simpanan' ? `Daftar bank / e-wallet dari simpanan BO web ini (${ALL_OPTS.length}).`
     : '⚠ Filter Bank BO nggak kebaca — pakai daftar cadangan.';
+  uiAman(uiBank);
 }
 function onGwChange(e){
   const t=e.target; if(!t.dataset.gw || t.checked) return;
@@ -3373,6 +3375,7 @@ function renderPending(){
     (cfg.refundOn && cfg.refundSrc!=='bridge' ? `<span title="${esc(qhStatErr||'Status qrishoki: Pending / Waiting / Scheduled / Draft / Pre-Processing / Processing')}"><b class="bd qh">QH</b> Pending di qrishoki: <b>${ROWS.filter(r=>r.qh).length}</b>${qhStatErr?' <span style="color:#f87171">(gagal cek)</span>':''}</span>` : '');
 
   $('#w-pend-body').innerHTML = slice.length ? slice.map(r=>{
+    if(UI_BARU) return uiBaris(r);
     const dipilih=PILIH.has(r.key);
     const u = ANCHORS.has(r.key) ? `<a class="ulink" data-key="${esc(r.key)}" title="Buka member details (tab baru)">${esc(r.user||'-')}</a>` : esc(r.user||'-');
     return `<tr class="${warnaBaris(r)}${dipilih?' sel':''}" data-key="${esc(r.key)}">
@@ -3382,8 +3385,8 @@ function renderPending(){
       <td class="rek">${r.rek?`<b>${esc(r.rek)}</b> <button class="cp" data-cp="${esc(r.rek)}" title="Copy nomor rekening">⧉</button>`:'<span style="color:#7d79a8">-</span>'}${r.rekNama?`<div class="hint" style="margin:1px 0 0">${esc(r.rekNama)}</div>`:''}</td>
       <td class="nom">Rp ${r.nominal==null?'-':formatRibuan(r.nominal)}${htmlWL(r)}</td>
       <td>${r.bo?`<i class="bosw" title="Warna di BO: ${r.bo}" style="background:${r.bo==='kuning'?'rgb(252,172,68)':'rgb(214,216,219)'}"></i>`:''}${r.refund?'<span class="bd dbl" style="background:#c62828;color:#fff">REFUND</span> ':''}${r.dbl?'<span class="bd dbl">DOUBLE CONFIRM</span> ':''}${r.first?'<span class="bd nm" title="WD pertama member (First Time di BO)">NEW MEMBER</span> ':''}${badgeWB(r)}${badgeSport(r)}${r.qh?`<span class="bd qh" title="Status di qrishoki · BO: ${esc(r.statusTxt)}">${esc(r.qh.toUpperCase())}</span>`:`<span class="bd pend" title="${esc(r.statusTxt)}">${esc((r.statusTxt||'Pending').slice(0,24))}</span>`}</td>
-      <td>${planBadge(rencana(r))}</td>${UI_BARU?uiTombol(r):''}</tr>`;
-  }).join('') : `<tr><td colspan="${UI_BARU?9:8}" class="empty">Nggak ada WD pending</td></tr>`;
+      <td>${planBadge(rencana(r))}</td></tr>`;
+  }).join('') : `<tr><td colspan="${UI_BARU?7:8}" class="empty">Nggak ada WD pending</td></tr>`;
 
   const s=Math.max(1,Math.min(page-2,pages-4)), e=Math.min(pages,s+4);
   let h=`<button data-p="${page-1}" ${page<=1?'disabled':''}>‹</button>`;
@@ -3494,8 +3497,9 @@ $('#w-risk-all').addEventListener('click', async ()=>{
 $('#w-pend-body').addEventListener('click', async e=>{
   const ak=e.target.closest('[data-aksi1]');
   if(ak){ if(!ak.disabled) uiAksiBaris(ak.dataset.aksi1, ak.dataset.key); return; }
+  const ss=e.target.closest('[data-sts]'); if(ss){ uiSalinStatus(ss.dataset.sts, ss.dataset.key); return; }
   const cp=e.target.closest('[data-cp]');
-  if(cp){ e.stopPropagation(); await salin(cp.dataset.cp); toast('Nomor rekening tercopy: '+cp.dataset.cp); return; }
+  if(cp){ e.stopPropagation(); await salin(cp.dataset.cp); toast((UI_BARU?'Disalin: ':'Nomor rekening tercopy: ')+cp.dataset.cp); return; }
   const a=e.target.closest('a.ulink');
   if(a){
     e.preventDefault();
@@ -3526,7 +3530,7 @@ function renderLog(){
   if(appStop) return;
   if(!$('#w-log')) return;
   $('#w-log').innerHTML=htmlLog(LOGS.slice(0,30));
-  $('#w-log-full').innerHTML=htmlLog(LOGS);
+  if(UI_BARU && uiSiap) uiAman(uiRiwayat); else $('#w-log-full').innerHTML=htmlLog(LOGS);
 }
 function clearLog(){ LOGS=[]; try{ localStorage.setItem(KEY_LOG,'[]'); }catch(e){} renderLog(); }
 $('#w-clr').addEventListener('click', clearLog);
@@ -3540,6 +3544,7 @@ function renderStat(){
   const keys=Object.keys(STAT).sort().reverse();
   $('#w-stat').innerHTML = keys.length ? keys.map(k=>`<tr><td>${k}</td><td style="color:#4ade80">${STAT[k].c}</td><td style="color:#f87171">${STAT[k].r}</td><td>${STAT[k].c+STAT[k].r}</td></tr>`).join('')
     : '<tr><td colspan="4" class="empty">Belum ada data</td></tr>';
+  uiAman(uiStatistik);
 }
 
 // ===== SETTLEMENT QRISHOKI (v2.38.0, patokan paid date sejak v2.38.2) =====
@@ -3613,6 +3618,7 @@ function stRender(){
   g.innerHTML = ST_SESI.map(([s,,,jam]) => kartu('Sesi '+s.slice(1), kn + ' ' + jam + (r && r.sesi[s].ket ? ' · ' + r.sesi[s].ket : ''), r && r.sesi[s], false, s)).join('')
     + kartu('Total', r ? r.tgl + (r.lengkap ? '' : ' · hari ini (berjalan)') : '', r && r.tot, true, 'all');
   $('#st-copy').disabled = !r || !!r.jalan;
+  uiAman(uiSesi);
 }
 // tarik semua jam transaksi yang belum ada di simpanan. diam = jalan di belakang (nggak nyentuh tampilan)
 // v2.38.3: SEMUA jam yang pernah ditarik disimpan. Buka menu = angka simpanan langsung tampil (detik pertama),
@@ -10005,85 +10011,119 @@ env.refreshUpd();
 if(env.autoStart){ env.autoStart=false; mulai(); }
 
 // #####################################################################
-// TAMPILAN BARU (v3.3.0)
-// Cuma mindahin & ngasih gaya ke elemen yang udah ada. ID elemen tetap sama, jadi semua tombol, saklar,
-// dan pengaman (popup konfirmasi, DOUBLE CONFIRM, REFUND, WB100%) jalan lewat kode yang sama kayak sebelumnya.
+// TAMPILAN BARU (v3.3.1: susunan ngikutin design/wd-manager)
+// Elemen asli cuma dipindah & ID-nya tetap, jadi tombol, saklar, dan pengaman (popup konfirmasi, DOUBLE CONFIRM,
+// REFUND, WB100%) jalan lewat kode yang sama. Error di bagian ini nggak boleh ngeganggu proses WD.
 // #####################################################################
 // var (bukan let): renderRun / matikan / mulai bisa kepanggil sebelum baris ini (auto Start habis update)
-var uiSiap=false, uiPesan=uiPesan||'';
+var uiSiap=false, uiPesan=uiPesan||'', uiFilter=0, uiCari='';
 const UI_JUDUL={dashboard:'Beranda', wdmanual:'WD manual', cek:'Cek WD', account:'Akun & rekening', adjust:'Adjust saldo', settle:'Settlement', selisih:'Selisih', log:'Riwayat', stats:'Statistik', settings:'Pengaturan', help:'Bantuan'};
+// function (bukan const): tabel bisa digambar sebelum baris ini kebaca
+function uiIkonSalin(){ return '<svg aria-hidden="true" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h11v11H9zM5 15H4V4h11v1"/></svg>'; }
 // menu yang digabung: WD Pending -> Beranda, Alasan Reject -> Pengaturan
 function uiView(v){
   v = v==='pending' ? 'dashboard' : v==='reasons' ? 'settings' : v;
-  const h=root.querySelector('.top h1'); if(h && uiSiap) h.textContent=UI_JUDUL[v]||v;
-  const m=root.querySelector('.main'); if(m) m.scrollTop=0;
+  if(uiSiap){ root.querySelector('.top h1').textContent=UI_JUDUL[v]||v; root.querySelector('.top').style.display=v==='dashboard'?'none':''; root.querySelector('.main').scrollTop=0; }
   return v;
 }
 function uiCss(t){
   const W={'#0b0a1a':'#03060f','#100e24':'#060d20','#24204a':'#16306b','#2a2650':'#1e3f8a','#14122c':'#0b1736','#1a1738':'#0c2247','#121029':'#08112a','#0f0d22':'#050b1d',
-    '#1d1a3a':'#132a5c','#221e45':'#132a5c','#7c3aed':'#0e7490','#6d28d9':'#2563eb','#4c3fa0':'#2f5bb8','#6d5bd0':'#2f5bb8','#3b2f86':'#1e3f8a','#3a3660':'#2f5bb8',
-    '#1a1640':'#0c1f47','#1c1840':'#0c1f47','#2a2457':'#0c3a5c','#1f1b40':'#102a5a','#a9a5d1':'#c7d6f5','#9a96c0':'#b4c7ec','#cfcbef':'#dbe6ff','#bcb8e0':'#c7d6f5',
-    '#e9e7ff':'#e6f0ff','#7d79a8':'#9db4e3','#a78bfa':'#67e8f9','#c4b5fd':'#a5f3fc','#8b5cf6':'#22d3ee'};
+    '#1d1a3a':'#132a5c','#221e45':'#132a5c','#7c3aed':'#0e7490','#6d28d9':'#2563eb','#4c3fa0':'#2f5bb8','#6d5bd0':'#2f5bb8','#3b2f86':'#16306b','#3a3660':'#2f5bb8',
+    '#1a1640':'#0c1f47','#1c1840':'#0c1f47','#2a2457':'#0c3a5c','#1f1b40':'#102a5a','#a9a5d1':'#c7d6f5','#9a96c0':'#c7d6f5','#cfcbef':'#e6f0ff','#bcb8e0':'#c7d6f5',
+    '#e9e7ff':'#e6f0ff','#7d79a8':'#a9bfe8','#a78bfa':'#67e8f9','#c4b5fd':'#a5f3fc','#8b5cf6':'#22d3ee'};
   t=t.replace(/#[0-9a-f]{6}\b/gi, h=>W[h.toLowerCase()]||h).replace(/rgba\(124,58,237/g,'rgba(34,211,238');
+  const V='#wdm-root.v4 ';
   return t+`
-#wdm-root.v4{grid-template-columns:232px minmax(0,1fr);font:500 14px/1.4 "Segoe UI",system-ui,sans-serif}
-#wdm-root.v4 .tabs,#wdm-root.v4 .nav.ui-x,#wdm-root.v4 .top p,#wdm-root.v4 #w-run,#wdm-root.v4 .logo,#wdm-root.v4 .foot{display:none}
-#wdm-root.v4 h1,#wdm-root.v4 .ph h3,#wdm-root.v4 .ui-h,#wdm-root.v4 .brand b{font-family:Orbitron,"Segoe UI",sans-serif;letter-spacing:.02em}
-#wdm-root.v4 .side{padding:20px 12px;gap:2px;background:#060d20}
-#wdm-root.v4 .brand{margin:0 10px 8px}#wdm-root.v4 .brand b{font-size:16px;color:#67e8f9}
-#wdm-root.v4 .ui-g{margin:14px 12px 4px;font-size:12px;color:#9db4e3}
-#wdm-root.v4 .nav{min-height:42px;padding:0 12px;border-radius:9px;font-size:15px;font-weight:600;color:#c7d6f5}
-#wdm-root.v4 .nav:hover{background:#0c2247}
-#wdm-root.v4 .nav.act{background:#0c3a5c;color:#fff;box-shadow:inset 0 0 0 1px #0891b2}
-#wdm-root.v4 .nav:focus-visible,#wdm-root.v4 button:focus-visible{outline:2px solid #67e8f9;outline-offset:2px}
-#wdm-root.v4 .nav svg{width:20px;height:20px;flex-shrink:0}
-#wdm-root.v4 .cnt{background:#fbbf24;color:#1c1200}
-#wdm-root.v4 .main{padding:20px 26px 30px}
-#wdm-root.v4 .top h1{font-size:24px}
-#wdm-root.v4 .pnl,#wdm-root.v4 .pnl.g,#wdm-root.v4 .pnl.r,#wdm-root.v4 .pnl.a,#wdm-root.v4 .pnl.am{border:1px solid #16306b;border-radius:14px;background:#08112a;box-shadow:none;padding:16px 18px}
-#wdm-root.v4 .ph{border-bottom:0;padding-bottom:0}#wdm-root.v4 .ph h3{font-size:15px}
-#wdm-root.v4 .tag,#wdm-root.v4 #w-big-c{display:none}
-#wdm-root.v4 .sw span{background:#475569}#wdm-root.v4 .sw input:checked+span{background:#16a34a}
-#wdm-root.v4 .sw input:focus-visible+span{outline:2px solid #67e8f9;outline-offset:2px}
-#wdm-root.v4 .btn{min-height:38px}
-#wdm-root.v4 .ui-st{display:flex;flex-wrap:wrap;align-items:center;gap:14px 34px;padding:18px 22px;margin-bottom:18px;border:1px solid #1f7a5a;border-radius:16px;background:#062019}
-#wdm-root.v4 .ui-st.off{border-color:#b04a4a;background:#260b12}
-#wdm-root.v4 .ui-st .d{width:16px;height:16px;border-radius:50%;background:#34d399;box-shadow:0 0 16px #34d399;flex-shrink:0}
-#wdm-root.v4 .ui-st.off .d{background:#f87171;box-shadow:0 0 16px #f87171}
-#wdm-root.v4 .ui-st .t{font:800 28px/1.15 Orbitron,"Segoe UI",sans-serif;color:#34d399}#wdm-root.v4 .ui-st.off .t{color:#f87171}
-#wdm-root.v4 .ui-st .k{flex:1 1 280px;display:flex;align-items:center;gap:16px}
-#wdm-root.v4 .ui-st .n small{display:block;color:#c7d6f5;font-size:13px}#wdm-root.v4 .ui-st .n b{font-size:21px;color:#fff;font-variant-numeric:tabular-nums}
-#wdm-root.v4 .ui-st .btn{width:auto;margin:0;min-height:44px;padding:0 22px;font-size:15px;background:#0b1736;border:1px solid #2f5bb8}
-#wdm-root.v4 .ui-st.off .btn{background:#1d4ed8;border-color:#1d4ed8}
-#wdm-root.v4 .ui-h{margin:0 0 10px;font-size:15px;color:#fff}#wdm-root.v4 .ui-h span{font:600 14px "Segoe UI",sans-serif;color:#fbbf24;margin-left:8px;letter-spacing:0}
-#wdm-root.v4 .ui-k{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px;margin-bottom:18px}
-#wdm-root.v4 .ui-c{display:flex;flex-direction:column;gap:8px;padding:14px 16px;border:1px solid #16306b;border-radius:14px;background:#08112a}
-#wdm-root.v4 .ui-c.ada{border-color:#8a6416}
-#wdm-root.v4 .ui-c .a{display:flex;align-items:center;gap:9px;font-size:15px;font-weight:700;color:#fff}
-#wdm-root.v4 .ui-c .a i{font-style:normal;min-width:26px;height:26px;padding:0 7px;border-radius:8px;background:#16306b;color:#fff;text-align:center;line-height:26px}
-#wdm-root.v4 .ui-c.ada .a i{background:#fbbf24;color:#1c1200}
-#wdm-root.v4 .ui-c .v{font-size:20px;font-weight:700;color:#fff;font-variant-numeric:tabular-nums}
-#wdm-root.v4 .ui-c .s{color:#c7d6f5;font-size:13px}
-#wdm-root.v4 .ui-c .b{display:flex;gap:8px;margin-top:auto}#wdm-root.v4 .ui-c .b .btn{flex:1;width:auto;margin:0;padding:0 8px}
-#wdm-root.v4 .ui-a{display:flex;gap:6px}
-#wdm-root.v4 .ui-a button{min-height:36px;min-width:82px;border-radius:8px;color:#fff;font-weight:700;font-size:13px;cursor:pointer}
-#wdm-root.v4 .ok1{background:#0f5c45;border:1px solid #34d399}#wdm-root.v4 .no1{background:#3a1218;border:1px solid #b04a4a}
-#wdm-root.v4 .btn.ok1{background:#0f5c45}
-#wdm-root.v4 .ui-a button:disabled{opacity:.4;cursor:not-allowed;background:#0b1736;border-color:#2f5bb8}
-#wdm-root.v4 .busy .ui-a{opacity:.5;pointer-events:none}
-#wdm-root.v4 th{color:#8ab4ff}
-#wdm-root.v4 details.ui-d{margin-top:6px}#wdm-root.v4 details.ui-d summary{cursor:pointer;color:#67e8f9;font-size:12px}
-#wdm-root.v4 .hint{font-size:12px}
-#wdm-root.v4 .ui-wl{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:12px;align-items:start}
-#wdm-root.v4 .ui-wl>div{border:1px solid #1e3f8a;border-radius:12px;background:#050b1d;padding:12px 14px}
-#wdm-root.v4 .ui-wl .hd{display:flex;align-items:center;gap:10px;margin-bottom:6px}#wdm-root.v4 .ui-wl .hd b{font-size:16px;color:#67e8f9}
-#wdm-root.v4 .ui-wl td:last-child,#wdm-root.v4 .ui-wl th:last-child{text-align:right;font-variant-numeric:tabular-nums}
-#wdm-root.v4 .ui-wl tfoot td{font-weight:800;border-bottom:0;color:#fff}
-#wdm-root.v4 .plus{color:#34d399}#wdm-root.v4 .min{color:#f87171}
-@media (max-width:760px){#wdm-root.v4{grid-template-columns:1fr;grid-template-rows:auto 1fr}#wdm-root.v4 .side{display:flex;flex-direction:row;overflow:auto;padding:8px}#wdm-root.v4 .side .ui-g,#wdm-root.v4 .side .brand{display:none}#wdm-root.v4 .nav{flex-shrink:0}}
+#wdm-root.v4{grid-template-columns:236px minmax(0,1fr);background:#03060f;font:600 16px/1.35 Rajdhani,"Segoe UI",system-ui,sans-serif}
+#wdm-root.v4 *{font-family:inherit}
+`+[
+'.tabs','.nav.ui-x','.top p','#w-run','.logo','.foot','.brand small','.tag','.cards','.ui-sembunyi'].map(x=>V+x).join(',')+`{display:none}
+${V}h1,${V}h2,${V}.ph h3,${V}.brand b,${V}.ui-o{font-family:Orbitron,"Segoe UI",sans-serif;letter-spacing:.02em}
+${V}.side{padding:22px 14px 16px;gap:2px;background:#060d20;border-right:1px solid #16306b}
+${V}.brand{display:block;margin:0 12px 6px}${V}.brand b{font-size:18px;font-weight:800;color:#67e8f9;letter-spacing:.05em}${V}.brand span{font-size:14px;color:#c7d6f5}
+${V}.ui-g{margin:14px 12px 4px;font-size:14px;color:#a9bfe8}
+${V}.nav{min-height:44px;padding:0 12px;border-radius:9px;gap:12px;font-size:17px;font-weight:600;color:#c7d6f5}
+${V}.nav:hover{background:#0c2247}${V}.nav.act{background:#0c3a5c;color:#fff;box-shadow:inset 0 0 0 1px #0891b2}
+${V}.nav svg{width:20px;height:20px;flex-shrink:0}${V}.cnt{background:#fbbf24;color:#1c1200;font-size:14px}
+${V}.nav:focus-visible,${V}button:focus-visible,${V}select:focus-visible,${V}input:focus-visible{outline:2px solid #67e8f9;outline-offset:2px}
+${V}.ui-f{margin-top:auto;padding-top:18px;display:flex;flex-direction:column;gap:8px}
+${V}.ui-f .pill{justify-content:center;width:100%;min-height:38px;border-radius:9px;background:#0b1736;border-color:#1e3f8a;font-size:15px}
+${V}.ui-f .pill.upd-new{border-color:#f59e0b;color:#fbbf24}
+${V}.main{padding:24px 28px 36px}${V}.top{min-height:44px;margin-bottom:18px}${V}.top h1{font-size:26px;font-weight:800}
+${V}.view.act{display:flex;flex-direction:column;gap:18px}${V}.view>*{margin:0!important}
+${V}.pnl,${V}.pnl.g,${V}.pnl.r,${V}.pnl.a,${V}.pnl.am{border:1px solid #16306b;border-radius:14px;background:#08112a;box-shadow:none;padding:18px 20px;min-width:0}
+${V}.ph{border:0;padding:0;margin-bottom:12px}${V}.ph h3,${V}h2{margin:0;font-size:17px;font-weight:700;color:#fff}${V}.ph small{font-size:15px;color:#c7d6f5}
+${V}.btn,${V}.pill{font-size:16px;font-weight:700}
+${V}.btn,${V}.btn.sm{min-height:44px;padding:0 16px;border-radius:9px;background:linear-gradient(90deg,#0e7490,#2563eb)}
+${V}.btn.ghost{background:#0b1736;border:1px solid #2f5bb8;color:#fff}${V}.btn.green,${V}.ok1{background:#0f5c45;border:1px solid #34d399}${V}.btn.red,${V}.no1{background:#3a1218;border:1px solid #b04a4a}
+${V}.ib{width:44px;height:44px;border-color:#2f5bb8;background:#0b1736}
+${V}select,${V}input.txt,${V}.inp,${V}.am-f select,${V}.am-f input,${V}.cs-sub>input{min-height:44px;font-size:16px;font-weight:700;border-radius:9px;background:#050b1d}
+${V}.inp{align-items:center}${V}.inp input{font-size:17px;font-weight:700}${V}input[type=date]{color-scheme:dark}
+${V}th{font-size:15px;font-weight:600;color:#8ab4ff;padding:8px;border-bottom:1px solid #2f5bb8}${V}td{font-size:17px;padding:10px 8px;border-bottom:1px solid #132a5c}
+${V}tbody tr:last-child td{border-bottom:0}${V}tr:hover td{filter:none}
+${V}.hint,${V}.am-st,${V}.info,${V}.empty{font-size:15px}${V}.empty{font-style:normal;padding:22px 8px}
+${V}.sw span{background:#475569}${V}.sw input:checked+span{background:#16a34a}${V}.sw input:focus-visible+span{outline:2px solid #67e8f9;outline-offset:2px}
+${V}details.ui-d>summary{cursor:pointer;color:#67e8f9;font-size:15px;min-height:28px}${V}details.ui-d[open]>summary{margin-bottom:8px}
+${V}.ui-cp{width:34px;height:34px;margin:-7px 0;padding:0;border:0;border-radius:8px;background:transparent;color:#fff;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;vertical-align:middle}${V}.ui-cp:hover{background:#0c2247}
+${V}.plus{color:#34d399}${V}.min{color:#f87171}${V}.kun{color:#fbbf24}${V}.bir{color:#67e8f9}
+/* Beranda */
+${V}.ui-st{display:flex;flex-wrap:wrap;align-items:center;gap:16px 38px;padding:20px 24px;border:1px solid #1f7a5a;border-radius:16px;background:#062019}${V}.ui-st.off{border-color:#b04a4a;background:#260b12}
+${V}.ui-st .k{flex:1 1 300px;display:flex;align-items:center;gap:18px}
+${V}.ui-st .d{width:18px;height:18px;border-radius:50%;background:#34d399;box-shadow:0 0 18px #34d399;flex-shrink:0}${V}.ui-st.off .d{background:#f87171;box-shadow:0 0 18px #f87171}
+${V}.ui-st .t{font-size:33px;font-weight:800;line-height:1.15;letter-spacing:.04em;color:#34d399}${V}.ui-st.off .t{color:#f87171}${V}.ui-st .x{margin-top:4px;font-size:17px;color:#fff}
+${V}.ui-st .n small{display:block;font-size:15px;color:#c7d6f5}${V}.ui-st .n b{font-size:25px;font-weight:700;color:#fff;font-variant-numeric:tabular-nums}
+${V}.ui-st .btn{width:auto;margin:0;min-height:48px;min-width:130px;font-size:18px;background:#0b1736;border:1px solid #2f5bb8}${V}.ui-st.off .btn{background:#1d4ed8;border-color:#1d4ed8}
+${V}.ui-p{display:flex;flex-wrap:wrap;align-items:center;gap:10px 12px;margin-bottom:12px}${V}.ui-p h2{margin-right:2px}${V}.ui-p .j{margin-right:auto;color:#c7d6f5}
+${V}.ui-p select{width:auto;max-width:260px}${V}.ui-p .btn{width:auto;margin:0}${V}.ui-p .btn.red{color:#fca5a5}${V}.ui-p .btn.ghost.busy,${V}.ui-p .btn.busy{opacity:.5}
+${V}#w-pend-body tr td{background:transparent;box-shadow:none}${V}#w-pend-body tr.sel td{background:#0c2247}
+${V}#w-pend-body .ulink{font-weight:700;color:#67e8f9}${V}#w-pend-body .s2{font-size:14px;color:#a9bfe8}
+${V}#w-pend-body td.nm{text-align:right;font-weight:700;color:#fff;font-variant-numeric:tabular-nums;white-space:nowrap;padding-right:22px}
+${V}#w-pend-body td.rk{white-space:nowrap;font-variant-numeric:tabular-nums}${V}input.pick{width:20px;height:20px;accent-color:#22d3ee;color-scheme:dark}
+${V}.ui-a{display:flex;gap:8px}${V}.ui-a button{min-height:42px;min-width:100px;border-radius:9px;color:#fff;font-size:16px;font-weight:700;cursor:pointer}${V}.ui-a button:disabled{opacity:.45;cursor:not-allowed;background:#0b1736;border-color:#2f5bb8}
+${V}.pg{font-size:15px}${V}.pg button{min-width:36px;height:36px}${V}.pg select{min-height:36px}
+${V}#w-log .lg{display:grid;grid-template-columns:78px minmax(0,1fr);gap:10px;padding:10px 0}${V}#w-log .lg:nth-child(n+7),${V}#w-log .ico{display:none}${V}#w-log .lg:nth-child(6){border:0}${V}.logbox{max-height:none}
+${V}.lg .tm{font-size:16px}${V}.lg .sub{font-size:14px}
+/* kartu data */
+${V}.ui-2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:18px;align-items:start}
+${V}.ui-wl{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,400px),1fr));gap:18px;align-items:start}
+${V}.ui-wl>.pnl{padding:16px 20px}${V}.hd{display:flex;align-items:center;gap:14px;margin-bottom:8px}${V}.hd b{font-size:21px;color:#67e8f9}${V}.hd span{font-size:18px;color:#fff;margin-right:auto}${V}.hd .btn{width:auto;margin:0}
+${V}.r,${V}th.r{text-align:right!important;font-variant-numeric:tabular-nums}${V}tfoot td{font-weight:700;color:#fff;border-top:1px solid #2f5bb8;border-bottom:0}
+${V}pre.risk{font:500 15px/1.45 Consolas,Menlo,monospace;background:#050b1d}
+/* Pengaturan */
+${V}.ui-set{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:18px;align-items:start}${V}.ui-set>div{display:flex;flex-direction:column;gap:18px;min-width:0}
+${V}.ui-b{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;padding:7px 0;border-top:1px solid #132a5c}${V}.ui-b>span{flex:1 1 110px;font-size:18px;font-weight:700;color:#fff}
+${V}.ui-sg,${V}.am-modes{display:flex;flex-wrap:wrap;gap:4px;padding:3px;margin:0;border:1px solid #1e3f8a;border-radius:10px;background:#050b1d}
+${V}.ui-sg button,${V}.am-modes button{flex:1 1 auto;min-height:42px;min-width:84px;padding:0 14px;border:0;border-radius:8px;background:transparent;color:#c7d6f5;font-size:16px;font-weight:700;cursor:pointer}
+${V}.ui-sg button.on,${V}.am-modes button.act{background:#0c5f86;color:#fff}${V}.ui-sg .c.on{background:#0f5c45}${V}.ui-sg .j.on{background:#8f2430}${V}.ui-sg .p.on{background:#6b4e12}
+${V}.ui-r{display:flex;align-items:center;gap:16px;padding:11px 0;border-top:1px solid #132a5c}${V}.ui-r>div{flex:1;min-width:0}${V}.ui-r b{display:block;font-size:18px;color:#fff}${V}.ui-r small{font-size:15px;color:#c7d6f5}${V}.ui-r .sw{align-self:center}
+${V}.ui-l{display:block;margin:12px 0 6px;color:#c7d6f5}${V}.ui-m{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:14px}${V}.ui-m .inp{margin:0}
+${V}.row label{width:auto;flex:1}
+/* Akun */
+${V}.ui-cr{display:flex;flex-wrap:wrap;gap:14px}${V}.ui-cr .am-search{flex:1 1 320px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 10px;margin:0}
+${V}.am-search .am-lab{grid-column:1/-1;width:auto;display:block;background:none;box-shadow:none;font-size:16px;font-weight:600;color:#c7d6f5;border-radius:0}${V}.am-search .box{min-height:46px;border-color:#2f5bb8;background:#050b1d}${V}.am-search .box span{display:none}${V}.am-search input{font-size:17px;font-weight:700}${V}.am-search .btn{font-size:16px;min-width:100px}
+${V}#am-detail{display:grid;grid-template-columns:minmax(0,2.2fr) minmax(300px,1fr);gap:18px;align-items:start}${V}#am-detail[style*="none"]{display:none}
+${V}.ui-kiri{display:flex;flex-direction:column;gap:18px;min-width:0}${V}.am-head{border:0;padding:0;background:none}${V}.am-head .nm{font-size:24px;color:#67e8f9}${V}.am-bal{font-size:16px;border:1px solid #1f7a5a;background:#062019;color:#fff}${V}.am-bal b{font-size:18px}
+${V}.cs-bar{gap:10px;margin-top:14px}${V}.cs-bar button{flex:0 1 auto;min-width:0;min-height:44px;padding:0 16px;background:#0b1736!important;border:1px solid #2f5bb8;font-size:16px}
+${V}.am-cap{margin:0 0 8px;font-size:17px}${V}.am-box{border:0;border-radius:0;margin:0!important;overflow-x:auto}${V}.am-box th{background:none;padding:8px}${V}.am-form{margin:0;padding:18px 20px;background:#08112a;border-color:#16306b}
+${V}.am-form .am-modes{margin-bottom:14px}${V}.am-form .am-f{flex:1 1 100%}${V}.am-f label{font-size:15px;color:#c7d6f5}${V}.am-chips button{min-height:38px;font-size:15px}${V}.am-go{width:100%;min-height:46px}
+${V}.am-act button{min-height:36px;padding:0 12px;font-size:15px;border-color:#2f5bb8;background:#0b1736}
+${V}.am-search input:focus-visible{outline:0}${V}.am-search .box:focus-within{outline:2px solid #67e8f9;outline-offset:2px}
+${V}select{border:1px solid #2f5bb8;max-width:100%}${V}[data-view="wdmanual"] select{width:auto!important;font-size:16px!important;background:#050b1d!important;border-color:#2f5bb8!important}${V}[data-view="wdmanual"] label,${V}[data-view="wdmanual"] .pnl span{font-size:15px!important}
+/* Settlement & Selisih */
+${V}.sb-wrap,${V}.st-grid{grid-template-columns:repeat(auto-fit,minmax(190px,1fr))!important;gap:16px;margin:0}
+${V}.st-c,${V}.st-c.tot{border:0;border-radius:0;background:none;padding:0}${V}.st-c h4{font-size:16px;font-weight:600;color:#c7d6f5;margin:0}${V}.st-c small{font-size:14px;color:#a9bfe8}
+${V}.sb-wrap .ln{flex-direction:row-reverse;justify-content:flex-end;align-items:center;margin-top:2px;gap:4px}${V}.sb-wrap .ln b,${V}.st-c.tot .ln b{font-size:25px!important;color:#fff}${V}.st-c .ln .sb-cp{width:34px;height:34px;border:0;background:none;font-size:17px;color:#fff}
+${V}#view-x{display:none}${V}[data-view="selisih"] .st-c{padding:14px 18px;border:1px solid #16306b;border-radius:14px;background:#050b1d}${V}[data-view="selisih"] .st-c h4{color:#fff;font-weight:700}${V}[data-view="selisih"] .st-c .ln{font-size:15px;color:#c7d6f5}${V}[data-view="selisih"] .st-c .ln b{font-size:18px;color:#fff}
+${V}.sl-tb td,${V}.sl-tb th{font-size:16px;padding:9px 8px;border-bottom:1px solid #132a5c}${V}.sl-tb td.m{font-family:inherit}${V}.sl-tb .k{font-size:15px}${V}.sl-ok{font-size:17px;padding:18px 20px;border-color:#1f7a5a;background:#062019}
+/* Statistik */
+${V}.ui-bar{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:10px;height:210px;align-items:end;border-bottom:1px solid #2f5bb8}${V}.ui-bar>div{height:100%;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:4px;color:#fff;font-weight:700}${V}.ui-bar i{width:24px;border-radius:4px 4px 0 0}${V}.ui-tg{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:10px;margin-top:6px;text-align:center;font-size:15px;color:#c7d6f5}
+#wdm-fab{border-color:#0891b2!important;background:#08112a!important}#wdm-toast{border-color:#0891b2!important;background:#08112a!important;font-size:15px!important}
+@media (max-width:1100px){${V}#am-detail{grid-template-columns:minmax(0,1fr)}}
+@media (max-width:760px){#wdm-root.v4{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}${V}.side{display:flex;flex-direction:row;overflow:auto;padding:8px}${V}.ui-g,${V}.brand{display:none}${V}.nav{flex-shrink:0}${V}.ui-f{flex-direction:row;margin:0;padding:0}${V}.main{padding:16px}}
 `;
 }
-const uiRp = L => 'Rp '+(formatRibuan(L.reduce((s,r)=>s+(r.nominal||0),0))||'0');
+
+// ---------- Beranda: baris WD ----------
 // Kenapa baris ini nggak bisa di-confirm ('' = bisa). Syaratnya ngikutin prosesManual().
 function uiTahan(r){
   if(r.refund) return 'REFUND, nggak boleh di-confirm';
@@ -10094,11 +10134,37 @@ function uiTahan(r){
   if(!viaConfirm(r)) return 'nggak ada tombol Confirm di BO';
   return '';
 }
-function uiTombol(r){
-  let t; try{ t=uiTahan(r); }catch(e){ t='gagal dicek'; }
-  const k=esc(r.key);
-  return `<td><div class="ui-a"><button type="button" class="ok1" data-aksi1="confirm" data-key="${k}" ${t?'disabled':''} title="${esc(t||'Confirm WD ini')}">Confirm</button>`
-    + `<button type="button" class="no1" data-aksi1="reject" data-key="${k}" ${r.bo==='kuning'?'disabled title="lagi diproses Payment Gateway"':'title="Reject WD ini"'}>Reject</button></div></td>`;
+// [teks, warna, yang disalin ('' | 'wb' | 'cwd')]
+function uiStatus(r){
+  const p=rencana(r), wb=wbStatus(r);
+  if(udahDitolak(r.key)) return ['Sudah di-reject','min',''];
+  if(r.refund) return [p.a==='reject'?'Refund, akan di-reject':'Refund','min',''];
+  if(r.dbl) return ['Double confirm','kun',''];
+  if(diSheetManual(r)) return ['Masuk WD manual','bir',''];
+  if(r.bo==='kuning') return ['Diproses PG','bir',''];
+  if(p.a==='reject') return [scriptActive?'Akan di-reject':'Bank diblokir','min',''];
+  if(wb && wb.st==='ok' && wbLanggar(wb.state)) return ['Ditahan, WB100%','kun','wb'];
+  if(wb && wb.st==='ok' && wb.state==='belumMain') return ['Cancel promo WB100%','kun','wb'];
+  if(wb && wb.st==='load') return ['Sedang cek WB100%','',''];
+  if(wb && (wb.st==='err' || wb.state==='unknown')) return ['Cek WB100% manual','kun',''];
+  if((r.nominal||0)>=BATAS_BIRU) return ['Tunggu confirm','kun','cwd'];
+  if(p.a==='confirm') return scriptActive ? ['Diproses otomatis','plus',''] : ['Belum diproses','min',''];
+  return ['Tunggu confirm','kun',''];
+}
+function uiCp(v,l){ return `<button type="button" class="ui-cp" data-cp="${esc(v)}" title="${esc(l)}" aria-label="${esc(l)}">${uiIkonSalin()}</button>`; }
+function uiBaris(r){
+  const k=esc(r.key), pil=PILIH.has(r.key); let s=['Cek di BO','kun',''], t='gagal dicek', why='';
+  try{ s=uiStatus(r); t=uiTahan(r); why=rencana(r).why||''; }catch(e){ console.error('[WD Manager] status baris', e); }
+  const nama = ANCHORS.has(r.key) ? `<a class="ulink" href="#" data-key="${k}" title="Buka member details (tab baru)">${esc(r.user||'-')}</a>` : `<b>${esc(r.user||'-')}</b>`;
+  const tanda=[r.first?'Member baru':'', /SPORT/.test(badgeSport(r))?'Main sport':'', r.qh?'qrishoki: '+r.qh:''].filter(Boolean).join(' · ');
+  return `<tr class="${pil?'sel':''}" data-key="${k}">
+    <td><input type="checkbox" class="pick" data-key="${k}" aria-label="Pilih ${esc(r.user||'')}" ${pil?'checked':''}></td>
+    <td>${esc(String(jamSaja(r.waktu)).slice(0,5))}</td>
+    <td>${nama} ${r.user?uiCp(r.user,'Salin username'):''}${tanda?`<div class="s2">${esc(tanda)}</div>`:''}</td>
+    <td class="rk" title="${esc(r.rekNama||'')}">${esc(r.rek||'-')} / ${esc(r.gw||r.metodeTxt.slice(0,20)||'-')} ${r.rek?uiCp(r.rek,'Salin nomor rekening'):''}</td>
+    <td class="nm">${r.nominal==null?'-':formatRibuan(r.nominal)}</td>
+    <td title="${esc(why)}"><span class="${s[1]}">${esc(s[0])}</span>${s[2]?` <button type="button" class="ui-cp" data-sts="${s[2]}" data-key="${k}" title="${s[2]==='wb'?'Salin CUT SALDO':'Salin CEK WD'}" aria-label="${s[2]==='wb'?'Salin CUT SALDO':'Salin CEK WD'}">${uiIkonSalin()}</button>`:''}</td>
+    <td><div class="ui-a"><button type="button" class="ok1" data-aksi1="confirm" data-key="${k}" ${t?'disabled':''} title="${esc(t||'Confirm WD ini')}">Confirm</button><button type="button" class="no1" data-aksi1="reject" data-key="${k}" ${r.bo==='kuning'?'disabled':''} title="${r.bo==='kuning'?'lagi diproses Payment Gateway':'Reject WD ini'}">Reject</button></div></td></tr>`;
 }
 // Tombol per baris = centang 1 WD itu + prosesManual() yang sama (popup konfirmasi tetap muncul). Centangan lain dibalikin.
 async function uiAksiBaris(aksi, key){
@@ -10109,53 +10175,94 @@ async function uiAksiBaris(aksi, key){
   try{ await prosesManual(aksi); }
   finally{ PILIH.clear(); lain.forEach(k=>PILIH.add(k)); rapikanPilih(); renderPending(); }
 }
-// Error di tampilan nggak boleh ngeganggu proses WD
-function uiRender(){
-  if(!UI_BARU || !uiSiap || appStop) return;
-  try{ uiIsi(); }catch(e){ console.error('[WD Manager] tampilan', e); }
+function uiSalinStatus(jenis, key){
+  const r=ROWS.find(x=>x.key===key); if(!r) return;
+  const w=jenis==='wb' ? WB_LIST.find(x=>x.user===r.user) : null, t=jenis==='wb' ? (w && w.teks) : cwdSatu(r);
+  if(!t){ toast('Format CUT SALDO belum siap, tunggu saldo selesai dicek'); return; }
+  salin(t); toast((jenis==='wb'?(w.cancel?'CANCEL PROMO ':'CUT SALDO '):'CEK WD ')+(r.user||'')+' disalin');
 }
+
+// ---------- isi layar ----------
+function uiAman(f){ if(!UI_BARU || !uiSiap || appStop) return; try{ f(); }catch(e){ console.error('[WD Manager] tampilan', e); } }
+function uiRender(){ uiAman(uiIsi); }
 function uiIsi(){
-  const box=root.querySelector('.ui-st');
+  const Q=q=>root.querySelector(q), box=Q('.ui-st');
   box.classList.toggle('off', !scriptActive);
-  const habis=/sesi/i.test(uiPesan), nyala=[cfg.autoConfirm?'auto confirm':'', cfg.autoReject?'auto reject':''].filter(Boolean);
-  box.querySelector('.t').textContent = scriptActive ? 'JALAN' : habis ? 'SESI HABIS' : 'BERHENTI';
+  const nyala=[cfg.autoConfirm?'auto confirm':'', cfg.autoReject?'auto reject':''].filter(Boolean);
+  box.querySelector('.t').textContent = scriptActive ? 'JALAN' : /sesi/i.test(uiPesan) ? 'SESI HABIS' : 'BERHENTI';
   box.querySelector('.x').textContent = !scriptActive ? (uiPesan || 'WD tidak diproses otomatis sampai kamu jalankan lagi.')
     : cfg.refundOn && bridgeErr ? 'Refund gagal dicek, confirm ditahan dulu.'
-    : nyala.length ? (nyala.join(' dan ')+' aktif.').replace(/^a/,'A') : 'Auto confirm dan auto reject lagi dimatikan.';
+    : nyala.length ? (nyala.join(' dan ')+' aktif. Scan tiap '+cfg.interval+' detik.').replace(/^a/,'A') : 'Auto confirm dan auto reject lagi dimatikan.';
   box.querySelector('.btn').textContent = scriptActive ? 'Berhentikan' : 'Jalankan';
   const t=STAT[tglKey()]||{c:0,r:0}, n=box.querySelectorAll('.n b');
   n[0].textContent=t.c; n[1].textContent=t.r; n[2].textContent=lastScan?jam(lastScan):'-';
+  Q('.ui-p .j').textContent=ROWS.length+' transaksi, Rp '+(formatRibuan(ROWS.reduce((a,r)=>a+(r.nominal||0),0))||'0');
+  const np=ROWS.filter(r=>PILIH.has(r.key)).length;
+  $('#w-sel-c').textContent='Confirm terpilih ('+np+')'; $('#w-sel-r').textContent='Reject terpilih ('+np+')';
+  Q('.brand span').textContent=(cwdWeb()||location.host)+' · v'+VERSI;
 
-  const besar=ROWS.filter(r=>(r.nominal||0)>=BATAS_BIRU && !r.refund && !r.dbl && r.bo!=='kuning'), bisa=kandidatBesar();
-  const wb=WB_LIST, dbl=ROWS.filter(r=>r.dbl && !r.refund), rf=ROWS.filter(r=>r.refund);
-  const K=[['WD 2 juta ke atas', besar, besar.length ? bisa.length+' bisa di-confirm' : 'Tidak ada', [['cek','Cek',!besar.length],['besar','Confirm',!bisa.length,'ok1']]],
-    ['INVALID WB100%', wb, wb.length ? 'Ditahan, saldo perlu dicek' : 'Tidak ada', [['wb','Salin CUT SALDO',!wb.some(x=>x.teks)]]],
-    ['Double confirm', dbl, dbl.length ? 'Tidak ada di daftar refund' : 'Tidak ada', [['dbl','Cek refund',!dbl.length]]],
-    ['Refund', rf, rf.length ? 'Perlu di-reject' : 'Tidak ada', [['rf','Reject refund',!rf.length,'no1']]]];
-  root.querySelector('.ui-k').innerHTML=K.map(([j,L,s,B])=>`<div class="ui-c${L.length?' ada':''}"><div class="a"><i>${L.length}</i>${j}</div><div class="v">${uiRp(L)}</div><div class="s">${esc(s)}</div><div class="b">`
-    + B.map(([a,x,off,c])=>`<button type="button" class="btn ${c||'ghost'}" data-ui="${a}" ${off?'disabled':''}>${x}</button>`).join('')+'</div></div>').join('');
-  root.querySelector('.ui-n').textContent=K.reduce((s,x)=>s+x[1].length,0)+' transaksi';
-
-  const tanda=x=>`<span class="${x<0?'min':'plus'}">${fmtWL(x)}</span>`;
-  root.querySelector('.ui-wl').innerHTML = besar.length ? besar.map(r=>{
-    const d=WL.get(playerIdDari(r.key));
+  const besar=ROWS.filter(r=>(r.nominal||0)>=BATAS_BIRU), tanda=x=>`<span class="${x<0?'min':'plus'}">${fmtWL(x)}</span>`;
+  Q('[data-ui="semua"]').disabled=!besar.length;
+  Q('.ui-wl').innerHTML = besar.length ? besar.map(r=>{
+    const d=WL.get(playerIdDari(r.key)), T=(d && d.toTipe)||{};
     const isi = !d || d.st==='load' ? '<div class="hint">Lagi dicek…</div>' : d.st==='err' ? `<div class="hint min">Gagal dicek: ${esc(d.pesan||'')}</div>`
-      : `<table><thead><tr><th>Jenis</th><th>Win/Lose</th></tr></thead><tbody>${Object.entries(d.tipe||{}).map(([k,v])=>`<tr><td>${esc(k)}</td><td>${tanda(v)}</td></tr>`).join('')||'<tr><td colspan="2" class="empty">Belum ada taruhan</td></tr>'}</tbody>`
-        + `<tfoot><tr><td>Total</td><td>${tanda(d.total||0)}</td></tr><tr><td>Turnover</td><td>${formatRibuan(Math.round(d.to||0))||'0'}</td></tr></tfoot></table>`;
-    return `<div><div class="hd"><b>${esc(r.user||'-')}</b><span>Rp ${formatRibuan(r.nominal||0)}</span><span class="grow"></span><button type="button" class="btn sm ghost" data-ui="cwd" data-key="${esc(r.key)}">Salin</button></div>${isi}</div>`;
-  }).join('') : '<div class="empty">Tidak ada WD 2 juta ke atas</div>';
+      : `<table><thead><tr><th>Jenis</th><th class="r">Turnover</th><th class="r">Win/Lose</th></tr></thead><tbody>${Object.entries(d.tipe||{}).map(([k,v])=>`<tr><td>${esc(k)}</td><td class="r">${formatRibuan(Math.round(T[k]||0))||'0'}</td><td class="r">${tanda(v)}</td></tr>`).join('')||'<tr><td colspan="3" class="empty">Belum ada taruhan</td></tr>'}</tbody>`
+        + `<tfoot><tr><td>Total</td><td class="r">${formatRibuan(Math.round(d.to||0))||'0'}</td><td class="r">${tanda(d.total||0)}</td></tr></tfoot></table>`;
+    return `<div class="pnl"><div class="hd"><b>${esc(r.user||'-')}</b><span>WD ${formatRibuan(r.nominal||0)}</span><button type="button" class="btn ghost" data-ui="cwd" data-key="${esc(r.key)}">Salin</button></div>${isi}</div>`;
+  }).join('') : '<div class="pnl empty">Tidak ada WD 2 juta ke atas</div>';
 }
+function uiBank(){
+  const el=root.querySelector('.ui-bank'); if(!el) return;
+  el.innerHTML=ALL_OPTS.map(o=>`<div class="ui-b"><span>${esc(o.k)}</span><div class="ui-sg" role="group" aria-label="${esc(o.k)}">`
+    + [['confirm','Confirm','c'],['reject','Reject','j'],['biarin','Biarin','p']].map(([m,x,c])=>`<button type="button" class="${c}${cfg.mode[o.k]===m?' on':''}" aria-pressed="${cfg.mode[o.k]===m}" data-bank="${esc(o.k)}" data-ke="${m}">${x}</button>`).join('')+'</div></div>').join('');
+}
+function uiGantiBank(k, ke){
+  if(cfg.mode[k]===ke) return;
+  cfg.mode[k]=ke; saveCfg(); renderGw(); renderPending();
+  log('info', ke==='reject' ? `Gateway ${k} diblokir → Auto Reject (double confirm tetap cek refund)` : ke==='biarin' ? `Gateway ${k} di-BIARIN → dibiarkan pending (nggak di-confirm / di-reject, refund tetap di-reject)` : `Gateway ${k} normal → Auto Confirm`);
+}
+function uiRiwayat(){
+  const c=x=>x.tipe==='rej'||/^Reject/.test(x.teks)?2:/^Confirm/.test(x.teks)&&x.tipe==='ok'?1:x.tipe==='err'?3:0, q=uiCari.toLowerCase();
+  const L=LOGS.filter(x=>(!uiFilter||c(x)===uiFilter) && (!q||(x.teks+' '+(x.sub||'')).toLowerCase().includes(q)));
+  $('#w-log-full').innerHTML = L.length ? '<table><thead><tr><th style="width:110px">Jam</th><th>Kejadian</th><th>Keterangan</th></tr></thead><tbody>'+L.map(x=>`<tr><td title="${esc(tglKey(new Date(x.t)))}">${jam(new Date(x.t))}</td><td><span class="${['','plus','min','kun'][c(x)]}">${esc(x.teks)}</span></td><td>${esc(x.sub||'')}</td></tr>`).join('')+'</tbody></table>' : '<div class="empty">Tidak ada riwayat yang cocok.</div>';
+  root.querySelectorAll('[data-rf]').forEach(b=>b.classList.toggle('on', +b.dataset.rf===uiFilter));
+}
+function uiStatistik(){
+  const el=root.querySelector('.ui-sta'); if(!el) return;
+  const H=[...Array(7)].map((_,i)=>{ const d=new Date(); d.setDate(d.getDate()-6+i); const s=STAT[tglKey(d)]||{c:0,r:0}; return {l:d.getDate()+' '+SL_BLN[d.getMonth()], c:s.c, r:s.r}; });
+  const C=H.reduce((a,x)=>a+x.c,0), R=H.reduce((a,x)=>a+x.r,0), n=x=>formatRibuan(x)||'0';
+  const bar=(k,w,j)=>{ const m=Math.max(1,...H.map(x=>x[k])); return `<div class="pnl"><h2>${j} per hari</h2><div class="ui-bar" role="img" aria-label="${j} per hari: ${H.map(x=>x.l+' '+x[k]).join(', ')}" style="margin-top:14px">`+H.map(x=>`<div title="${x.l}: ${x[k]} ${j}">${x[k]}<i style="height:${Math.round(x[k]/m*170)}px;background:${w}"></i></div>`).join('')+`</div><div class="ui-tg" aria-hidden="true">${H.map(x=>`<span>${x.l}</span>`).join('')}</div></div>`; };
+  el.innerHTML=`<div class="pnl"><div class="sb-wrap" style="display:grid">`+[['Total 7 hari',n(C+R)],['Confirm',n(C)],['Reject',n(R)],['Persentase reject',(C+R?(R/(C+R)*100).toFixed(1).replace('.',','):'0')+'%']].map(([a,b])=>`<div class="st-c"><h4>${a}</h4><div class="ln"><b>${b}</b></div></div>`).join('')+`</div></div><div class="ui-2">${bar('c','#1fa874','Confirm')}${bar('r','#e05656','Reject')}</div>`;
+}
+// Settlement per sesi: tabel, bukan kartu. Tombol Excel tetap lewat data-stdl yang sama.
+function uiSesi(){
+  const r=stHasil, g=$('#st-grid'), f=x=>x?[formatRibuan(x.n)||'0', stRp(x.k), stRp(x.k-x.b), stRp(x.b)]:['-','-','-','-'];
+  const xl=(x,s)=>x && x.n ? `<button type="button" class="btn sm ghost" data-stdl="${s}">Excel</button>` : '';
+  const bar=(a,b,x,s)=>`<tr><td><b>${a}</b></td><td>${b}</td>${f(x).map(v=>`<td class="r">${v}</td>`).join('')}<td class="r">${xl(x,s)}</td></tr>`;
+  g.innerHTML='<table><thead><tr><th>Sesi</th><th>Jam bayar</th><th class="r">Transaksi</th><th class="r">Kotor</th><th class="r">Fee</th><th class="r">Bersih</th><th></th></tr></thead><tbody>'
+    + ST_SESI.map(([s,,,j])=>bar('Sesi '+s.slice(1), esc(j)+(r && r.sesi[s].ket?`<div class="hint" style="margin:0">${esc(r.sesi[s].ket)}</div>`:''), r && r.sesi[s], s)).join('')+'</tbody><tfoot>'+bar('Total','',r && r.tot,'all')+'</tfoot></table>';
+}
+
+// ---------- pasang ----------
+// Emoji / simbol di depan tulisan tombol & judul dibuang, juga yang digambar ulang belakangan
+const UI_EMO=/^(?:[\p{Extended_Pictographic}\uFE0F\u200D⧉⬇⬆⟳↗✓✕◷⚖▶↻🔍]\s*)+(?=\S)/u;
+function uiBersih(el){
+  const w=document.createTreeWalker(el, NodeFilter.SHOW_TEXT); let n;
+  while((n=w.nextNode())){ const p=n.parentElement; if(!p || !p.closest('button,h3,h4,summary,.am-pgrp-h,.am-bal,.am-lab,.am-cap,.bd')) continue; const t=n.nodeValue.trimStart(), b=t.replace(UI_EMO,''); if(b!==t) n.nodeValue=b; }
+}
+var uiObs=null;
 function uiPasang(){
-  const V=v=>root.querySelector(`.view[data-view="${v}"]`), el=(h)=>{ const d=document.createElement('div'); d.innerHTML=h.trim(); return d.firstElementChild; };
+  const V=v=>root.querySelector(`.view[data-view="${v}"]`), el=h=>{ const d=document.createElement('div'); d.innerHTML=h.trim(); return d.firstElementChild; };
   root.classList.add('v4');
-  if(!document.getElementById('wdm-font')){ const l=document.createElement('link'); l.id='wdm-font'; l.rel='stylesheet'; l.href='https://fonts.googleapis.com/css2?family=Orbitron:wght@700;800&display=swap'; document.head.appendChild(l); }
+  if(!document.getElementById('wdm-font')){ const l=document.createElement('link'); l.id='wdm-font'; l.rel='stylesheet'; l.href='https://fonts.googleapis.com/css2?family=Orbitron:wght@700;800&family=Rajdhani:wght@500;600;700&display=swap'; document.head.appendChild(l); }
 
   // ----- menu kiri
   const side=root.querySelector('.side'), foot=side.querySelector('.foot'), svg=p=>`<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${p}</svg>`;
-  const I={dashboard:'<path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/>', wdmanual:'<path d="M4 7h16v10H4z"/><circle cx="12" cy="12" r="2.5"/>', cek:'<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4M8.5 11l1.8 1.800 3.500-3.500"/>',
+  const I={dashboard:'<path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/>', wdmanual:'<path d="M4 7h16v10H4z"/><circle cx="12" cy="12" r="2.5"/>', cek:'<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4M8.500 11l1.800 1.800 3.500-3.500"/>',
     account:'<circle cx="12" cy="8" r="3.5"/><path d="M5 20c.8-4 3.500-6 7-6s6.200 2 7 6"/>', settle:'<path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6"/>', selisih:'<path d="M12 4v16M7 20h10M5 7h14M5 7l-2.500 6h5zM19 7l-2.500 6h5z"/>',
     log:'<circle cx="12" cy="12" r="8"/><path d="M12 7.500V12l3 2"/>', stats:'<path d="M5 20V11M12 20V4M19 20v-6"/>', settings:'<circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.600 5.600l2.100 2.100M16.300 16.300l2.100 2.100M18.400 5.600l-2.100 2.100M7.700 16.300l-2.100 2.100"/>',
     help:'<circle cx="12" cy="12" r="8"/><path d="M9.800 9.500a2.300 2.300 0 1 1 3.200 2.200c-.7.300-1 .8-1 1.600M12 16.300v.1"/>'};
+  side.querySelector('.brand').innerHTML='<b>WD MANAGER</b><span></span>';
   const cek=el('<div class="nav" data-v="cek"></div>'); cek.addEventListener('click',()=>bukaView('cek'));
   const nav={cek}; side.querySelectorAll('.nav').forEach(n=>{ nav[n.dataset.v]=n; });
   [['Transaksi',['dashboard','wdmanual','cek']],['Member',['account']],['Laporan',['settle','selisih','log','stats']],['Lainnya',['settings','help']]].forEach(([g,L])=>{
@@ -10164,46 +10271,98 @@ function uiPasang(){
       n.tabIndex=0; n.setAttribute('role','button'); n.addEventListener('keydown',e=>{ if(e.key==='Enter'||e.key===' '){ e.preventDefault(); n.click(); } }); side.insertBefore(n, foot); });
   });
   ['pending','reasons','adjust'].forEach(v=>nav[v].classList.add('ui-x'));   // digabung / disembunyiin (Adjust masih ada di tampilan lama)
-
-  // ----- atas
-  const lama=el('<button type="button" class="pill" title="Balik ke tampilan lama (halaman dimuat ulang)">Tampilan lama</button>');
-  root.querySelector('.top').insertBefore(lama, $('#w-min'));
-  lama.addEventListener('click', ()=>uiGanti('lama'));
+  const kaki=el('<div class="ui-f"></div>'), lama=el('<button type="button" class="pill" title="Balik ke tampilan lama (halaman dimuat ulang)">Tampilan lama</button>'), tutup=el('<button type="button" class="pill" title="Dashboard disembunyikan, script tetap jalan">Sembunyikan</button>');
+  lama.addEventListener('click', ()=>uiGanti('lama')); tutup.addEventListener('click', ()=>$('#w-min').click());
+  kaki.append($('#w-reinst'), $('#w-upd'), lama, tutup); side.appendChild(kaki);
+  $('#w-next').parentElement.classList.add('ui-sembunyi'); $('#w-min').classList.add('ui-sembunyi'); $('#w-close').classList.add('ui-sembunyi');
 
   // ----- Beranda
-  const D=V('dashboard'), cards=D.querySelector('.cards'), atur=D.querySelector('.grid2'), log=$('#w-log').closest('.pnl'), S=V('settings');
-  const st=el('<div class="ui-st off" aria-live="polite"><div class="k"><span class="d"></span><div><div class="t"></div><div class="x"></div></div></div><div class="n"><small>Confirm hari ini</small><b></b></div><div class="n"><small>Reject hari ini</small><b></b></div><div class="n"><small>Scan terakhir</small><b></b></div><button type="button" class="btn"></button></div>');
+  const D=V('dashboard'), S=V('settings'), log=$('#w-log').closest('.pnl'), P=$('#w-pend-pnl'), refund=$('#w-refund-pnl');
+  const st=el('<div class="ui-st off" aria-live="polite"><div class="k"><span class="d"></span><div><div class="t ui-o"></div><div class="x"></div></div></div><div class="n"><small>Confirm hari ini</small><b></b></div><div class="n"><small>Reject hari ini</small><b></b></div><div class="n"><small>Scan terakhir</small><b></b></div><button type="button" class="btn"></button></div>');
   st.querySelector('.btn').addEventListener('click', ()=>$('#w-run').click());
-  D.prepend(st, el('<h2 class="ui-h">Perlu dicek <span class="ui-n"></span></h2>'), el('<div class="ui-k"></div>'));
-  D.insertBefore($('#w-pend-pnl'), log);
-  $('#w-pend-pnl').style.marginBottom='12px';
-  $('#w-pend-pnl').querySelector('thead tr').insertAdjacentHTML('beforeend','<th>Aksi</th>');
-  log.querySelector('h3').textContent='Aktivitas terakhir';
-  D.querySelector('.ui-k').addEventListener('click', e=>{ const b=e.target.closest('[data-ui]'); if(!b || b.disabled) return;
-    ({cek:()=>bukaView('cek'), besar:()=>$('#w-big-c').click(), wb:()=>$('#w-wb-all').click(), dbl:()=>$('#w-ref').click(), rf:()=>$('#w-rf-now').click()})[b.dataset.ui](); });
+  const bar=el('<div class="ui-p"><h2>WD pending</h2><span class="j"></span></div>'), al=$('#w-mremark'), sc=$('#w-sel-c'), sr=$('#w-sel-r'), rf=$('#w-ref');
+  al.setAttribute('aria-label','Alasan reject'); sc.className='btn ghost'; sr.className='btn red'; rf.setAttribute('aria-label','Refresh tabel');
+  bar.append(rf, al, sc, sr);
+  [P.querySelector('.ph'), P.querySelector('.legend'), P.querySelector('.selbar'), P.querySelector(':scope>.hint')].forEach(x=>x.classList.add('ui-sembunyi'));
+  P.prepend(bar);
+  const tr=P.querySelector('thead tr'), th0=tr.firstElementChild; tr.textContent=''; tr.appendChild(th0);
+  tr.insertAdjacentHTML('beforeend','<th>Jam</th><th>Member</th><th>Rekening / metode</th><th class="r" style="padding-right:22px">Nominal</th><th>Status</th><th style="width:220px">Aksi</th>');
+  P.querySelector('table').style.minWidth='880px';
+  log.querySelector('.ph').innerHTML='<h3>Aktivitas terakhir</h3>'; $('#w-log').after(el('<a class="ulink" href="#" style="display:inline-flex;align-items:center;min-height:40px;text-decoration:underline">Lihat semua riwayat</a>'));
+  log.querySelector('a.ulink').addEventListener('click', e=>{ e.preventDefault(); bukaView('log'); });
+  const cards=D.querySelector('.cards'), atur=D.querySelector('.grid2');
+  D.prepend(st, P, log);
 
   // ----- Cek WD
-  const C=el('<section class="view" data-view="cek"><div class="pnl"><div class="ph"><div><h3>WD 2 juta ke atas</h3><small>Taruhan kemarin sampai hari ini (WIB)</small></div><span class="grow"></span><button type="button" class="btn sm" data-ui="ulang">Cek ulang</button></div><div class="ui-wl"></div></div></section>');
+  const C=el('<section class="view" data-view="cek"><div class="ui-p" style="margin:0!important"><div style="margin-right:auto"><h2>WD 2 juta ke atas</h2><span class="j">Taruhan kemarin sampai hari ini</span></div><button type="button" class="btn ghost" data-ui="semua">Salin semua</button><button type="button" class="btn" data-ui="ulang">Cek ulang</button></div><div class="ui-wl"></div><div class="ui-2"></div></section>');
   D.after(C);
-  [...V('pending').querySelectorAll('.pnl')].forEach(p=>C.appendChild(p));
-  C.addEventListener('click', e=>{ const b=e.target.closest('[data-ui]'); if(!b) return;
-    if(b.dataset.ui==='cwd'){ const r=ROWS.find(x=>x.key===b.dataset.key); if(r){ salin(cwdSatu(r)); toast('CEK WD '+(r.user||'')+' disalin'); } return; }
-    if(b.dataset.ui==='ulang'){ ROWS.filter(r=>(r.nominal||0)>=BATAS_BIRU).forEach(r=>WL.delete(playerIdDari(r.key))); renderPending(); cekWL(); } });
+  const [pWb,pRisk,pCwd]=['#w-wb-body','#w-risk-body','#w-cwd-body'].map(x=>$(x).closest('.pnl'));
+  [pRisk,pWb].forEach(p=>{ p.style.margin='0'; C.querySelector('.ui-2').appendChild(p); p.querySelectorAll('th[style]').forEach(t=>{ t.style.width='130px'; }); });
+  pCwd.classList.add('ui-sembunyi'); C.appendChild(pCwd);
+  pRisk.querySelector('h3').firstChild.nodeValue='Risky level sport '; pWb.querySelector('h3').firstChild.nodeValue='INVALID WB100% ';
+  C.addEventListener('click', e=>{ const b=e.target.closest('[data-ui]'); if(!b || b.disabled) return; const a=b.dataset.ui;
+    if(a==='cwd') uiSalinStatus('cwd', b.dataset.key);
+    if(a==='semua') $('#w-cwd-all').click();
+    if(a==='ulang'){ ROWS.forEach(r=>WL.delete(playerIdDari(r.key))); renderPending(); cekWL(); } });
 
-  // ----- Pengaturan: saklar, gateway, refund, alasan reject
-  $('#w-card-pend-box').style.display='none'; $('#w-tot').closest('.card').style.display='none';
-  S.prepend(cards, atur, $('#w-refund-pnl'));
-  [...V('reasons').children].forEach(x=>{ x.style.marginTop='12px'; S.appendChild(x); });
-  const jud=[['.pnl.g h3','Auto confirm'],['.pnl.g .ph small','Bank dan batas nominal yang di-confirm otomatis'],['.pnl.r h3','Auto reject'],['.pnl.r .ph small','Bank yang lagi gangguan di-reject otomatis'],['.pnl.a h3','Biarin'],['#w-save-c','Simpan auto confirm'],['#w-save-r','Simpan auto reject']];
-  jud.forEach(([q,x])=>{ const e=atur.querySelector(q); if(e) e.textContent=x; });
-  // penjelasan panjang dilipat
-  S.querySelectorAll('.hint').forEach(h=>{ if(h.textContent.trim().length<150 || h.closest('#w-qs-box') || h.querySelector('[id]')) return; const d=el('<details class="ui-d"><summary>Penjelasan</summary></details>'); h.before(d); d.appendChild(h); });
+  // ----- Pengaturan
+  const baris=(sw,n,d)=>{ const x=el(`<div class="ui-r"><div><b>${n}</b><small>${d}</small></div></div>`); x.appendChild($(sw).closest('.sw')); return x; };
+  const asli=[...S.children], kiri=el('<div></div>'), kanan=el('<div></div>'), set=el('<div class="ui-set"></div>'); set.append(kiri,kanan); S.prepend(set);   // dipasang dulu: $() cuma nyari di dalam dashboard
+  kiri.appendChild(el('<div class="pnl"><h2>Bank dan e-wallet</h2><div class="hint" style="margin:4px 0 10px">Pilih satu aksi untuk tiap metode. <span class="ui-src"></span></div><div class="ui-bank"></div></div>'));
+  kiri.querySelector('.ui-src').appendChild($('#w-gw-src'));
+  kiri.querySelector('.ui-bank').addEventListener('click', e=>{ const b=e.target.closest('[data-bank]'); if(b) uiGantiBank(b.dataset.bank, b.dataset.ke); });
+  const pb=el('<div class="pnl"><h2>Batas confirm otomatis</h2><div class="ui-m"><div><span class="ui-l">Paling kecil</span></div><div><span class="ui-l">Paling besar</span></div></div><span class="ui-l">Cara confirm</span></div>'); kanan.appendChild(pb);
+  pb.querySelectorAll('.ui-m>div')[0].appendChild($('#w-min-in').closest('.inp')); pb.querySelectorAll('.ui-m>div')[1].appendChild($('#w-max-in').closest('.inp'));
+  $('#w-min-in').setAttribute('aria-label','Batas paling kecil'); $('#w-max-in').setAttribute('aria-label','Batas paling besar');
+  pb.append($('#w-cmode'), el('<div class="hint">Di luar batas ini, WD tetap pending sampai kamu cek.</div>'), $('#w-save-c'), $('#w-msg-c')); $('#w-save-c').textContent='Simpan batas';
+  const pa=el('<div class="pnl"><h2 style="margin-bottom:8px">Aturan otomatis</h2></div>');
+  pa.append(baris('#w-tg-c','Auto confirm','WD yang lolos aturan langsung di-confirm.'), baris('#w-tg-r','Auto reject','WD dari bank yang dipilih Reject langsung di-reject.'),
+    baris('#w-newm','Proses member baru','WD pertama ikut diproses otomatis.'), baris('#w-wbon','Cek INVALID WB100%','WD yang melanggar ditahan.'),
+    baris('#w-rf-on','Cek refund','Cocokkan WD dengan daftar refund qrishoki.'), baris('#w-rf-auto','Reject refund','WD yang refund di qrishoki di-reject.'),
+    baris('#w-qg-on','Reject gagal PG','WD yang tidak masuk qrishoki di-reject.'), baris('#w-sus-auto','Auto suspend','Rejected di BO tapi masih pending di qrishoki: akun dikunci.'));
+  const pr=el('<div class="pnl"><h2>Alasan reject</h2></div>'); kanan.append(pa, pr);
+  [['Bank yang di-reject','#w-remark'],['Refund','#w-rfremark'],['Gagal PG','#w-qg-rm']].forEach(([n,q])=>{ pr.append(el(`<span class="ui-l">${n}</span>`), $(q)); $(q).setAttribute('aria-label','Alasan reject '+n); });
+  $('#w-rf-now').textContent=''; $('#w-rf-now').append('Reject ', el('<span id="w-rf-n">0</span>'), ' refund sekarang');
+  const pq=el('<div class="pnl"><h2>Refund dan login qrishoki</h2></div>'); kiri.appendChild(pq); pq.append($('#w-rf-info'), el('<span class="ui-l">Sumber refund</span>'), $('#w-rf-src'), $('#w-qs-pakai').parentElement, $('#w-rf-now'));
+  $('#w-rf-info').className='hint'; $('#w-rf-now').className='btn red'; $('#w-qs-pakai').parentElement.style.marginTop='12px';
+  const lain=el('<details class="pnl ui-d"><summary>Pengaturan lain</summary></details>'); asli.concat([...V('reasons').children]).forEach(x=>{ x.style.cssText='border:0;padding:0;margin-top:12px'; lain.appendChild(x); });
+  const gudang=el('<div class="ui-sembunyi"></div>'); gudang.append(cards, atur, refund);   // kartu lama: elemennya masih dipakai kode lain
+  S.append(lain, gudang);
+
+  // ----- Akun
+  const A=V('account'), ap=A.querySelector('.pnl'), det=$('#am-detail'), cari=el('<div class="pnl"><div class="ui-cr"></div></div>');
+  cari.firstChild.append(...ap.querySelectorAll('.am-search')); cari.appendChild($('#am-st')); cari.querySelectorAll('.btn').forEach(b=>{ b.textContent='Cari'; });
+  $('#am-empty').classList.add('ui-sembunyi');
+  const ki=el('<div class="ui-kiri"><div class="pnl"></div><div class="pnl"></div></div>'), [k1,k2]=ki.children;
+  k1.append(det.querySelector('.am-head'), $('#cs-bar'), $('#cs-nama-box'), $('#cs-set-box')); k2.append(det.querySelector('.am-cap'), det.querySelector('.am-box'));
+  det.prepend(ki); det.querySelector('.am-form').prepend(el('<h2 style="margin-bottom:12px">Ubah rekening</h2>')); $('#am-quick-add').classList.add('ui-sembunyi');
+  A.prepend(cari, det);
+
+  // ----- Settlement
+  const T=V('settle').children, login=T[0], jalan=T[1], mut=T[2], sesi=T[3];
+  [[jalan,'Settlement berjalan','Hari ini, 00:00 sampai sekarang'],[mut,'Balance mutation','Tipe Settlement, hari ini'],[sesi,'Deposit per sesi','Dihitung dari jam member selesai bayar']].forEach(([p,a,b])=>{ p.querySelector('h3').textContent=a; p.querySelector('.ph small').textContent=b; });
+  sesi.querySelector('.ph').append($('#st-copy')); sesi.querySelector('.st-bar').classList.add('ui-sembunyi'); $('#st-copy').title='Kotor & bersih S1, S2, S3, total. Tempel mulai di kolom Kotor S1.';
+  $('#st-grid').style.cssText='display:block;overflow-x:auto';
+  const dl=el('<details class="pnl ui-d"><summary>Login qrishoki Settlement</summary></details>'); login.style.cssText='border:0;padding:0'; dl.appendChild(login); V('settle').append(jalan, sesi, mut, dl);
+
+  // ----- Selisih: keterangan panjang dilipat
+  const L=V('selisih'); [['dep','Deposit'],['wd','Withdraw'],['cl','Coin Log'],['bv','Buku vs BO'],['tx','Download transaksi']].forEach(([k,n])=>{ L.querySelector(`[data-sl="${k}"]`).textContent=n; });
+  L.querySelectorAll('.ph small').forEach(s=>{ if(s.textContent.length<90) return; const d=el('<details class="ui-d"><summary>Cara hitung</summary></details>'); s.before(d); d.appendChild(s); });
+
+  // ----- Riwayat & Statistik
+  const R=V('log').querySelector('.pnl'), rh=R.querySelector('.ph'); rh.querySelector('h3').remove();
+  const fl=el('<div class="ui-sg" role="group" aria-label="Saring riwayat">'+['Semua','Confirm','Reject','Bermasalah'].map((x,i)=>`<button type="button" data-rf="${i}">${x}</button>`).join('')+'</div>'), q=el('<input class="txt" type="search" placeholder="Cari member" aria-label="Cari member" style="width:240px">');
+  fl.addEventListener('click', e=>{ const b=e.target.closest('[data-rf]'); if(b){ uiFilter=+b.dataset.rf; uiAman(uiRiwayat); } }); q.addEventListener('input', ()=>{ uiCari=q.value.trim(); uiAman(uiRiwayat); });
+  rh.prepend(fl); $('#w-clr2').before(q); $('#w-clr2').textContent='Bersihkan riwayat';
+  V('stats').prepend(el('<div class="ui-sta" style="display:flex;flex-direction:column;gap:18px"></div>')); V('stats').querySelector('.ph h3').textContent='Rincian harian, 31 hari terakhir';
+
+  uiBersih(root); uiObs=new MutationObserver(()=>{ uiObs.disconnect(); try{ uiBersih(root); }finally{ if(!appStop) uiObs.observe(root,{childList:true,subtree:true,characterData:true}); } });
+  uiObs.observe(root,{childList:true,subtree:true,characterData:true});
   uiSiap=true;
-  bukaView('dashboard');
-  renderPending(); renderRun();
+  bukaView('dashboard'); renderGw(); renderPending(); renderRun(); renderLog(); renderStat(); stRender(); renderRefund();
 }
 function uiGanti(ke){
-  if((isRunning || manualJalan)){ toast('Lagi memproses, tunggu sebentar'); return; }
+  if(isRunning || manualJalan){ toast('Lagi memproses, tunggu sebentar'); return; }
   if(scriptActive && !PW.confirm('Ganti tampilan? Halaman dimuat ulang dan script BERHENTI. Klik Jalankan lagi sesudahnya.')) return;
   try{ localStorage.setItem(KEY_UI, ke); }catch(e){ toast('Pilihan tampilan nggak bisa disimpan'); return; }
   location.reload();
@@ -10215,11 +10374,11 @@ if(UI_BARU){
   b.addEventListener('click', ()=>uiGanti('baru')); root.querySelector('.top').insertBefore(b, $('#w-min'));
 }
 
-
 // Copot instance ini sampai bersih (dipanggil UPDATER sebelum pasang versi baru)
 env.stop = ()=>{
   if(appStop) return;
   appStop = true;
+  try{ if(uiObs) uiObs.disconnect(); }catch(e){}
   env.terbuka = !root.classList.contains('hide');   // v2.54.0: versi baru (update tanpa refresh) buka dashboard kalau tadi kebuka
   runId++; scriptActive=false; isRunning=false;
   clearTimeout(timer); clearInterval(tickNext); clearTimeout(toastT); clearTimeout(rtT); rtObs.disconnect(); clearInterval(qhLoop); clearInterval(stLoop); clearInterval(sbLoop); clearInterval(boLoop); clearInterval(susLoop); clearInterval(bulkLoop); clearInterval(adjLoop);

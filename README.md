@@ -28,7 +28,7 @@ Reset Password, Buka Kunci / Kunci, Reset PIN, Ganti Nama, Bank Helper.
 
 # WD Auto Manager (Dashboard)
 
-**Tampilan baru (v3.3.0):** satu menu di kiri. **Beranda** = status JALAN / BERHENTI, kartu Perlu dicek, tabel WD pending, aktivitas. **Cek WD** = win/lose per jenis taruhan (WD ≥ 2 juta), INVALID WB100%, risky level, Copy CEK WD. Gateway, batas nominal, refund, dan alasan reject pindah ke **Pengaturan**. Tiap baris WD punya tombol **Confirm** / **Reject** sendiri (popup konfirmasi tetap muncul). Logika confirm / reject nggak berubah. Balik ke tampilan lama: tombol **Tampilan lama** di kanan atas (per web, per browser). Adjust Dep / WD disembunyiin, masih ada di tampilan lama.
+**Tampilan baru (v3.3.1):** susunannya ngikutin `design/wd-manager`. **Beranda** = status JALAN / BERHENTI, tabel WD pending (salin username, nomor rekening, dan CEK WD / CUT SALDO dari kolom Status; Confirm / Reject per baris), aktivitas. **Cek WD** = turnover dan win/lose per jenis taruhan (WD 2 juta ke atas), risky level, INVALID WB100%. **Pengaturan** = aksi per bank, batas nominal, aturan otomatis, refund, alasan reject. Tombol **Tampilan lama** balikin tampilan sebelumnya (Adjust saldo cuma ada di situ). Logika confirm / reject nggak berubah.
 
 **GAGAL PG v3.2.2:** DOUBLE CONFIRM abu-abu yang status BO-nya `processing to qrishoki` (tulisan BO, huruf kecil) tapi TID-nya nggak ada di qrishoki (dicek ulang semua status) ikut di-reject. Status qrishoki asli tampil kapital (PENDING / PROCESSING) → nggak disentuh.
 
@@ -120,4 +120,4 @@ Kunci / buka kunci sampai 20 member sekaligus dari halaman Account Listing, lewa
 
 # Desain baru WD Manager (contoh tampilan)
 
-Folder `design/wd-manager/`: buka `index.html` di browser. Semua data di situ contoh, dan tombolnya nggak ngirim apa-apa ke BO. Dasar tampilan WD Auto Manager v3.3.0 (yang dipasang nggak 100% sama dengan contoh).
+Folder `design/wd-manager/`: buka `index.html` di browser. Semua data di situ contoh, dan tombolnya nggak ngirim apa-apa ke BO. Dasar tampilan WD Auto Manager v3.3.1.
