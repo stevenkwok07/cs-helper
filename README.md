@@ -28,6 +28,8 @@ Reset Password, Buka Kunci / Kunci, Reset PIN, Ganti Nama, Bank Helper.
 
 # WD Auto Manager (Dashboard)
 
+**v3.3.4:** di tabel WD Beranda, baris WD 2 juta ke atas berwarna biru. Baris lain (pending, refund, dll) tanpa warna.
+
 **v3.3.3:** Settlement › Deposit per sesi: angka pakai koma (224,302,107), kolom Bersih sekarang sebelum Fee.
 
 **v3.3.2:** kolom Status nampilin status qrishoki (PENDING / PREPROCESSING / SUCCESS / REFUND dll) buat WD yang udah dikirim ke PG, bukan tulisan Double confirm. Confirm buat double confirm tetap dikunci. Cek WD sekarang ada turnover & win/lose per provider (dari WD Checker), per hari, dan link tiket di BO. GIGA cuma nama provider.
