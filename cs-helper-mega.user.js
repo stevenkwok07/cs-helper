@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CS Helper MEGA (chatmegagroup.com)
 // @namespace    botmega-cs
-// @version      1.0.0
+// @version      2.0.0
 // @description  CS Helper buat panel MEGA Chat: sapaan otomatis, auto reply + centang per chat, Cek WD / Cek TO, Waiting biru/merah, auto clear, catat nama CS (Dibalas oleh), Export arsip ke Excel. Turunan cs-helper.user.js v2.12.4.
 // @match        https://*.chatmegagroup.com/*
 // @match        https://*/transaction*
@@ -365,6 +365,215 @@
     };
   }
   const MG = SITE === 'mega' ? initMega() : null;
+
+  // 2.0.0: TAMPILAN BARU panel MEGA (cuma di browser ini; server & widget member tidak berubah).
+  // Nyala / mati: ikon slider daftar chat -> CS Helper -> Tampilan baru.
+  const SKIN_CSS = `html.csw-skin{
+  --bg:#eff1f4;--base:#34101a;--panel:#fff;--line:#dcdfe5;--soft:#f0f2f5;--hov:#f5f6f8;--fg:#1e1b20;--mut:#676470;
+  --brand:#86203a;--brand2:#2563b8;--brandfg:#fff;--tint:#fcf0d3;--ok:#1b7f48;--warn:#a96300;--bad:#d42a1f;
+  --me:#f8e2a8;--mefg:#2d1c08;--them:#fff;--themfg:#1e1b20;--bot:#4c5674;--botfg:#fff;--r:0px;--sh:none;
+  --k-rail:#34101a;--k-rail2:#4a1a27;--k-ink:#e7cdbf;--k-gold:#eab54a;--k-gold2:#f5c866;--k-goldfg:#2f0d15}
+html.csw-skin.csw-skin-d{
+  --bg:#17151a;--base:#220a11;--panel:#1f1c23;--line:#35313b;--soft:#2a2630;--hov:#2c2832;--fg:#eeeaf0;--mut:#a49eac;
+  --brand:#efbf5f;--brand2:#6ea5ee;--brandfg:#2f0d15;--tint:#3a2f1e;--ok:#4cc583;--warn:#f0a43a;--bad:#f0594c;
+  --me:#5b4420;--mefg:#fff3d8;--them:#2a2630;--themfg:#eeeaf0;--bot:#3d4663;--botfg:#eef0ff;--k-rail:#220a11;--k-rail2:#3b1420}
+
+/* ---- kerangka: layar penuh, tanpa lembar melayang ---- */
+html.csw-skin body,html.csw-skin #app{background:var(--base)}
+@media (min-width:761px){
+  html.csw-skin .amain{padding:0}
+  html.csw-skin .accbar{margin:0;border-radius:0;min-height:34px;padding:4px 12px;font-size:13px;background:var(--bad)}
+  html.csw-skin .accbar.nfbar{background:#2563b8}
+  html.csw-skin .accbar button{font-size:12.5px;padding:4px 12px;border-radius:6px}
+  html.csw-skin #app{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:60px minmax(0,1fr)}
+  html.csw-skin .snav,html.csw-skin .snav.min{order:-1;width:auto;height:60px;flex-direction:row;align-items:center;gap:10px;background:var(--k-rail);padding:0 14px}
+  html.csw-skin .nlogo{padding:0!important;margin:0 8px 0 0!important;flex:none!important;width:auto!important}
+  html.csw-skin .nlogo .logo{width:40px;height:40px;border-radius:9px}
+  html.csw-skin .tabs{flex-direction:row!important;align-items:center;gap:2px!important;padding:0!important;width:auto!important;flex:1 1 auto;min-width:0;overflow:auto hidden}
+  html.csw-skin .snav button.ni{flex-direction:row!important;width:auto!important;gap:7px;height:38px;padding:0 12px!important;border-radius:8px;color:var(--k-ink);font-size:13.5px!important;font-weight:600}
+  html.csw-skin .snav .lbl,html.csw-skin .snav.min .lbl{max-width:none}
+  html.csw-skin .snav button.ni svg{padding:0!important;width:18px;height:18px;background:none!important;box-shadow:none!important}
+  html.csw-skin .snav button.ni:hover{background:var(--k-rail2)!important}
+  html.csw-skin .snav button.ni.on{background:var(--k-gold)!important;color:var(--k-goldfg);font-weight:700}
+  html.csw-skin .snav button.ni.on svg{color:inherit}
+  html.csw-skin .snav .nb{position:static;font-size:11.5px;line-height:18px}
+  html.csw-skin .snav-f{flex-direction:row!important;width:auto!important;margin:0 0 0 auto;padding:0;gap:6px!important;flex:none}
+  html.csw-skin .snav .me:hover,html.csw-skin .snav .me[aria-expanded=true]{background:var(--k-rail2)}
+  html.csw-skin .mecard{top:56px!important;bottom:auto!important;left:auto!important;right:10px!important;position:fixed!important;transform-origin:100% 0!important}
+  html.csw-skin #dk-acc{height:34px;padding:0 13px;border:0;border-radius:8px;font-weight:700;font-size:13px;white-space:nowrap;background:var(--bad);color:#fff}
+  html.csw-skin #dk-acc[data-on=true]{background:#1f7a4a}
+  html.csw-skin .main{grid-template-columns:320px minmax(0,1fr) 330px}
+  html.csw-skin .main.noinfo{grid-template-columns:320px minmax(0,1fr)}
+  html.csw-skin .col{border-right:1px solid var(--line)}
+}
+html.csw-skin .snav button:focus-visible{outline:2px solid var(--k-gold);outline-offset:-2px}
+html.csw-skin #csw-ar-nav .csw-ar-led{position:static;box-shadow:none}
+@media (min-width:761px) and (max-width:1100px){html.csw-skin .main,html.csw-skin .main.noinfo{grid-template-columns:290px minmax(0,1fr)}html.csw-skin .snav button.ni{padding:0 9px!important}html.csw-skin .main.showinfo .info{top:60px;width:min(350px,90vw)}}
+@media (min-width:761px) and (max-width:1280px){html.csw-skin .tabs button.ni:not(.on) .lbl{display:none}html.csw-skin #csw-ar-nav .lbl{display:inline!important}}
+
+/* ---- daftar chat: jam tunggu paling menonjol ---- */
+html.csw-skin .listc .bar{padding:10px 12px 6px}
+html.csw-skin #q.search{background:var(--soft);border:1px solid transparent;border-radius:8px;padding:0 12px;height:38px}
+html.csw-skin #q.search:focus{border:1px solid var(--brand);background:var(--panel)}
+html.csw-skin .listc .grp{padding:12px 14px 7px;font-size:14px}
+html.csw-skin .listc .it{margin:0;border-radius:0;padding:11px 14px 11px 16px;min-height:62px;border-top:1px solid var(--line);grid-template-columns:38px minmax(0,1fr) auto;gap:11px;position:relative;box-shadow:none!important}
+html.csw-skin .listc .it .nm{font-size:14.5px}
+html.csw-skin .listc .it .ls{font-size:13px}
+html.csw-skin .listc .it:hover{background:var(--hov)}
+html.csw-skin .listc .it.on{background:var(--tint)}
+html.csw-skin .listc .it::before{content:"";position:absolute;left:0;top:0;bottom:0;width:5px;background:transparent}
+html.csw-skin .listc .it[data-csw=blue]::before{background:var(--brand2)}
+html.csw-skin .listc .it[data-csw=red]::before{background:var(--bad)}
+html.csw-skin .listc .it[data-csw=red]:not(.on){background:color-mix(in srgb,var(--bad) 6%,var(--panel))}
+html.csw-skin .listc .av{width:38px;height:38px;border-radius:9px;font-size:15px}
+html.csw-skin .listc .tm{font-size:12.5px;font-weight:600}
+html.csw-skin .listc .tm.red,html.csw-skin .listc .tm.blue{background:none;padding:0;font-size:17px;font-weight:700;letter-spacing:-.01em;line-height:1.15}
+html.csw-skin .listc .tm.red{color:var(--bad)}html.csw-skin .listc .tm.blue{color:var(--brand2)}
+html.csw-skin .listc .un{background:var(--fg);color:var(--panel);font-size:11.5px;padding:1px 7px}
+html.csw-skin [data-csw-dot]::before{display:none!important}
+html.csw-skin #csw-bar{margin:4px 12px 4px!important;align-self:stretch!important;display:flex}
+html.csw-skin #csw-bar .csw-need{flex:1;border-radius:8px;padding:10px 12px;font-size:13.5px;font-weight:700;background:color-mix(in srgb,var(--brand2) 14%,var(--panel));color:var(--brand2)}
+html.csw-skin #csw-bar .csw-need.red{background:var(--bad);color:#fff}
+html.csw-skin .grp .wtp{border-radius:6px}
+html.csw-skin .csw-ar{width:18px;height:18px;border-radius:5px;border-color:color-mix(in srgb,var(--mut) 60%,transparent)}
+html.csw-skin .csw-ar[aria-checked=true]{background:var(--ok);border-color:var(--ok);color:#fff}
+
+/* ---- isi chat ---- */
+html.csw-skin .chatc>.bar{border-bottom:1px solid var(--line);padding:10px 16px;min-height:60px;background:var(--panel)}
+html.csw-skin .chatc .hnm{font-size:17px;font-weight:700}
+html.csw-skin .chatc>.bar .av{width:38px;height:38px;border-radius:9px}
+html.csw-skin #chat,html.csw-skin .arbody,html.csw-skin .draft{background:var(--bg)}
+html.csw-skin #chat{padding:18px 20px}
+html.csw-skin .msg{font-size:14.5px;padding:10px 13px;border-radius:10px}
+html.csw-skin .msg.member{background:var(--them);color:var(--themfg);border:1px solid var(--line)}
+html.csw-skin .msg.agent{background:var(--me);color:var(--mefg)}
+html.csw-skin .fbx{border-radius:10px;border-color:var(--line);background:var(--panel)}
+html.csw-skin .chatc .gnm,html.csw-skin .chatc .gtm{font-size:12px}
+html.csw-skin .comp{border-top:1px solid var(--line);padding:12px 16px;background:var(--panel)}
+html.csw-skin #cbox{border-radius:10px;border:1.5px solid var(--line);box-shadow:none}
+html.csw-skin #cbox:focus-within{border-color:var(--brand);box-shadow:0 0 0 3px color-mix(in srgb,var(--brand) 14%,transparent)}
+html.csw-skin #tx{font-size:15px}
+html.csw-skin #send{background:var(--k-gold);border-color:var(--k-gold);color:var(--k-goldfg);font-weight:700;font-size:14.5px;padding:9px 22px;border-radius:8px}
+html.csw-skin #send:hover{background:var(--k-gold2)}
+html.csw-skin .btn{border-radius:8px}
+
+/* ---- info member: daftar rata, bukan kotak di dalam kotak ---- */
+html.csw-skin .info .side{background:var(--panel);padding:16px;gap:14px}
+html.csw-skin .info .side .card{border-radius:0}
+
+/* ---- Cek WD / Cek TO ---- */
+html.csw-skin #csw-wd-cek{background:var(--panel)!important;color:var(--fg)!important;border-bottom:1px solid var(--line);padding:8px 16px!important;font-size:13px!important}
+html.csw-skin #csw-wd-cek button[data-act]{background:var(--panel)!important;color:var(--brand)!important;border:1.5px solid var(--brand)!important;border-radius:8px!important;padding:5px 13px!important;font-weight:700!important}
+html.csw-skin #csw-wd-cek button[data-act]:hover{background:var(--brand)!important;color:var(--brandfg)!important}
+html.csw-skin #csw-wd-cek button[data-a]{border-radius:8px!important}
+html.csw-skin #csw-wd-id{background:var(--soft)!important;color:var(--fg)!important;border-color:transparent!important;border-radius:8px!important;height:30px!important;width:140px!important}
+html.csw-skin #csw-wd-cek .res [style*="#4ade80"],html.csw-skin #csw-wd-cek .res [style*="#bbf7d0"]{color:var(--ok)!important}
+html.csw-skin #csw-wd-cek .res [style*="#ff6b6b"],html.csw-skin #csw-wd-cek .res [style*="#ffb3b3"]{color:var(--bad)!important}
+html.csw-skin #csw-wd-cek .res [style*="#fbbf24"],html.csw-skin #csw-wd-cek .res [style*="#fde68a"]{color:var(--warn)!important}
+html.csw-skin #csw-wd-cek .res [style*="#aaa"],html.csw-skin #csw-wd-cek .res [style*="#ddd"]{color:var(--mut)!important}
+html.csw-skin #csw-wd-badge{display:none}
+
+html.csw-skin #csw-native .sw[aria-checked=true],html.csw-skin .sw.on{background:var(--ok)}
+html.csw-skin #csw-native input{border-color:var(--line)}
+html.csw-skin .lsp{border-radius:10px;width:270px}
+html.csw-skin .box{border-radius:12px}
+html.csw-skin .tbl,html.csw-skin .pg .card{border-radius:8px}
+html.csw-skin th{text-transform:none;letter-spacing:0;font-size:12.5px}
+
+/* ---- penyesuaian ---- */
+html.csw-skin #list .lbody{padding:0!important}
+html.csw-skin #list .it .tm.red,html.csw-skin #list .it .tm.blue{font-size:16px!important;font-weight:700!important;background:none!important;padding:0!important;line-height:1.2}
+html.csw-skin #list .it .tm.red{color:var(--bad)!important}html.csw-skin #list .it .tm.blue{color:var(--brand2)!important}
+html.csw-skin #list .it{border-radius:0!important;margin:0!important}
+html.csw-skin #list .it .av{width:38px!important;height:38px!important}
+html.csw-skin #send{padding:0 22px!important;display:inline-flex;align-items:center;justify-content:center}
+html.csw-skin #chat .msg.agent.auto,html.csw-skin #chat .msg.bot,html.csw-skin #chat .msg.agent.bot,html.csw-skin .arbody .msg.agent.auto,html.csw-skin .arbody .msg.bot,html.csw-skin .arbody .msg.agent.bot{background:#dfe4ee!important;color:#28304a!important}
+html.csw-skin.csw-skin-d #chat .msg.agent.auto,html.csw-skin.csw-skin-d #chat .msg.bot,html.csw-skin.csw-skin-d #chat .msg.agent.bot,html.csw-skin.csw-skin-d .arbody .msg.agent.auto,html.csw-skin.csw-skin-d .arbody .msg.bot,html.csw-skin.csw-skin-d .arbody .msg.agent.bot{background:#2c3347!important;color:#dfe4f4!important}
+html.csw-skin .info .side>*{background:transparent!important;padding:0!important;box-shadow:none!important}
+html.csw-skin .snav .nb:not(:empty){min-width:17px;padding:0 3px}
+html.csw-skin .lsp{max-height:min(84vh,660px)}
+html.csw-skin #list .it{grid-template-columns:38px minmax(0,1fr) auto!important;gap:11px!important;padding:11px 14px 11px 16px!important}
+
+/* ---- layar baru: tab kanan, Response, Setting (warna ikut variabel panel) ---- */
+#dk-acc{border:1px solid var(--line);border-radius:8px;font-size:11px}
+html:not(.csw-skin) #dk-acc{display:none}
+#dk-tabs{display:flex;gap:2px;padding:10px 12px 0;border-bottom:1px solid var(--line);background:var(--panel);flex:none}
+#dk-tabs [data-t]{border:0;background:none;padding:9px 12px 10px;font-weight:600;font-size:13.5px;color:var(--mut);border-bottom:3px solid transparent;margin-bottom:-1px}
+#dk-tabs [data-t]:hover{color:var(--fg)}
+#dk-tabs [aria-selected=true]{color:var(--fg);border-bottom-color:var(--brand)}
+.dk-x{margin-left:auto;border:0;background:none;width:34px;height:34px;border-radius:8px;color:var(--mut);font-size:14px}.dk-x:hover{background:var(--soft);color:var(--fg)}
+@media (min-width:1101px){#dk-tabs .dk-x{display:none}}
+.info[data-tab] .sclose{display:none!important}
+.info:not([data-tab=member]) #side,.info:not([data-tab=bo]) #dk-bo,.info:not([data-tab=rs]) #dk-rs{display:none!important}
+.info #side{flex:1;min-height:0}
+.dk-pane{flex:1;min-height:0;overflow-y:auto;padding:14px 16px 20px}
+.dk-pane h4,#dk-set-rs h4{margin:16px 0 8px;font-size:13.5px}.dk-pane h4 b{font-weight:600;color:var(--mut)}
+.dk-ket{color:var(--mut);font-size:13px;line-height:1.5;margin:0 0 10px;max-width:62ch}.dk-kosong{color:var(--mut);font-size:13px;margin:10px 0}
+.dk-err,.bad{color:var(--bad)}.dk-err{font-size:13px;margin:10px 0;overflow-wrap:anywhere}.dk-err:empty{margin:0}
+.dk-net{display:flex;align-items:center;gap:8px;margin:0 0 12px;font-size:13px;color:var(--mut)}.dk-net span{flex:1;min-width:0;overflow-wrap:anywhere}
+.dk-net i{width:9px;height:9px;border-radius:50%;background:var(--bad);flex:none}.dk-net i.ok{background:var(--ok)}
+.dk-net button{border:0;background:none;color:var(--brand);font-weight:700;padding:4px}
+.dk-btn,.dk-btn2{border-radius:8px;padding:8px 14px;font-weight:700;font-size:13.5px;border:1.5px solid var(--brand);background:var(--brand);color:var(--brandfg)}
+.dk-btn2{background:none;border-color:var(--line);color:var(--fg)}.dk-btn2:hover{background:var(--soft)}.dk-btn:hover{filter:brightness(1.08)}.dk-full{width:100%;margin-top:12px}
+.dk-2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+#dk-bo section{border-top:1px solid var(--line);margin-top:16px}
+#dk-bo dl{display:grid;grid-template-columns:96px minmax(0,1fr);gap:6px 10px;margin:10px 0;font-size:13.5px}#dk-bo dt{color:var(--mut)}#dk-bo dd{margin:0;font-weight:600;overflow-wrap:anywhere}
+.dk-big{font-size:21px;font-weight:700;margin:4px 0 8px;letter-spacing:-.01em}.dk-big.ok{color:var(--ok)}.dk-big.warn{color:var(--warn)}
+.dk-bar{height:9px;border-radius:5px;background:var(--soft);overflow:hidden}.dk-bar i{display:block;height:100%;background:var(--brand)}
+.dk-chips{display:grid;grid-template-columns:repeat(auto-fill,minmax(124px,1fr));gap:7px}
+.dk-chip{display:flex;flex-direction:column;align-items:flex-start;gap:1px;text-align:left;padding:8px 11px;border-radius:8px;border:1px solid var(--line);border-left:4px solid var(--ok);background:var(--panel);color:var(--fg)}
+.dk-chip b{font-size:13px}.dk-chip span{font-size:12px;color:var(--ok)}.dk-chip:hover{background:var(--soft)}
+.dk-chip.mati{border-left-color:var(--bad);background:color-mix(in srgb,var(--bad) 8%,var(--panel))}.dk-chip.mati span,.dk-chip.hapus span{color:var(--bad)}.dk-chip.hapus{border-left-color:var(--line)}
+.dk-add{display:flex;gap:6px;margin:12px 0 0;flex-wrap:wrap}.dk-add input{flex:1;min-width:120px}
+#dk-rs>[data-atur],#dk-set-rs>[data-atur]{margin-top:12px}
+.dk-prev{white-space:pre-wrap;overflow-wrap:anywhere;margin:0;padding:11px 13px;border-radius:8px;background:var(--me);color:var(--mefg);font:13px/1.5 inherit;font-family:inherit;max-height:260px;overflow-y:auto}
+#csw-ar-panel{position:fixed;inset:0;z-index:60;display:grid;place-items:center;padding:20px;background:rgba(20,8,12,.5)}
+#csw-ar-panel button,.dk-pane button,#dk-tabs button{cursor:pointer;font-family:inherit}
+#csw-ar-panel button:focus-visible,.dk-pane button:focus-visible,#dk-tabs button:focus-visible{outline:2px solid var(--brand2);outline-offset:2px}
+.dk-box{position:relative;display:grid;grid-template-columns:196px minmax(0,1fr);width:min(900px,100%);height:min(700px,100%);background:var(--panel);color:var(--fg);border-radius:14px;overflow:hidden;box-shadow:0 24px 70px rgba(20,8,12,.4)}
+.dk-nav{background:var(--k-rail,#16252b);color:#fff;padding:18px 10px 14px;display:flex;flex-direction:column;gap:2px;overflow-y:auto}
+.dk-nav>b{font-size:16px;padding:0 10px 12px}
+.dk-nav button{border:0;background:none;color:var(--k-ink,#d5e0e3);text-align:left;padding:9px 11px;border-radius:8px;font-weight:600;font-size:14px}
+.dk-nav button:hover{background:rgba(255,255,255,.08)}.dk-nav button[aria-current=true]{background:var(--k-gold,#1d9c8e);color:var(--k-goldfg,#fff)}
+#ar-conn{margin-top:auto;padding:12px 10px 0;font-size:12px;line-height:1.5;color:var(--k-ink,#d5e0e3);white-space:pre-line}
+.dk-box>.dk-x{position:absolute;top:12px;right:12px;z-index:2}
+#ar-body{overflow-y:auto;padding:22px 28px 28px;font-size:14px}
+#ar-body h3{margin:0 40px 16px 0;font-size:20px}#ar-body h3 small{font-size:13px;font-weight:500;color:var(--mut)}
+#ar-body input:not([type=checkbox]):not([type=radio]),#ar-body select,#ar-body textarea,.dk-add input,.dk-add select{border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--fg);padding:8px 10px;font:inherit;font-size:14px}
+#ar-body input:focus,#ar-body select:focus,#ar-body textarea:focus,.dk-add input:focus{outline:2px solid var(--brand);outline-offset:-1px}
+#ar-body input[type=number]{width:66px}#ar-body input[type=checkbox],#ar-body input[type=radio]{width:18px;height:18px;margin:0;accent-color:var(--brand);flex:none}
+.dk-f{display:block;margin:0 0 14px}.dk-f>span{display:block;font-weight:600;margin-bottom:5px}.dk-f>input,.dk-f>textarea,.dk-f>select{width:100%;max-width:560px}.dk-f>textarea{resize:vertical;line-height:1.5;max-width:none}
+.dk-c{display:flex;align-items:center;gap:10px;margin:0 0 12px}.dk-row{display:flex;align-items:center;flex-wrap:wrap;gap:10px 16px;margin:4px 0 14px}.dk-row .dk-c{margin:0}
+.dk-slot{display:grid;grid-template-columns:64px auto auto auto 1fr;align-items:center;gap:8px 14px;padding:13px 0;border-top:1px solid var(--line)}
+.dk-slot input[type=number]{width:60px!important}.dk-slot input[data-s=tag]{width:120px}.dk-slot .dk-btn2{justify-self:end;padding:6px 11px}
+.dk-slot p{grid-column:1/-1;margin:0;white-space:pre-wrap;color:var(--mut);font-size:13px;line-height:1.5;max-height:84px;overflow-y:auto}.dk-slot p.bad{color:var(--bad)}
+.dk-slot.kini>b{color:var(--brand)}.dk-slot.kini>b::after{content:" \\2022"}
+.dk-o{display:flex;gap:12px;align-items:flex-start;padding:12px 14px;border:1px solid var(--line);border-radius:10px;margin-bottom:8px;cursor:pointer}.dk-o:has(:checked){border-color:var(--brand);background:var(--tint)}
+.dk-o span{color:var(--mut);font-size:13px}.dk-o b{display:block;color:var(--fg);font-size:14px}
+#dk-ck-box{padding:14px 0 4px}#dk-bo-st.ok{color:var(--ok);font-weight:700}#dk-bo-st{overflow-wrap:anywhere;flex:1 1 220px}
+#ar-body details{margin:12px 0}#ar-body summary{cursor:pointer;font-weight:600;padding:4px 0}
+#ar-log{white-space:pre-wrap;background:var(--soft);border-radius:8px;padding:12px;min-height:160px;margin:0;font:12.5px/1.6 ui-monospace,Consolas,monospace}
+#ar-body #ar-exp [style]{color:inherit!important;background:none!important}#ar-body #ar-exp input[type=date]{border:1px solid var(--line)!important;padding:7px 9px!important}
+#ar-body #ar-exp button{border:1px solid var(--line)!important;border-radius:8px!important;padding:8px 13px!important}#ar-body #ar-exp #exp-go{background:var(--brand)!important;color:var(--brandfg)!important}#ar-body #ar-exp hr,#ar-body #ar-exp summary{display:none}#ar-body #ar-exp label{display:inline-flex;gap:9px;margin:6px 0}
+html[data-csw-site="mega"] #list .lbody{display:flex;flex-direction:column}html[data-csw-site="mega"] #list .lbody>.it{flex:none}
+html.csw-skin #csw-wd-cek .dk-wal{margin-left:auto}
+@media (max-width:760px){.dk-box{grid-template-columns:1fr;grid-template-rows:auto 1fr}.dk-nav{flex-direction:row;overflow-x:auto;padding:8px 48px 8px 8px}.dk-nav>b,#ar-conn{display:none}.dk-nav button{white-space:nowrap}#ar-body{padding:16px}.dk-slot{grid-template-columns:1fr 1fr}}
+`;
+  const skinOn = () => GM_getValue('skin', true);
+  function skinApply() {
+    const h = document.documentElement, t = h.dataset.theme, nyala = skinOn();
+    h.classList.toggle('csw-skin', nyala);
+    h.classList.toggle('csw-skin-d', nyala && (t === 'dark' || (t !== 'light' && window.matchMedia('(prefers-color-scheme:dark)').matches)));
+  }
+  if (MG) {
+    const el = document.createElement('style');
+    el.id = 'csw-skin';
+    el.textContent = SKIN_CSS;
+    (document.head || document.documentElement).appendChild(el);
+    skinApply();
+    setInterval(skinApply, 1000);            // tema diganti di profil / perangkat -> ikut
+    onStop(() => { el.remove(); document.documentElement.classList.remove('csw-skin', 'csw-skin-d'); });
+  }
 
   // 1.5.2: Alt+↑/↓ dipasang sedini mungkin (document-start) supaya jalan duluan sebelum shortcut LiveChat/Text
   let altNav = null;
@@ -805,6 +1014,7 @@ Selamat malam, ada yang bisa kami bantu?`
       slotNow,
       getTeks: (k) => SET.teks[k] || '',
       getTag: (k) => SET.tag[k] || '',
+      isi: (k) => cannedText(SET.tag[k]),
       setTag(k, v) { SET.tag[k] = normTag(v); saveSet(); },
       tagStatus: (k) => (cannedText(SET.tag[k]) ? '✅' : (Object.keys(canned).length ? '❌ tidak ada' : '⏳ nunggu canned')),
       setTeks(k, v) { SET.teks[k] = v; saveSet(); },
@@ -1195,73 +1405,76 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
     function buildPanel() {
       panel = document.createElement('div');
       panel.id = 'csw-ar-panel';
-      panel.style.cssText =
-        'position:fixed;left:64px;bottom:70px;z-index:99999;background:#1f2229;color:#eee;font:12px sans-serif;' +
-        'border:1px solid #444;border-radius:8px;padding:8px 10px;width:300px;max-height:80vh;overflow:auto;box-shadow:0 4px 16px #0008';
-      const inp = 'background:#2b2f38;color:#eee;border:1px solid #555;border-radius:4px;padding:2px 4px';
+      S.minimized = false; S.panelOpen = false;       // halaman Setting: selalu mulai tertutup
       panel.innerHTML = `
-        <div style="display:flex;justify-content:space-between;align-items:center;font-weight:bold">
-          <span id="ar-drag" style="cursor:move;flex:1">🤖 Auto Reply</span>
-          <span id="ar-upd" title="Update script tanpa refresh" style="cursor:pointer;padding:0 6px">🔄</span>
-          <span id="ar-pop" title="Pisahin jadi jendela sendiri (bisa ditaruh di luar Chrome)" style="cursor:pointer;padding:0 6px">⧉</span>
-          <span id="ar-min" style="cursor:pointer;padding:0 4px">–</span>
-          <span id="ar-x" title="Tutup (buka lagi lewat tombol 🤖 di menu kiri)" style="cursor:pointer;padding:0 4px">✕</span></div>
-        <div id="ar-body">
-          <div id="ar-conn" style="margin:4px 0 6px;color:#aaa"></div>
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin:0 0 8px">
-            <span id="ar-ver" style="color:#aaa"></span>
-            <button type="button" id="ar-updbtn" style="border:0;border-radius:999px;padding:3px 10px;cursor:pointer;font:inherit;font-weight:600;background:#3a3f4b;color:#eee">Cek update</button>
+        <div class="dk-box" role="dialog" aria-label="Setting CS Helper">
+          <nav class="dk-nav" aria-label="Bagian setting">
+            <b id="ar-drag">Setting CS</b>
+            ${[['sapa', 'Sapaan'], ['ar', 'Auto reply'], ['rs', 'Bank & e-wallet'], ['bo', 'Koneksi BO'], ['daftar', 'Daftar chat'], ['nama', 'Nama CS'], ['exp', 'Export Excel'], ['log', 'Log & update']]
+              .map(([k, t]) => `<button type="button" data-nav="${k}">${t.replace('&', '&amp;')}</button>`).join('')}
+            <span id="ar-conn"></span>
+          </nav>
+          <span hidden><i id="ar-upd"></i><i id="ar-pop"></i><i id="ar-min"></i></span>
+          <button type="button" id="ar-x" class="dk-x" aria-label="Tutup setting">✕</button>
+          <div id="ar-body">
+            <section data-sec="sapa"><h3>Sapaan otomatis <small id="sp-now"></small></h3>
+              <label class="dk-f"><span>Komputer ini</span><select data-s="mode">
+                <option value="utama">Utama: langsung nyapa</option><option value="cadangan">Cadangan: nyapa kalau belum ada yang nyapa</option><option value="off">Off: nggak nyapa</option></select></label>
+              <p class="dk-ket">Isi sapaan diambil dari menu Hashtag. Jam pakai WIB.</p>
+              <datalist id="dk-tags"></datalist>
+              ${SAPA.slots.map((k) => `<div class="dk-slot"><b>${k[0].toUpperCase() + k.slice(1)}</b>
+                <label>mulai jam <input type="number" min="0" max="23" data-s="jam" data-slot="${k}"></label>
+                <label>hashtag # <input data-s="tag" data-slot="${k}" list="dk-tags" autocomplete="off"></label>
+                <span data-s-st="${k}"></span><button type="button" class="dk-btn2" data-hash="${k}">Edit isinya</button>
+                <p data-prev="${k}"></p></div>`).join('')}
+              <details><summary>Teks cadangan kalau hashtag nggak ketemu</summary>
+              ${SAPA.slots.map((k) => `<label class="dk-f"><span>${k[0].toUpperCase() + k.slice(1)}</span><textarea data-s="teks" data-slot="${k}" rows="3"></textarea></label>`).join('')}</details>
+            </section>
+            <section data-sec="ar" hidden><h3>Auto reply</h3>
+              <label class="dk-c"><input type="checkbox" data-k="on"> Auto reply aktif</label>
+              <label class="dk-c"><input type="checkbox" data-k="onlyMine"> Cuma chat yang gw pegang</label>
+              <label class="dk-f"><span>ID yang dibalas</span><textarea data-k="filterIds" rows="3" placeholder="Centang kotak di samping nama chat, atau tulis satu ID per baris"></textarea></label>
+              <label class="dk-c"><input type="checkbox" data-k="autoRemove"> Hapus ID setelah chat selesai</label>
+              <label class="dk-f"><span>Isi balasan, dipilih acak</span><textarea data-k="phrases" rows="10"></textarea></label>
+              <p class="dk-ket">Tulis angka 1, 2, dst di baris sendiri, isinya di bawahnya. {nama} diganti nama member. <span id="ar-count"></span></p>
+              <div class="dk-row"><label>Jeda <select data-k="delayMode"><option value="instant">langsung</option><option value="random">acak</option></select></label>
+                <label><input type="number" data-k="delayMin" min="0"> sampai</label><label><input type="number" data-k="delayMax" min="0"> detik</label></div>
+              <label class="dk-c"><input type="checkbox" data-k="typing"> Tampilkan "sedang mengetik" sebelum kirim</label>
+              <div class="dk-row"><label>Jeda minimal antar balasan <input type="number" data-k="cooldown" min="0"> detik</label>
+                <label>Abaikan pesan lebih dari <input type="number" data-k="maxAgeMin" min="0"> menit</label></div>
+            </section>
+            <section data-sec="rs" hidden><h3>Bank &amp; e-wallet</h3><div id="dk-set-rs"></div></section>
+            <section data-sec="bo" hidden><h3>Koneksi BO</h3>
+              <label class="dk-f"><span>Alamat BO</span><input id="dk-bo-url" placeholder="https://namapanel.com" autocomplete="off" spellcheck="false"></label>
+              <label class="dk-o"><input type="radio" name="dk-bo-mode" value="profil"><span><b>Profil Chrome ini</b>Login BO di tab mana pun di profil ini. Nggak perlu salin apa-apa.</span></label>
+              <label class="dk-o"><input type="radio" name="dk-bo-mode" value="cookie"><span><b>Cookies</b>BO login di profil atau browser lain, cookies-nya ditempel di sini.</span></label>
+              <div id="dk-ck-box" hidden>
+                <label class="dk-f"><span>Cookies BO</span><input type="password" id="dk-ck" placeholder="Tempel di sini" autocomplete="new-password" spellcheck="false"></label>
+                <div class="dk-row"><button type="button" class="dk-btn" id="dk-ck-save">Simpan cookies</button><button type="button" class="dk-btn2" id="dk-ck-del">Hapus</button><span id="dk-ck-st"></span></div>
+                <details><summary>Cara ambil cookies</summary><ol><li>Buka BO yang sudah login, tekan F12, buka tab Network.</li><li>Refresh halaman, klik baris paling atas.</li><li>Di Request Headers, salin isi baris Cookie.</li></ol></details>
+                <p class="dk-ket">Cookies sama kuatnya dengan password: siapa pun yang pegang bisa masuk BO lo. Disimpan cuma di browser ini dan cuma dikirim ke alamat BO di atas. Jangan kirim lewat chat.</p>
+              </div>
+              <div class="dk-row"><button type="button" class="dk-btn" id="dk-bo-tes">Tes koneksi</button><span id="dk-bo-st" role="status"></span></div>
+            </section>
+            <section data-sec="daftar" hidden><h3>Daftar chat</h3>
+              <label class="dk-c"><input type="checkbox" data-c="skin"> Tampilan baru</label>
+              <label class="dk-c"><input type="checkbox" data-c="top"> Yang paling lama nunggu di atas</label>
+              <label class="dk-c"><input type="checkbox" data-c="blue"> Tandai biru yang belum dibalas</label>
+              <div class="dk-row"><label class="dk-c"><input type="checkbox" data-c="red"> Merah setelah</label><label><input type="number" min="1" max="120" data-c="redMin"> menit</label></div>
+              <label class="dk-c"><input type="checkbox" data-c="auto"> Bersihkan chat yang sudah selesai</label>
+            </section>
+            <section data-sec="nama" hidden><h3>Nama CS</h3>
+              <label class="dk-f"><span>Yang pakai komputer ini</span><input data-c="name" maxlength="30" placeholder="Isi nama lo"></label>
+              <p class="dk-ket">Ganti tiap ganti shift. Klik dua kali balasan CS buat lihat siapa yang balas.</p>
+              <div class="dk-row"><button type="button" class="dk-btn2" data-setor>Setor sekarang</button><span id="dk-setor"></span></div>
+            </section>
+            <section data-sec="exp" hidden><h3>Export arsip ke Excel</h3><div id="ar-exp"></div></section>
+            <section data-sec="log" hidden><h3>Log &amp; update</h3>
+              <div class="dk-row"><span id="ar-ver"></span><button type="button" class="dk-btn2" id="ar-updbtn">Cek update</button></div>
+              <pre id="ar-log"></pre></section>
           </div>
-          <div id="ar-exp"></div>
-          ${SAPA ? `
-          <div style="font-weight:bold">👋 Sapaan otomatis <span id="sp-now" style="font-weight:normal;color:#8c8"></span></div>
-          <label>Komputer ini:
-            <select data-s="mode" style="${inp}">
-              <option value="utama">⚡ Utama (langsung sapa)</option>
-              <option value="cadangan">Cadangan (sapa kalau Utama belum)</option>
-              <option value="off">Off (ga nyapa)</option>
-            </select></label>
-          <div style="color:#888">Di MEGA 1 chat dipegang 1 grup: CS lain di grup yang sama otomatis antre & cek dulu sebelum nyapa.</div>
-          <div style="margin-top:4px">Jam mulai (WIB):
-            ${SAPA.slots.map((k) => `${k} <input type="number" min="0" max="23" data-s="jam" data-slot="${k}" style="width:36px;${inp}">`).join(' ')}
-          </div>
-          <div style="margin-top:6px;font-weight:bold">#️⃣ Shortcut canned per waktu</div>
-          ${SAPA.slots.map((k) => `<div style="margin-top:3px">${k}: # <input data-s="tag" data-slot="${k}" style="width:110px;${inp}">
-            <span data-s-st="${k}" style="color:#8c8"></span></div>`).join('')}
-          <details style="margin-top:6px"><summary style="cursor:pointer;color:#ccc">Teks cadangan (dipakai kalau # tidak ketemu)</summary>
-          ${SAPA.slots.map((k) => `<div style="margin-top:4px;color:#ccc">Teks ${k}:</div>
-          <textarea data-s="teks" data-slot="${k}" rows="4" style="width:100%;${inp}"></textarea>`).join('')}
-          </details>
-          <hr style="border:0;border-top:1px solid #444;margin:10px 0 8px">
-          <div style="font-weight:bold">🤖 Auto Reply</div>` : ''}
-          <label style="font-weight:bold"><input type="checkbox" data-k="on"> AUTO-REPLY AKTIF (saklar utama)</label><br>
-          <label><input type="checkbox" data-k="onlyMine"> Cuma chat yang gw pegang (biar ga tabrakan sama partner)</label>
-
-          <div style="margin-top:8px;font-weight:bold">🎯 ID yang dibalas</div>
-          <textarea data-k="filterIds" rows="3" placeholder="Centang ☑ di samping nama chat, atau tulis manual&#10;satu ID per baris / pisah koma" style="width:100%;${inp}"></textarea>
-          <div style="color:#888">Centang di samping nama chat = otomatis masuk sini. ID = nama/username, email, atau ID chat.</div>
-          <label><input type="checkbox" data-k="autoRemove"> Hapus ID otomatis setelah chat member selesai</label><br>
-          <label style="color:#888" title="Panel MEGA tidak mengirim status offline member di daftar chat"><input type="checkbox" data-k="removeOffline" disabled> Hapus juga kalau member offline (belum bisa di MEGA)</label>
-
-          <div style="margin-top:8px;font-weight:bold">💬 Isi balasan (random)</div>
-          <textarea data-k="phrases" rows="8" placeholder="1&#10;kata kata&#10;&#10;2&#10;kata kata" style="width:100%;${inp}"></textarea>
-          <div style="color:#888">Tulis angka 1, 2, dst di baris sendiri, kata-katanya di bawahnya → tiap nomor dikirim utuh (semua barisnya). Angkanya ga ikut terkirim. {nama} = nama customer.</div>
-          <div id="ar-count" style="color:#8c8"></div>
-
-          <div style="margin-top:8px;font-weight:bold">⚙️ Config</div>
-          <select data-k="delayMode" style="${inp}">
-            <option value="instant">Langsung balas</option>
-            <option value="random">Delay random</option>
-          </select>
-          <input type="number" data-k="delayMin" min="0" style="width:45px;${inp}"> –
-          <input type="number" data-k="delayMax" min="0" style="width:45px;${inp}"> detik<br>
-          <label><input type="checkbox" data-k="typing"> Tampilin "sedang mengetik" sebelum kirim</label><br>
-          <label>Jeda min. antar balasan per chat: <input type="number" data-k="cooldown" min="0" style="width:45px;${inp}"> dtk</label><br>
-          <label>Abaikan pesan lebih lama dari <input type="number" data-k="maxAgeMin" min="0" style="width:45px;${inp}"> menit</label>
-
-          <div style="margin-top:8px;font-weight:bold">📝 Log</div>
-          <pre id="ar-log" style="white-space:pre-wrap;margin:0;max-height:160px;overflow:auto;color:#ccc;font:11px monospace"></pre>
-        </div>`;
+        </div>
+`;
       panel.style.display = S.panelOpen ? '' : 'none';
       document.body.appendChild(panel);
 
@@ -1318,10 +1531,10 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
       panel.querySelector('#ar-updbtn').onclick = doUpd;
 
       // ---- geser panel di dalam halaman (tarik judulnya) ----
-      const pos = GM_getValue('panelPos', null);
+      const pos = null;
       if (pos) Object.assign(panel.style, { left: pos.x + 'px', top: pos.y + 'px', right: 'auto', bottom: 'auto' });
       panel.querySelector('#ar-drag').addEventListener('mousedown', (e) => {
-        if (pip) return;
+        if (pip || MG) return;
         e.preventDefault();
         const r = panel.getBoundingClientRect();
         const dx = e.clientX - r.left, dy = e.clientY - r.top;
@@ -1434,7 +1647,7 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
       nav = document.createElement('div');
       nav.id = 'csw-ar-nav';
       nav.style.cssText = 'display:contents';
-      nav.innerHTML = `<button type="button" class="ni" title="Auto Reply & sapaan (CS Helper)">${NAV_SVG}<span class="lbl">CS Helper</span><i class="csw-ar-led"></i></button>`;
+      nav.innerHTML = `<button type="button" class="ni" title="Auto Reply & sapaan (CS Helper)">${NAV_SVG}<span class="lbl">Setting CS</span><i class="csw-ar-led"></i></button>`;
       nav.querySelector('button').addEventListener('click', (e) => {
         e.preventDefault(); e.stopPropagation();
         showPanel(!(S.panelOpen && (pip || panel?.style.display !== 'none')));
@@ -1462,6 +1675,7 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
     const low = (s) => String(s || '').toLowerCase().trim();
     return {
       isOn: () => !!S.on,
+      panel: (v) => showPanel(v),
       isTracked(id, name) {
         const e = entries().map(low);
         return e.includes(low(id)) || (!!name && e.includes(low(name)));
@@ -1547,7 +1761,29 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
     const BR = 'http://127.0.0.1:8765';
     const P = 'wdq|', R = 'wdres|', UMUR = 5 * 60000;   // antrean lebih tua dari 5 menit dibuang
     // 2.4.0: cuma 2 jalur. 1 Profil = cek di belakang layar (dulu "Tanpa tab"); nilai lama 'profil' ikut jadi itu
-    const jalur = () => { const v = GM_getValue('wdJalur', 'bridge'); return v === 'profil' ? 'langsung' : v; };
+    // 2.0.0 (MEGA): BO ditanya langsung dari browser ini. Login-nya dari profil Chrome ini, atau dari cookies yang ditempel di Setting.
+    const jalur = () => 'langsung';
+    const mode = () => GM_getValue('boMode', 'profil');
+    const ck = () => GM_getValue('boCookie', null);
+    // cookies cuma ikut ke alamat BO yang diisi user, tidak ke alamat lain
+    function login(url) {
+      if (mode() !== 'cookie') return { anonymous: false };
+      const c = ck();
+      if (!c || !c.v) throw new Error('cookies BO belum diisi (Setting CS > Koneksi BO)');
+      if (new URL(url).origin !== GM_getValue('wdPanelUrl', '')) throw new Error('BO mengarah ke alamat lain, cookies tidak dikirim');
+      return { anonymous: true, cookie: c.v };
+    }
+    function setCookie(v) {
+      tok = '';
+      if (v === null) { GM_deleteValue('boCookie'); return ''; }
+      let t = String(v).trim().replace(/^cookie:\s*/i, '');
+      if (/^\[/.test(t)) { try { t = JSON.parse(t).map((x) => x.name + '=' + x.value).join('; '); } catch (e) { return 'Cookies-nya nggak kebaca.'; } }
+      t = t.replace(/[\r\n]+/g, ' ').trim();
+      if (!/^[^=;\s]+=[^;]*/.test(t)) return 'Itu bukan cookies. Formatnya: nama=isi; nama=isi';
+      GM_setValue('boCookie', { v: t, at: Date.now() });
+      return '';
+    }
+    const cookieInfo = () => { const c = ck(); return c && c.v ? c.v.split(';').filter((x) => x.includes('=')).length + ' cookies tersimpan ' + new Date(c.at).toLocaleString('id-ID', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'Belum ada cookies'; };
     const gx = (method, url, body) => new Promise((res, rej) => GM_xmlhttpRequest({
       method, url, timeout: 5000, headers: { 'Content-Type': 'application/json' },
       data: body ? JSON.stringify(body) : undefined,
@@ -1560,9 +1796,9 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
     let tok = '';
     // 2.5.0: xhr=false -> kirim kayak form biasa (tanpa X-Requested-With), dipakai search Account List
     const gt = (method, url, data, xhr = true) => new Promise((res, rej) => GM_xmlhttpRequest({
-      method, url, data, timeout: 15000, anonymous: false,   // pakai cookie login panel di Chrome ini
+      method, url, data, timeout: 15000, ...login(url),
       headers: data ? Object.assign({ 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' }, xhr ? { 'X-Requested-With': 'XMLHttpRequest' } : {}) : {},
-      onload: res, onerror: () => rej(new Error('panel UG ga bisa dihubungi')), ontimeout: () => rej(new Error('panel UG timeout')),
+      onload: res, onerror: () => rej(new Error('BO nggak bisa dihubungi')), ontimeout: () => rej(new Error('BO kelamaan jawab')),
     }));
     const parse = (html) => new DOMParser().parseFromString(html || '', 'text/html');
     async function token(base) {
@@ -1576,7 +1812,7 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
       const info = `HTTP ${r.status || '?'} ${path} "${(d.title || '').trim().slice(0, 40)}"`;
       console.log('%c[WD] panel ngasih:', 'color:#c00', info, (r.responseText || '').slice(0, 300));
       if (d.querySelector('input[name="p"], input[type="password"]'))
-        throw new Error('panel UG belum login: dilempar ke halaman login (' + info + ')');
+        throw new Error(mode() === 'cookie' ? 'BO minta login lagi: cookies sudah habis, ambil yang baru' : 'BO belum login di profil Chrome ini. Login dulu di tab lain');
       throw new Error('halaman panel ga dikenal (' + info + ') - alamat panel bener?');
     }
     const pad = (n) => String(n).padStart(2, '0');
@@ -1597,7 +1833,7 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
     }
     async function lookup(user) {
       const base = GM_getValue('wdPanelUrl', '');
-      if (!base) throw new Error('alamat panel UG belum diisi (menu Tampermonkey > 🔗 Atur alamat panel UG)');
+      if (!base) throw new Error('alamat BO belum diisi (Setting CS > Koneksi BO)');
       let wd = latestWD(await cari(base, user, '1'));            // 1 = Debit (cuma withdraw)
       if (!wd.length) wd = latestWD(await cari(base, user, '')); // jaga-jaga: semua transaksi, cara lama
       return Object.assign({ user, found: !!wd[0], ts: Date.now() }, wd[0] || {});
@@ -1614,7 +1850,7 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
       const f = d0.getElementById('member_search_form');
       if (!f) {
         console.log('%c[TO] account_listing ngasih:', 'color:#c00', r0.status, (r0.responseText || '').slice(0, 300));
-        throw new Error(loginPage(d0) ? 'panel UG belum login' : 'form Account List ga ketemu (HTTP ' + r0.status + ')');
+        throw new Error(loginPage(d0) ? 'BO belum login / sesi habis' : 'form Account List ga ketemu (HTTP ' + r0.status + ')');
       }
       const labelFor = (re) => {
         const lab = [...f.querySelectorAll('label')].find((l) => re.test(tx(l)));
@@ -1651,7 +1887,7 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
       const links = [...d1.querySelectorAll('a[href*="member_details/"]')];
       const a = links.find((l) => tx(l).toLowerCase() === user.toLowerCase());
       if (!a) {
-        if (loginPage(d1)) throw new Error('panel UG belum login');
+        if (loginPage(d1)) throw new Error('BO belum login / sesi habis');
         console.log('%c[TO] hasil search ga ada link member:', 'color:#c00', links.map(tx));
         return {};
       }
@@ -1689,7 +1925,7 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
     //  - GET  /member_details/promotion_turnover/<id> -> tabel Promotion Turnover & Freebet Turnover
     async function toLookup(user) {
       const base = GM_getValue('wdPanelUrl', '');
-      if (!base) throw new Error('alamat panel UG belum diisi (menu Tampermonkey > 🔗 Atur alamat panel UG)');
+      if (!base) throw new Error('alamat BO belum diisi (Setting CS > Koneksi BO)');
       let { id, csrf } = await memberIdOf(base, user);
       if (!id) return { user, found: false, ts: Date.now() };
       if (!csrf) {   // jaga-jaga: token CSRF dari halaman member
@@ -1697,10 +1933,10 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
         csrf = ((dm.querySelector('meta[name="csrf-token"]') || {}).content) || '';
       }
       const rs = await new Promise((res, rej) => GM_xmlhttpRequest({
-        method: 'POST', url: base + '/check_withdraw_status', data: 'player_id=' + encodeURIComponent(id), timeout: 15000, anonymous: false,
+        method: 'POST', url: base + '/check_withdraw_status', data: 'player_id=' + encodeURIComponent(id), timeout: 15000, ...login(base + '/check_withdraw_status'),
         headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', 'X-Requested-With': 'XMLHttpRequest',
           'Accept': 'application/json', 'X-CSRF-TOKEN': csrf },
-        onload: res, onerror: () => rej(new Error('panel UG ga bisa dihubungi')), ontimeout: () => rej(new Error('panel UG timeout')),
+        onload: res, onerror: () => rej(new Error('BO nggak bisa dihubungi')), ontimeout: () => rej(new Error('BO kelamaan jawab')),
       }));
       let j;
       try { j = JSON.parse(rs.responseText); } catch (e) {
@@ -1720,7 +1956,10 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
 
     const keys = (q) => GM_listValues().filter((k) => k.startsWith(P + q + '|')).sort();
     return {
-      toLookup,
+      toLookup, mode, setCookie, cookieInfo,
+      setMode: (v) => { GM_setValue('boMode', v); tok = ''; },
+      reset: () => { tok = ''; },
+      tes: async () => { const b = GM_getValue('wdPanelUrl', ''); if (!b) throw new Error('Isi alamat BO dulu.'); await token(b); },
       jalur,
       setJalur: (v) => GM_setValue('wdJalur', v),
       // q: '' = antrean cari di panel, 'dc' / 'wal' = antrean balasan
@@ -1924,6 +2163,7 @@ Terima kasih atas pengertian dan kesabarannya, bossku ❤️`;
     // 2.1.0 jalur "Tanpa tab": cari langsung ke panel, tampilkan di samping Cek WD, jalankan aturan #dc / #wal
     async function viaLangsung(user, chatId) {
       const r = await WDQ.lookup(user);
+      if (chatId) boSet(chatId, { wd: r, sibuk: '', err: '' });
       if (chatId) { const l = wdLabel(r); set(chatId, l.html, l.title); }
       const rule = AUTO_BALAS && r.found && RULES.find((x) => x.test(r));
       if (rule) sendReply(user, rule.key);
@@ -1988,6 +2228,10 @@ Terima kasih atas pengertian dan kesabarannya, bossku ❤️`;
       if (/success|sukses|berhasil|approve|complete|done|confirm/i.test(s)) return { html: withNote(`<span style="color:#4ade80">✅ ${escH(s)}</span>`, '#bbf7d0'), title };
       return { html: withNote(`<span style="color:#ddd">${escH(s)}</span>`, '#ddd'), title };
     }
+    // 2.0.0: data lengkap buat tab BO
+    const boData = new Map();
+    const boSet = (c, o) => boData.set(String(c), Object.assign({}, boData.get(String(c)), o));
+    if (MG) MG.bo = { data: boData, wd: () => cekWD(), to: () => cekTO(), img: () => recopyTO() };
     let cekEl = null, cekChat = '';
     const manualId = new Map();   // 2.6.3: chat_id -> ID yang diketik di box
     // ID dari box (kosong = '')
@@ -2021,7 +2265,8 @@ Terima kasih atas pengertian dan kesabarannya, bossku ❤️`;
           + `<button type="button" data-act="to" style="${bs}#7c3aed">Cek TO</button>`
           // 2.6.3: box ID manual. Diisi -> Cek WD / Cek TO cari ID ini. Kosong -> ambil dari chat kayak biasa.
           + '<input type="text" id="csw-wd-id" placeholder="ID (opsional)" autocomplete="off" spellcheck="false" style="flex:none;width:120px;height:24px;box-sizing:border-box;padding:0 8px;border:1px solid #555;border-radius:999px;background:#2b2f38;color:#eee;font:inherit;font-weight:500;outline:none">'
-          + '<span class="res" style="overflow:hidden;text-overflow:ellipsis"></span>';
+          + '<span class="res" style="overflow:hidden;text-overflow:ellipsis"></span><button type="button" class="dk-wal" data-act="wal" title="Bank & e-wallet yang lagi gangguan">Bank gangguan</button>';
+        cekEl.querySelector('[data-act=wal]').addEventListener('click', () => { if (MG.dock) MG.dock('rs'); });
         cekEl.querySelector('[data-act=wd]').addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); cekWD(); });
         cekEl.querySelector('[data-act=to]').addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); cekTO(); });
         cekEl.addEventListener('click', e => { if (e.target.closest('[data-a=recopy]')) { e.preventDefault(); e.stopPropagation(); recopyTO(); } });
@@ -2062,7 +2307,8 @@ Terima kasih atas pengertian dan kesabarannya, bossku ❤️`;
         userChat.set(user.toLowerCase(), chatId);
         lastPush.set(user.toLowerCase(), Date.now());   // biar deteksi otomatis ga ngirim dobel
         if (WDQ.jalur() === 'langsung') {
-          set(chatId, `<span style="color:#aaa">⏳ cek ${escH(user)} di panel...</span>`);
+          set(chatId, `<span style="color:#aaa">⏳ cek ${escH(user)} di BO...</span>`);
+          boSet(chatId, { sibuk: user, err: '' });
           log('Cek WD ' + user + ' (tombol, tanpa tab)');
           await viaLangsung(user, chatId);
           return;
@@ -2078,7 +2324,7 @@ Terima kasih atas pengertian dan kesabarannya, bossku ❤️`;
         }
         set(chatId, '<span style="color:#ff6b6b">panel UG ga jawab (' + (WDQ.jalur() === 'profil'
           ? 'tab panel UG kebuka di profil Chrome ini?' : 'tab panel kebuka? bridge jalan?') + ')</span>');
-      } catch (e) { set(chatId, `<span style="color:#ff6b6b">⚠️ ${escH(e.message)}</span>`); }
+      } catch (e) { boSet(chatId, { sibuk: '', err: 'Cek WD: ' + e.message }); set(chatId, `<span style="color:#ff6b6b">⚠️ ${escH(e.message)}</span>`); }
     }
 
     // ---------- 2.5.0: tombol Cek TO ----------
@@ -2158,6 +2404,7 @@ Terima kasih atas pengertian dan kesabarannya, bossku ❤️`;
       const user = await userFor(chatId);
       if (!user) throw new Error('username tidak ketemu');
       set(chatId, `<span style="color:#aaa">⏳ cek TO ${escH(user)} di panel...</span>`);
+      boSet(chatId, { sibuk: user, err: '' });
       log('Cek TO ' + user + ' (' + (WDQ.jalur() === 'bridge' ? 'worker' : 'tanpa tab') + ')');
       let r = null;
       if (WDQ.jalur() === 'bridge') {
@@ -2196,9 +2443,11 @@ Terima kasih atas pengertian dan kesabarannya, bossku ❤️`;
       set(chatId, '<span style="color:#aaa">⏳ cek TO...</span>');
       getTO(chatId).then((r) => {
         lastTO.set(chatId, r);
+        boSet(chatId, { to: r, sibuk: '', err: '' });
         showTOres(chatId, r, false);
         log(r.user + ': WD ' + (r.wd || '-') + ' · sisa TO ' + fmtN(r.sisa) + ' · ' + promoLine(r));
       }).catch((e) => {
+        boSet(chatId, { sibuk: '', err: 'Cek TO: ' + e.message });
         set(chatId, `<span style="color:#ff6b6b">⚠️ TO: ${escH(e.message)}</span>`);
         log('⚠️ Cek TO: ' + e.message);
       }).finally(() => { toBusy = false; });
@@ -2225,7 +2474,7 @@ Terima kasih atas pengertian dan kesabarannya, bossku ❤️`;
   // (biar ga perlu diisi manual). Nyari lewat tab panel udah ga dipakai lagi.
   // #####################################################################
   function initPanelUG() {
-    GM_setValue('wdPanelUrl', location.origin);
+    if (!GM_getValue('wdPanelUrl', '')) GM_setValue('wdPanelUrl', location.origin);   // MEGA: alamat yang diisi manual tidak ditimpa
     return {};
   }
   const PUG = SITE === 'ug' ? initPanelUG() : null;
@@ -2859,6 +3108,282 @@ Terima kasih atas pengertian dan kesabarannya, bossku ❤️`;
   const EXP = SITE === 'lc' || SITE === 'text' || SITE === 'mega' ? initExport() : null;
 
   // #####################################################################
+  // BAGIAN H: LAYAR BARU (2.0.0, khusus MEGA)
+  // - kolom kanan jadi tab Member / BO / Response
+  // - Response manager: bank & e-wallet ON / OFF -> isi #wal kesusun sendiri (dari "LiveChat Smart Response Manager" 2.5.0)
+  // - halaman Setting (dibuka dari tombol Setting CS di menu atas)
+  // #####################################################################
+  const escD = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const RESP = (() => {
+    const K = 'respon.wal';
+    const on = (n) => ({ name: n, enabled: true }), off = (n) => ({ name: n, enabled: false });
+    const AWAL = { banks: [...['BCA', 'BNI', 'BRI', 'MANDIRI', 'BSI', 'CIMB', 'SUPERBANK', 'BANK NEO', 'BANK JAGO'].map(on), off('SEABANK')],
+      wallets: [off('DANA'), on('GOPAY'), on('LINKAJA'), on('OVO')] };
+    const get = () => { const d = GM_getValue(K, null); return d && Array.isArray(d.banks) && Array.isArray(d.wallets) ? d : JSON.parse(JSON.stringify(AWAL)); };
+    const daftar = (a) => (a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' dan ' + a[a.length - 1]);
+    const teks = () => {
+      const d = get(), nm = (k, v) => d[k].filter((x) => x.enabled === v).map((x) => x.name);
+      const ggn = [...nm('banks', false), ...nm('wallets', false)], B = nm('banks', true), E = nm('wallets', true);
+      const L = ['Mohon maaf atas ketidaknyamanannya, bossku 🙏', ''];
+      if (ggn.length) L.push(`Untuk saat ini, transaksi withdraw melalui ${daftar(ggn)} sedang mengalami gangguan/offline sementara ya, bossku.`, '');
+      L.push('Kami sarankan bossku untuk menggunakan rekening Bank atau E-Wallet alternatif yang tersedia agar proses withdraw dapat tetap dilakukan tanpa harus menunggu layanan kembali normal.', '');
+      if (B.length) L.push('Bank yang dapat digunakan:', ...B.map((n) => '- ' + n), '');
+      if (E.length) L.push('E-Wallet yang dapat digunakan:', ...E.map((n) => '- ' + n), '');
+      L.push('Jika bossku ingin menggunakan rekening Bank atau E-Wallet alternatif, silakan berikan nomor rekening/nomor HP dengan nama pemilik yang sama agar dapat kami bantu tambahkan ke akun bossku ya 😉', '',
+        'Terima kasih atas pengertian dan kesabarannya, bossku ❤️');
+      return L.join('\n');
+    };
+    return {
+      get, teks,
+      toggle(k, n) { const d = get(), x = d[k].find((y) => y.name === n); if (x) { x.enabled = !x.enabled; GM_setValue(K, d); } },
+      tambah(k, nama) {
+        const n = String(nama).trim().replace(/\s+/g, ' ').toUpperCase().slice(0, 30), d = get();
+        if (!n) return 'Isi nama dulu.';
+        if ([...d.banks, ...d.wallets].some((x) => x.name.toUpperCase() === n)) return n + ' sudah ada di daftar.';
+        d[k].push(on(n)); GM_setValue(K, d); return '';
+      },
+      hapus(k, n) { const d = get(); d[k] = d[k].filter((x) => x.name !== n); GM_setValue(K, d); },
+    };
+  })();
+
+  function initDesk() {
+    const $ = (id) => document.getElementById(id);
+    const main = $('main'), info = main && main.querySelector('.col.info');
+    if (!info) return;
+
+    // ---------- #wal ikut popup hashtag panel (ketik #wal, Enter). Data Hashtag di server TIDAK diubah ----------
+    const asli = PW.cnSorted;
+    if (typeof asli === 'function') {
+      const wal = { id: 'csw-wal', code: '#wal', codes: ['#wal'], photos: [], owner: 0, get text() { return RESP.teks(); } };
+      const baru = () => [wal, ...asli().filter((x) => !(x.codes && x.codes.length ? x.codes : [x.code]).some((c) => String(c).toLowerCase() === '#wal'))];
+      PW.cnSorted = baru;
+      onStop(() => { if (PW.cnSorted === baru) PW.cnSorted = asli; });
+    }
+
+    // ---------- tombol di menu atas ----------
+    const acc = document.createElement('button');
+    acc.type = 'button'; acc.id = 'dk-acc';
+    acc.addEventListener('click', () => $('acc').click());
+    const foot = document.querySelector('#snav .snav-f');
+    if (foot) foot.prepend(acc);
+
+    // ---------- kolom kanan ----------
+    const tabs = document.createElement('div'), bo = document.createElement('div'), rs = document.createElement('div');
+    tabs.id = 'dk-tabs'; bo.id = 'dk-bo'; rs.id = 'dk-rs';
+    bo.className = rs.className = 'dk-pane';
+    tabs.setAttribute('role', 'tablist');
+    tabs.innerHTML = [['member', 'Member'], ['bo', 'BO'], ['rs', 'Response']].map(([k, t]) => `<button type="button" role="tab" data-t="${k}">${t}</button>`).join('')
+      + '<button type="button" class="dk-x" data-x aria-label="Tutup kolom">✕</button>';
+    info.prepend(tabs);
+    info.append(bo, rs);
+    // panel menutup kolom ini kalau ada klik "di luar"; isi tab digambar ulang waktu diklik, jadi kliknya ditahan di sini
+    [tabs, bo, rs].forEach((e) => e.addEventListener('click', (x) => x.stopPropagation()));
+    let tab = GM_getValue('dkTab', 'member');
+    const pilih = (t) => {
+      tab = t; GM_setValue('dkTab', t);
+      info.dataset.tab = t;
+      tabs.querySelectorAll('[data-t]').forEach((b) => b.setAttribute('aria-selected', b.dataset.t === t ? 'true' : 'false'));
+      if (t === 'rs') gambarRs(rs);
+      boKey = ''; gambarBo();
+    };
+    const buka = (t) => {
+      if (window.innerWidth > 1100) { if (main.classList.contains('noinfo')) { const i = $('inf'); if (i) i.click(); else main.classList.remove('noinfo'); } }
+      else window.setTimeout(() => main.classList.add('showinfo'), 0);   // sesudah klik selesai, biar nggak langsung ketutup lagi
+      pilih(t);
+    };
+    tabs.addEventListener('click', (e) => {
+      const b = e.target.closest('button');
+      if (!b) return;
+      if ('x' in b.dataset) main.classList.remove('showinfo'); else pilih(b.dataset.t);
+    });
+
+    // ---------- tab BO ----------
+    const rp = (v) => Number(v || 0).toLocaleString('en-US', { maximumFractionDigits: 2 });
+    const kv = (a) => '<dl>' + a.filter((x) => x[1] !== '' && x[1] != null && x[1] !== '-').map(([k, v]) => `<dt>${k}</dt><dd>${escD(v)}</dd>`).join('') + '</dl>';
+    let boKey = '';
+    function gambarBo() {
+      if (tab !== 'bo' || !MG.bo) return;
+      const c = MG.cur(), id = c ? String(c.id) : '', d = MG.bo.data.get(id) || {};
+      const key = id + '|' + (d.wd ? d.wd.ts : '') + '|' + (d.to ? d.to.ts : '') + '|' + (d.err || '') + '|' + (d.sibuk || '') + '|' + WDQ.mode() + GM_getValue('wdPanelUrl', '');
+      if (key === boKey) return;
+      boKey = key;
+      const base = GM_getValue('wdPanelUrl', '');
+      let h = `<p class="dk-net"><i class="${base ? 'ok' : ''}"></i><span>${base ? escD(new URL(base).host) + (WDQ.mode() === 'cookie' ? ' lewat cookies' : ' lewat profil Chrome ini') : 'Alamat BO belum diisi'}</span><button type="button" data-a="set">Atur</button></p>`;
+      if (!c) h += '<p class="dk-kosong">Pilih chat dulu, terus cek WD atau TO-nya dari sini.</p>';
+      else {
+        h += '<div class="dk-2"><button type="button" class="dk-btn" data-a="wd">Cek WD</button><button type="button" class="dk-btn" data-a="to">Cek TO</button></div>';
+        if (d.sibuk) h += `<p class="dk-kosong">Mencari ${escD(d.sibuk)} di BO…</p>`;
+        if (d.err) h += `<p class="dk-err">${escD(d.err)}</p>`;
+        if (d.wd) {
+          const s = d.wd.status || '', cls = /reject|tolak|cancel|fail|gagal/i.test(s) ? 'bad' : /pending|double|process|wait/i.test(s) ? 'warn' : 'ok';
+          h += `<section><h4>Withdraw terakhir <b>${escD(d.wd.user)}</b></h4>` + (d.wd.found
+            ? `<p class="dk-big ${cls}">${escD(s)}</p>` + kv([['Nominal', d.wd.debit], ['Tanggal', d.wd.date], ['Oleh', d.wd.by], ['Catatan', d.wd.note]])
+            : '<p class="dk-kosong">Nggak ada withdraw dari kemarin sampai hari ini.</p>') + '</section>';
+        }
+        if (d.to) {
+          const t = d.to, p = Math.round(t.pct || 0);
+          h += `<section><h4>Turnover <b>${escD(t.user)}</b></h4>` + (t.hasTO
+            ? `<p class="dk-big ${t.sisa > 0 ? 'warn' : 'ok'}">${t.sisa > 0 ? 'Sisa ' + rp(t.sisa) : 'TO tercapai'}</p><div class="dk-bar" role="img" aria-label="${p}% tercapai"><i style="width:${p}%"></i></div>`
+              + kv([['Tercapai', rp(t.reached)], ['Target', rp(t.target)], ['Deposit', rp(t.deposit)], ['Withdraw', t.wd]])
+            : kv([['Target TO', 'belum ada TO deposit'], ['Withdraw', t.wd]]))
+            + (t.promos && t.promos.length ? t.promos.map((x) => kv([['Promo', x.bonus || x.amount || x.jenis], ['Sisa TO promo', rp(x.remaining)]])).join('') : '<p class="dk-kosong">Nggak ada promo yang jalan.</p>')
+            + '<button type="button" class="dk-btn2" data-a="img">Copy gambar TO</button></section>';
+        }
+      }
+      bo.innerHTML = h;
+    }
+    bo.addEventListener('click', (e) => {
+      const a = e.target.closest('[data-a]');
+      if (!a) return;
+      if (a.dataset.a === 'wd') MG.bo.wd();
+      if (a.dataset.a === 'to') MG.bo.to();
+      if (a.dataset.a === 'img') { MG.bo.img(); a.textContent = 'Gambar ke-copy'; setTimeout(() => { a.textContent = 'Copy gambar TO'; }, 2000); }
+      if (a.dataset.a === 'set') MG.setting('bo');
+    });
+
+    // ---------- Response manager (kolom kanan & halaman Setting) ----------
+    function gambarRs(el) {
+      const d = RESP.get(), atur = el.dataset.atur === '1', pos = el.scrollTop;
+      const kotak = (k) => d[k].map((x) => atur
+        ? `<button type="button" class="dk-chip hapus" data-del="${k}" data-n="${escD(x.name)}" title="Hapus ${escD(x.name)} dari daftar"><b>${escD(x.name)}</b><span>Hapus</span></button>`
+        : `<button type="button" class="dk-chip ${x.enabled ? '' : 'mati'}" data-tg="${k}" data-n="${escD(x.name)}" aria-pressed="${x.enabled}"><b>${escD(x.name)}</b><span>${x.enabled ? 'Normal' : 'Gangguan'}</span></button>`).join('') || '<p class="dk-kosong">Kosong</p>';
+      el.innerHTML = `<p class="dk-ket">Klik bank yang lagi gangguan. Isi <b>#wal</b> langsung nyesuaiin.</p>
+        <h4>Bank</h4><div class="dk-chips">${kotak('banks')}</div><h4>E-wallet</h4><div class="dk-chips">${kotak('wallets')}</div>
+        ${atur ? '<form class="dk-add"><select aria-label="Jenis"><option value="banks">Bank</option><option value="wallets">E-wallet</option></select><input maxlength="30" placeholder="Nama, mis. PERMATA" aria-label="Nama"><button class="dk-btn">Tambah</button></form><p class="dk-err" data-note></p>' : ''}
+        <button type="button" class="dk-btn2" data-atur>${atur ? 'Selesai atur daftar' : 'Tambah / hapus bank'}</button>
+        <h4>Isi #wal sekarang</h4><pre class="dk-prev">${escD(RESP.teks())}</pre>
+        ${el === rs ? '<button type="button" class="dk-btn dk-full" data-put>Masukkan ke kotak balasan</button>' : ''}`;
+      el.scrollTop = pos;
+    }
+    function rsKlik(el) {
+      el.addEventListener('click', (e) => {
+        const b = e.target.closest('button');
+        if (!b) return;
+        if (b.dataset.tg) RESP.toggle(b.dataset.tg, b.dataset.n);
+        else if (b.dataset.del) RESP.hapus(b.dataset.del, b.dataset.n);
+        else if ('atur' in b.dataset) el.dataset.atur = el.dataset.atur === '1' ? '' : '1';
+        else if ('put' in b.dataset) { masuk(b); return; } else return;
+        semuaRs();
+      });
+      el.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const f = e.target, er = RESP.tambah(f.querySelector('select').value, f.querySelector('input').value);
+        if (er) el.querySelector('[data-note]').textContent = er; else semuaRs();
+      });
+    }
+    function masuk(b) {
+      const t = $('tx'), komp = $('comp');
+      if (!MG.cur() || !t || !komp || komp.hidden) { b.textContent = 'Buka chat yang aktif dulu'; setTimeout(() => { b.textContent = 'Masukkan ke kotak balasan'; }, 2000); return; }
+      t.value = (t.value.trim() ? t.value.replace(/\s+$/, '') + '\n\n' : '') + RESP.teks();
+      t.dispatchEvent(new PW.Event('input'));
+      if (window.innerWidth <= 1100) main.classList.remove('showinfo');
+      t.focus();
+    }
+    const rsSet = $('dk-set-rs');
+    const semuaRs = () => { gambarRs(rs); if (rsSet) gambarRs(rsSet); };
+    rsKlik(rs);
+    if (rsSet) rsKlik(rsSet);
+    semuaRs();
+
+    // ---------- halaman Setting: isi yang bukan bagian Auto Reply / Sapaan ----------
+    const P = $('csw-ar-panel');
+    if (P) {
+      const q = (s) => P.querySelector(s);
+      const bagian = (k) => {
+        P.querySelectorAll('[data-nav]').forEach((b) => b.setAttribute('aria-current', b.dataset.nav === k ? 'true' : 'false'));
+        P.querySelectorAll('[data-sec]').forEach((s) => { s.hidden = s.dataset.sec !== k; });
+        q('#ar-body').scrollTop = 0;
+      };
+      MG.setting = (k) => { AR.panel(true); bagian(k || 'sapa'); isi(); };
+      P.addEventListener('click', (e) => {
+        const n = e.target.closest('[data-nav]');
+        if (n) bagian(n.dataset.nav);
+        if (e.target === P) AR.panel(false);
+        const h = e.target.closest('[data-hash]');
+        if (h) {                                      // edit isi sapaan = di menu Hashtag panel
+          AR.panel(false);
+          document.querySelector('#tabs [data-v="canned"]').click();
+          const c = $('cnQ');
+          if (c) { c.value = '#' + SAPA.getTag(h.dataset.hash); c.dispatchEvent(new PW.Event('input')); }
+        }
+      });
+      on(window, 'keydown', (e) => { if (e.key === 'Escape' && P.style.display !== 'none') { e.stopPropagation(); AR.panel(false); } }, true);
+      bagian('sapa');
+
+      // daftar chat & tampilan, nama CS
+      P.querySelectorAll('[data-c]').forEach((el) => el.addEventListener('change', () => {
+        const k = el.dataset.c, I = MG.inbox;
+        if (k === 'skin') { GM_setValue('skin', el.checked); skinApply(); return; }
+        if (!I) return;
+        if (el.type === 'checkbox') I.set(k, el.checked);
+        else if (k === 'redMin') { const v = Math.round(+el.value); if (v >= 1 && v <= 120) I.set(k, v); } else { I.set(k, el.value.replace(/\s+/g, ' ').trim().slice(0, 30)); I.nameLog(); }
+        isi();
+      }));
+      q('[data-setor]').addEventListener('click', () => { if (MG.inbox) MG.inbox.upload(true); });
+
+      // koneksi BO
+      const ket = q('#dk-bo-st');
+      const kata = (t, cls) => { ket.textContent = t; ket.className = cls || ''; };
+      q('#dk-bo-url').addEventListener('change', (e) => {
+        const v = e.target.value.trim();
+        if (!v) { GM_setValue('wdPanelUrl', ''); WDQ.reset(); isi(); return; }
+        try { GM_setValue('wdPanelUrl', new URL(/^https?:\/\//i.test(v) ? v : 'https://' + v).origin); WDQ.reset(); kata('Alamat disimpan.'); } catch (x) { kata('Alamatnya nggak valid. Contoh: https://namapanel.com', 'bad'); }
+        isi();
+      });
+      P.querySelectorAll('[name="dk-bo-mode"]').forEach((r) => r.addEventListener('change', () => { WDQ.setMode(r.value); kata(''); isi(); }));
+      q('#dk-ck-save').addEventListener('click', () => {
+        const i = q('#dk-ck'), er = WDQ.setCookie(i.value);
+        i.value = '';
+        kata(er || 'Cookies disimpan di browser ini. Klik Tes koneksi.', er ? 'bad' : '');
+        isi();
+      });
+      q('#dk-ck-del').addEventListener('click', () => { WDQ.setCookie(null); kata('Cookies dihapus.'); isi(); });
+      q('#dk-bo-tes').addEventListener('click', async () => {
+        kata('Mengetes…');
+        try { await WDQ.tes(); kata('Tersambung. BO kebaca.', 'ok'); } catch (e) { kata(e.message, 'bad'); }
+      });
+
+      function isi() {
+        if (P.style.display === 'none') return;
+        const I = MG.inbox;
+        P.querySelectorAll('[data-c]').forEach((el) => {
+          if (document.activeElement === el && el.type !== 'checkbox') return;
+          const v = el.dataset.c === 'skin' ? skinOn() : I ? I.cfg[el.dataset.c] : '';
+          if (el.type === 'checkbox') el.checked = !!v; else el.value = v == null ? '' : v;
+        });
+        if (I) q('#dk-setor').textContent = I.info();
+        const u = q('#dk-bo-url');
+        if (document.activeElement !== u) u.value = GM_getValue('wdPanelUrl', '');
+        P.querySelectorAll('[name="dk-bo-mode"]').forEach((r) => { r.checked = r.value === WDQ.mode(); });
+        q('#dk-ck-box').hidden = WDQ.mode() !== 'cookie';
+        q('#dk-ck-st').textContent = WDQ.cookieInfo();
+        for (const k of SAPA.slots) {
+          const t = SAPA.isi(k), e = q(`[data-prev="${k}"]`), s = t || 'Hashtag ini belum ada di menu Hashtag. Yang dikirim teks cadangan: ' + (SAPA.getTeks(k) || '(kosong)');
+          if (e.textContent !== s) e.textContent = s;
+          e.classList.toggle('bad', !t);
+          e.closest('.dk-slot').classList.toggle('kini', SAPA.slotNow() === k);
+        }
+        const ex = q('#ar-exp details');
+        if (ex && !ex.open) ex.open = true;
+        const dl = q('#dk-tags'), tags = MG.canned().flatMap((x) => x.tags).map((t) => String(t).replace(/^#/, ''));
+        if (dl.childElementCount !== tags.length) dl.innerHTML = tags.map((t) => `<option value="${escD(t)}">`).join('');
+      }
+      setInterval(isi, 1000);
+    }
+
+    function tick() {
+      const a = !!(MG.S.me && MG.S.me.accepting);
+      if (acc.dataset.on !== String(a)) { acc.dataset.on = String(a); acc.textContent = a ? 'Terima chat: ON' : 'Terima chat: OFF'; acc.setAttribute('aria-pressed', String(a)); }
+      gambarBo();
+    }
+    MG.dock = buka;
+    MG.dockTerlihat = () => info.offsetParent !== null;
+    setInterval(tick, 400);
+    pilih(tab); tick();
+    onStop(() => { [tabs, bo, rs, acc].forEach((e) => e.remove()); delete info.dataset.tab; });
+  }
+
+  // #####################################################################
   // BAGIAN B: CS INBOX HELPER (LiveChat & Text)
   // Butuh <body>, jadi dijalankan sesudah halaman siap.
   // #####################################################################
@@ -3265,7 +3790,7 @@ Terima kasih atas pengertian dan kesabarannya, bossku ❤️`;
       try { localStorage.setItem(KEY, JSON.stringify(st)); } catch (e) { /* penuh / diblok */ }
     }
     // setelan per browser: blue = tandai semua yang belum dibalas, red = merah sesudah redMin menit, auto = bersihkan closed
-    const cfg = { blue: true, red: true, redMin: 2, auto: true, name: '', mate: '', log: [] };   // 2.6.0 + nama saya / kawan
+    const cfg = { blue: true, red: true, redMin: 2, auto: true, top: true, name: '', mate: '', log: [] };   // 2.6.0 + nama saya / kawan
     try {
       cfg.auto = localStorage.getItem(KEY_AUTO) !== '0';
       Object.assign(cfg, JSON.parse(localStorage.getItem(KEY_SET)) || {});
@@ -3847,11 +4372,13 @@ html[data-csw-dark] [data-csw="red"][data-csw-t]::after{background:#e5484d;color
     (document.head || document.documentElement).appendChild(css);
 
     let bar = null, needBtn, nat = null;
+    if (MG) MG.inbox = { cfg, set: (k, v) => natSet(k, v), nameLog, upload, info: () => (upBusy ? 'Menyetor…' : upErr ? 'Gagal: ' + upErr : pending() + ' catatan belum disetor') };
     let busy = false, closeMiss = false, archN = 0, needN = 0;
     // setelan masuk ke menu bawaan (ikon slider daftar chat): <li id=csw-native> sendiri di akhir ul[role=menu]
     function natHtml() {
       const sw = (k) => `<button type="button" role="switch" class="sw" data-k="${k}"></button>`;
-      return '<div class="r" data-row="blue" title="Tandai biru semua chat yang belum dibalas"><span class="t">Belum dibalas</span>'
+      return (MG ? '<div class="r" data-row="skin" title="Matikan = balik ke tampilan asli MEGA"><span class="t">Tampilan baru</span>' + sw('skin') + '</div>' : '')
+        + '<div class="r" data-row="blue" title="Tandai biru semua chat yang belum dibalas"><span class="t">Belum dibalas</span>'
         + sw('blue') + '</div>'
         + '<div class="r" data-row="red" title="Tandai merah kalau belum dibalas lebih dari n menit"><span class="t">Merah &gt;'
         + '<input type="number" min="1" max="120" step="1" data-k="redMin">mnt</span>' + sw('red') + '</div>'
@@ -3860,7 +4387,7 @@ html[data-csw-dark] [data-csw="red"][data-csw-t]::after{background:#e5484d;color
         + (SAPA ? '<div class="r" data-row="sapa" title="Utama = langsung sapa. Cadangan = sapa cuma kalau komputer Utama belum nyapa (±5 dtk). '
           + '1 akun di 2 komputer: pilih Utama di SATU komputer saja."><span class="t">Sapaan otomatis</span>'
           + '<button type="button" class="mode"></button></div>' : '')
-        + (SITE === 'lc' || SITE === 'text' || SITE === 'mega' ? '<div class="r" data-row="jalur" title="Bridge = panel UG login di profil lain (bridge.py + tab worker 127.0.0.1:8765/worker di profil panel). '
+        + (SITE === 'lc' || SITE === 'text' ? '<div class="r" data-row="jalur" title="Bridge = panel UG login di profil lain (bridge.py + tab worker 127.0.0.1:8765/worker di profil panel). '
           + '1 Profil = panel UG login di profil Chrome ini, dicek di belakang layar tanpa bridge & tanpa buka panel."><span class="t">Jalur cek WD</span>'
           + '<button type="button" class="mode jalur"></button></div>' : '')
         // 2.6.0 nama CS yang membalas
@@ -3874,7 +4401,7 @@ html[data-csw-dark] [data-csw="red"][data-csw-t]::after{background:#e5484d;color
     function natFill() {
       if (!nat || !nat.isConnected) return;
       for (const b of nat.querySelectorAll('.sw')) {
-        const v = cfg[b.dataset.k] ? 'true' : 'false';
+        const v = (b.dataset.k === 'skin' ? skinOn() : cfg[b.dataset.k]) ? 'true' : 'false';
         if (b.getAttribute('aria-checked') !== v) b.setAttribute('aria-checked', v);
       }
       const i = nat.querySelector('input[data-k="redMin"]');
@@ -3956,6 +4483,7 @@ html[data-csw-dark] [data-csw="red"][data-csw-t]::after{background:#e5484d;color
         if (r.classList.contains('n')) { const inp = r.querySelector('input'); if (inp) inp.focus(); return; }   // 2.6.0
         e.preventDefault();
         if (r.classList.contains('x')) { upload(true); natFill(); return; }                                     // 2.6.0
+        if (r.dataset.row === 'skin') { GM_setValue('skin', !skinOn()); skinApply(); natFill(); return; }
         if (r.dataset.row === 'jalur') {
           const urut = ['bridge', 'langsung'];
           const next = urut[(urut.indexOf(WDQ.jalur()) + 1) % urut.length];
@@ -4254,6 +4782,14 @@ html[data-csw-dark] [data-csw="red"][data-csw-t]::after{background:#e5484d;color
       let ordered = false;
       if (box && dir && items.length && A.canOrder(box, items)) { applyOrder(box, items, dir); ordered = true; }
       else clearOrder(box);
+      if (MG) {                            // 2.0.0: yang nunggu paling lama di atas (urutan lain tetap dari panel)
+        const L = cfg.top ? items.filter((it) => it.lastTs && !it.archived && !it.replied).sort((a, b) => a.lastTs - b.lastTs) : [];
+        for (const it of items) {
+          const i = L.indexOf(it), v = i < 0 ? '' : String(i - 1000);
+          if (it.wrap.style.order !== v) it.wrap.style.order = v;
+        }
+        ordered = L.length > 0;
+      }
       orderOn = ordered;
       lastItems = items;
       needN = need;
@@ -4290,7 +4826,7 @@ html[data-csw-dark] [data-csw="red"][data-csw-t]::after{background:#e5484d;color
 
   if (SITE === 'ug' || SITE === 'worker') { /* panel UG / worker: daftar chat ga ada */ }
   else if (document.readyState === 'loading') on(document, 'DOMContentLoaded', initInbox, { once: true });
-  else initInbox();
+  else { initInbox(); if (MG) { try { initDesk(); } catch (e) { console.error('[CS MEGA] layar baru gagal:', e); } } }
   } // akhir APP
 
   // file ini dipanggil sama tombol Update cuma buat ngambil APP versi barunya (bagian di bawah ga jalan)
