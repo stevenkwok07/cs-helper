@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CS Helper MEGA (chatmegagroup.com)
 // @namespace    botmega-cs
-// @version      2.2.1
+// @version      2.2.2
 // @description  CS Helper buat panel MEGA Chat: sapaan otomatis, auto reply + centang per chat, Cek WD / Cek TO, Waiting biru/merah, auto clear, catat nama CS (Dibalas oleh), Export arsip ke Excel. Turunan cs-helper.user.js v2.12.4.
 // @match        https://*.chatmegagroup.com/*
 // @match        https://*/transaction*
@@ -1800,7 +1800,7 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
       return { anonymous: true, cookie: c.v };
     }
     function setCookie(v) {
-      tok = '';
+      tok = ''; al = null;
       if (v === null) { GM_deleteValue('boCookie'); return ''; }
       let t = String(v).trim().replace(/^cookie:\s*/i, '');
       if (/^\[/.test(t)) { try { t = JSON.parse(t).map((x) => x.name + '=' + x.value).join('; '); } catch (e) { return 'Cookies-nya nggak kebaca.'; } }
@@ -1821,7 +1821,10 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
     // waktu halaman transaction panel UG pernah dibuka sekali di profil ini.
     let tok = '';
     // 2.5.0: xhr=false -> kirim kayak form biasa (tanpa X-Requested-With), dipakai search Account List
-    const gt = (method, url, data, xhr = true) => new Promise((res, rej) => GM_xmlhttpRequest({
+    // 2.2.2: batas waktu sendiri (kadang GM_xmlhttpRequest nyangkut tanpa kabar)
+    const batas = (p) => Promise.race([p, new Promise((r, rej) => setTimeout(() => rej(new Error('BO kelamaan jawab, coba lagi')), 16000))]);
+    const gt = (method, url, data, xhr) => batas(gt0(method, url, data, xhr));
+    const gt0 = (method, url, data, xhr = true) => new Promise((res, rej) => GM_xmlhttpRequest({
       method, url, data, timeout: 15000, ...login(url),
       headers: data ? Object.assign({ 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' }, xhr ? { 'X-Requested-With': 'XMLHttpRequest' } : {}) : {},
       onload: res, onerror: () => rej(new Error('BO nggak bisa dihubungi')), ontimeout: () => rej(new Error('BO kelamaan jawab')),
@@ -1869,15 +1872,25 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
     const tx = (e) => ((e && e.textContent) || '').replace(/\s+/g, ' ').trim();
     const loginPage = (d) => !!d.querySelector('input[type="password"], input[name="p"]');
 
+    // 2.2.2: halaman Account List berat (+-1 dtk) -> form-nya disimpan 10 menit, nggak dibuka ulang tiap cek
+    let al = null;
+    async function formAL(base, segar) {
+      const k = base + '|' + mode();
+      if (!segar && al && al.k === k && Date.now() - al.at < 10 * 60000) return al.p;
+      const p = (async () => {
+        const r = await gt('GET', base + '/account_listing'), d = parse(r.responseText), f = d.getElementById('member_search_form');
+        if (f) return { d, f };
+        if (loginPage(d)) throw new Error(mode() === 'cookie' ? 'BO minta login lagi: cookies sudah habis, ambil yang baru' : 'BO belum login di profil Chrome ini. Login dulu di tab lain');
+        throw new Error('form Account List ga ketemu (HTTP ' + r.status + ')');
+      })();
+      const ini = al = { k, at: Date.now(), p };
+      p.catch(() => { if (al === ini) al = null; });
+      return p;
+    }
+    const idMember = new Map();           // username -> ID member (nggak pernah berubah)
     // isi form Search Account List persis kayak klik Search (Search Criteria = Username)
-    async function memberIdOf(base, user) {
-      const r0 = await gt('GET', base + '/account_listing');
-      const d0 = parse(r0.responseText);
-      const f = d0.getElementById('member_search_form');
-      if (!f) {
-        console.log('%c[TO] account_listing ngasih:', 'color:#c00', r0.status, (r0.responseText || '').slice(0, 300));
-        throw new Error(loginPage(d0) ? 'BO belum login / sesi habis' : 'form Account List ga ketemu (HTTP ' + r0.status + ')');
-      }
+    async function memberIdOf(base, user, segar) {
+      const { d: d0, f } = await formAL(base, segar);
       const labelFor = (re) => {
         const lab = [...f.querySelectorAll('label')].find((l) => re.test(tx(l)));
         if (!lab) return null;
@@ -1910,6 +1923,7 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
       const action = new URL(f.getAttribute('action') || '/account_listing', base + '/').href;
       const r1 = await gt('POST', action, body.toString(), false);
       const d1 = parse(r1.responseText);
+      if (!segar && (r1.status !== 200 || loginPage(d1))) return memberIdOf(base, user, true);
       const links = [...d1.querySelectorAll('a[href*="member_details/"]')];
       const a = links.find((l) => tx(l).toLowerCase() === user.toLowerCase());
       if (!a) {
@@ -1949,21 +1963,26 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
     // Sumber data (sama kayak halaman Member Detail):
     //  - POST /check_withdraw_status {player_id} -> status WD (1 = ON, 0 = OFF) + pulsa_array (kotak Target TO; [0] = paling atas)
     //  - GET  /member_details/promotion_turnover/<id> -> tabel Promotion Turnover & Freebet Turnover
-    async function toLookup(user) {
+    async function toLookup(user, ulang) {
       const base = GM_getValue('wdPanelUrl', '');
       if (!base) throw new Error('alamat BO belum diisi (Setting CS > Koneksi BO)');
-      let { id, csrf } = await memberIdOf(base, user);
+      const kId = base + '|' + user.toLowerCase(), simpan = idMember.get(kId);
+      let { id, csrf } = simpan ? { id: simpan, csrf: (((await formAL(base)).d.querySelector('meta[name="csrf-token"]') || {}).content) || '' } : await memberIdOf(base, user);
+      if (id) idMember.set(kId, id);
       if (!id) return { user, found: false, ts: Date.now() };
       if (!csrf) {   // jaga-jaga: token CSRF dari halaman member
         const dm = parse((await gt('GET', base + '/member_details/' + id)).responseText);
         csrf = ((dm.querySelector('meta[name="csrf-token"]') || {}).content) || '';
       }
-      const rs = await new Promise((res, rej) => GM_xmlhttpRequest({
+      const pPromo = gt('GET', base + '/member_details/promotion_turnover/' + id);      // barengan sama status TO
+      pPromo.catch(() => {});
+      const rs = await batas(new Promise((res, rej) => GM_xmlhttpRequest({
         method: 'POST', url: base + '/check_withdraw_status', data: 'player_id=' + encodeURIComponent(id), timeout: 15000, ...login(base + '/check_withdraw_status'),
         headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', 'X-Requested-With': 'XMLHttpRequest',
           'Accept': 'application/json', 'X-CSRF-TOKEN': csrf },
         onload: res, onerror: () => rej(new Error('BO nggak bisa dihubungi')), ontimeout: () => rej(new Error('BO kelamaan jawab')),
-      }));
+      })));
+      if (rs.status === 419 && !ulang) { al = null; return toLookup(user, true); }      // sesi ganti -> sekali lagi pakai yang baru
       let j;
       try { j = JSON.parse(rs.responseText); } catch (e) {
         console.log('%c[TO] check_withdraw_status ngasih:', 'color:#c00', rs.status, (rs.responseText || '').slice(0, 300));
@@ -1973,7 +1992,7 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
       const deposit = numOf(top && top.deposit_credit), reached = numOf(top && top.reached_withdraw_TO), target = numOf(top && top.withdraw_TO_target);
       const method = String(j.withdraw_status_update_method || '').trim();
       const wd = (+j.status === 1 ? 'ON' : 'OFF') + (method ? ' (' + method + ')' : '');
-      const rp = await gt('GET', base + '/member_details/promotion_turnover/' + id);
+      const rp = await pPromo;
       const promos = parsePromos(parse(rp.responseText));
       return { user, found: true, memberId: id, ts: Date.now(), hasTO: !!top, deposit, reached, target,
         sisa: Math.max(0, target - reached), pct: target > 0 ? Math.min(100, (reached / target) * 100) : 0,
@@ -1989,7 +2008,7 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
         const b = alamat(), url = new URL(path, b + '/');
         if (url.origin !== b) throw new Error('BO mengarah ke alamat lain');
         const r = await gt(data ? 'POST' : 'GET', url.href, data && data.toString());
-        if (r.status === 419) throw new Error('sesi BO habis, coba lagi');
+        if (r.status === 419) { al = null; throw new Error('sesi BO habis, coba lagi'); }
         if (r.status !== 200) throw new Error('BO menjawab HTTP ' + r.status);
         return r.responseText || '';
       }
@@ -2003,9 +2022,8 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
         }
         return o;
       };
-      async function listing(jenis, nilai) {          // jenis: user_name / user_account_number / user_mobile
-        const d0 = dok(await hal('/account_listing')), f = d0.getElementById('member_search_form');
-        if (!f) throw HABIS();
+      async function listing(jenis, nilai, segar) {          // jenis: user_name / user_account_number / user_mobile
+        const { d: d0, f } = await formAL(alamat(), segar);
         const body = new URLSearchParams();
         let ada = false;
         if (![...f.querySelectorAll('[name="form_option"] option,[name="form_select"] option')].some((o) => o.value === jenis)) return null;   // BO ini nggak punya pilihan itu
@@ -2014,7 +2032,11 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
           body.append(k, k === 'form_option' || k === 'form_select' ? jenis : k === jenis ? nilai : /^user_(name|mobile|account_number)$/.test(k) ? '' : v);
         }
         if (!ada) body.append(jenis, nilai);
-        const d = dok(await hal(f.getAttribute('action') || '/account_listing', body));
+        let d;
+        try { d = dok(await hal(f.getAttribute('action') || '/account_listing', body)); } catch (e) {
+          if (segar) throw e;
+          return listing(jenis, nilai, true);          // form simpanan basi (sesi ganti) -> ambil yang baru, sekali
+        }
         return { d, d0, f };
       }
       // 2.2.1: nomor rekening / HP -> daftar username pemiliknya
@@ -2022,11 +2044,20 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
         let n = String(nomor).replace(/\D/g, '');
         const coba = [n];
         if (/^62\d{8,}$/.test(n)) coba.unshift('0' + n.slice(2)); else if (/^8\d{8,12}$/.test(n)) coba.unshift('0' + n);
-        for (const jenis of ['user_account_number', 'user_mobile']) for (const c of coba) {
-          const r = await listing(jenis, c);
-          if (!r) break;
+        await formAL(alamat());
+        const tugas = ['user_account_number', 'user_mobile'].flatMap((jenis) => coba.map((c) => listing(jenis, c)));   // barengan, urutan hasil tetap
+        tugas.forEach((x) => x.catch(() => {}));
+        for (const x of tugas) {
+          const r = await x;
+          if (!r) continue;
           const out = new Map();
           for (const e of r.d.querySelectorAll('[id^="uname_"]')) out.set(tx(e), tx(r.d.getElementById('firstname_' + e.id.slice(6) + '_display')));
+          if (out.size === 1) {
+            const u = [...out.keys()][0];
+            let m = null;
+            try { m = baca(dariL(r, u)); if (!m.status || !m.suspend) m = null; } catch (e) { /* baris nggak lengkap -> dicari lagi lewat username */ }
+            return [{ user: u, nama: out.get(u), m }];
+          }   // datanya sudah lengkap, nggak perlu cari lagi
           if (out.size) return [...out].map(([user, nama]) => ({ user, nama }));
         }
         return [];
@@ -2035,6 +2066,9 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
       async function baris(user) {
         const L = await listing('user_name', user);
         if (!L) throw new Error('Pencarian Username nggak ada di BO ini.');
+        return dariL(L, user);
+      }
+      function dariL(L, user) {
         const { d, d0, f } = L, el = [...d.querySelectorAll('[id^="uname_"]')].filter((e) => tx(e).toLowerCase() === user.toLowerCase());
         if (!el.length) throw new Error('Username ' + user + ' nggak ketemu di BO.');
         if (el.length > 1) throw new Error('Ada lebih dari satu username ' + user + ', buka langsung di BO.');
@@ -2134,8 +2168,8 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
     const keys = (q) => GM_listValues().filter((k) => k.startsWith(P + q + '|')).sort();
     return {
       bo, toLookup, mode, setCookie, cookieInfo,
-      setMode: (v) => { GM_setValue('boMode', v); tok = ''; },
-      reset: () => { tok = ''; },
+      setMode: (v) => { GM_setValue('boMode', v); tok = ''; al = null; },
+      reset: () => { tok = ''; al = null; },
       tes: async () => { const b = GM_getValue('wdPanelUrl', ''); if (!b) throw new Error('Isi alamat BO dulu.'); await token(b); },
       jalur,
       setJalur: (v) => GM_setValue('wdJalur', v),
@@ -3716,7 +3750,7 @@ ewallet|MAXIM|MAXIM`.split('\n').map((l) => { const a = l.split('|'); return { t
       bm = null; bRek = null; bTanya = ''; bq('[name=u]').value = user; bq('#bo-t').innerHTML = ''; bq('#bo-tn').textContent = '';
       bGambar(); bSt('Mencari ' + user + '…');
       try {
-        let lewat = '';
+        let lewat = '', siap = null;
         if (/^\+?[\d\s.\-]+$/.test(user) && user.replace(/\D/g, '').length >= 5) {      // angka semua = nomor; ada hurufnya = username
           const P = await WDQ.bo.pemilik(user);
           if (ke !== bKe) return;
@@ -3725,10 +3759,10 @@ ewallet|MAXIM|MAXIM`.split('\n').map((l) => { const a = l.split('|'); return { t
             bq('#bo-m').innerHTML = `<div class="bo-p">${P.slice(0, 30).map((x) => `<button type="button" class="dk-btn2" data-pilih="${escD(x.user)}"><b>${escD(x.user)}</b> ${escD(x.nama)}</button>`).join('')}</div>`;
             return;
           }
-          if (P.length) { lewat = 'Ketemu dari nomor ' + user + '.'; user = P[0].user; }
+          if (P.length) { lewat = 'Ketemu dari nomor ' + user + '.'; user = P[0].user; siap = P[0].m; }
         }
         let m;
-        try { m = await WDQ.bo.cari(user); } catch (e) { throw !lewat && /^\+?[\d\s.\-]+$/.test(user) && /nggak ketemu/.test(e.message) ? new Error('Nomor ' + user + ' nggak ketemu di BO.') : e; }
+        try { m = siap || await WDQ.bo.cari(user); } catch (e) { throw !lewat && /^\+?[\d\s.\-]+$/.test(user) && /nggak ketemu/.test(e.message) ? new Error('Nomor ' + user + ' nggak ketemu di BO.') : e; }
         if (ke !== bKe) return;
         bm = m; bSt(lewat, 'ok'); bGambar();
         bRekening(); bTrx();
