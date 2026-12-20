@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CS Helper MEGA (chatmegagroup.com)
 // @namespace    botmega-cs
-// @version      2.1.0
+// @version      2.2.0
 // @description  CS Helper buat panel MEGA Chat: sapaan otomatis, auto reply + centang per chat, Cek WD / Cek TO, Waiting biru/merah, auto clear, catat nama CS (Dibalas oleh), Export arsip ke Excel. Turunan cs-helper.user.js v2.12.4.
 // @match        https://*.chatmegagroup.com/*
 // @match        https://*/transaction*
@@ -409,7 +409,7 @@ html.csw-skin body,html.csw-skin #app{background:var(--base)}
 html.csw-skin .snav button:focus-visible{outline:2px solid var(--k-gold);outline-offset:-2px}
 html.csw-skin #csw-ar-nav .csw-ar-led{position:static;box-shadow:none}
 @media (min-width:761px) and (max-width:1100px){html.csw-skin .main,html.csw-skin .main.noinfo{grid-template-columns:290px minmax(0,1fr)}html.csw-skin .snav button.ni{padding:0 9px!important}html.csw-skin .main.showinfo .info{top:60px;width:min(350px,90vw)}}
-@media (min-width:761px) and (max-width:1280px){html.csw-skin .tabs button.ni:not(.on) .lbl{display:none}html.csw-skin #csw-ar-nav .lbl{display:inline!important}}
+@media (min-width:761px) and (max-width:1280px){html.csw-skin .tabs button.ni:not(.on) .lbl{display:none}html.csw-skin #csw-ar-nav .lbl,html.csw-skin #dk-bo-nav .lbl{display:inline!important}}
 
 /* ---- daftar chat: jam tunggu paling menonjol ---- */
 html.csw-skin .listc .bar{padding:10px 12px 6px}
@@ -563,6 +563,22 @@ html.csw-skin #csw-wd-cek .dk-wal{margin-left:auto}
 #dk-rk input:focus,#dk-rk select:focus,#dk-rk textarea:focus{outline:2px solid var(--brand);outline-offset:-1px}
 #dk-rk .dk-f{margin-bottom:10px;font-size:13.5px}.dk-rk2{display:grid;grid-template-columns:1fr 1.25fr;gap:8px;margin-top:14px}#dk-rk .dk-full{margin-top:2px}
 #dk-rk-h section{border-top:1px solid var(--line);margin-top:16px}#dk-rk .dk-big{overflow-wrap:anywhere}
+#dk-box-bo{position:fixed;inset:0;z-index:58;display:grid;padding:70px 20px 20px;background:rgba(20,8,12,.5)}
+.bo-w{display:flex;flex-direction:column;min-height:0;min-width:0;width:min(1180px,100%);margin:0 auto;background:var(--panel);color:var(--fg);border-radius:14px;overflow:hidden;box-shadow:0 24px 70px rgba(20,8,12,.4)}
+.bo-w header{display:flex;align-items:center;gap:14px;padding:12px 14px 12px 20px;border-bottom:1px solid var(--line);flex:none}.bo-cari{display:flex;gap:8px}
+#bo-st{flex:1;min-width:0;font-size:13.5px;font-weight:600;overflow-wrap:anywhere}#bo-st.ok,.bo-isi .ok{color:var(--ok)}.bo-isi .warn{color:var(--warn)}
+.bo-isi{overflow-y:auto;padding:18px 20px 24px}.bo-isi h3{font-size:16px;margin:22px 0 10px}
+#dk-box-bo input,#dk-box-bo select{border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--fg);padding:8px 10px;font:inherit;font-size:14px}#dk-box-bo input:focus,#dk-box-bo select:focus{outline:2px solid var(--brand);outline-offset:-1px}
+.bo-h{display:flex;align-items:baseline;flex-wrap:wrap;gap:6px 16px}.bo-h h2{margin:0;font-size:24px}.bo-h>b{font-size:17px}.bo-h a{margin-left:auto;color:var(--brand);font-weight:600}.bo-s{font-weight:700}
+.bo-i{display:flex;flex-wrap:wrap;gap:4px 22px;margin:8px 0 14px;font-size:13.5px;color:var(--mut)}.bo-i b{color:var(--fg);font-weight:600}
+.bo-a{display:flex;flex-wrap:wrap;gap:8px}.bo-w button:disabled{opacity:.45;cursor:not-allowed}
+.bo-y{margin-top:12px;padding:14px 16px 4px;border:1.5px solid var(--brand);border-radius:10px;background:var(--tint)}.bo-y h4{margin:0 0 10px;font-size:15px;font-weight:500}
+.bo-r>div{display:grid;grid-template-columns:70px 130px minmax(130px,auto) minmax(0,1fr) 90px auto;align-items:center;gap:12px;padding:8px 0;border-top:1px solid var(--line);font-size:14px}.bo-r code{font:600 15px/1.3 inherit;font-family:inherit;font-variant-numeric:tabular-nums}
+.bo-r .dk-btn2{padding:5px 10px}.bo-trx{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin-bottom:10px;font-size:13.5px}#bo-tn{color:var(--mut)}
+#bo-t{overflow-x:auto}#bo-t table{font-size:13px}#bo-t td{white-space:normal;vertical-align:top;overflow-wrap:anywhere}#bo-t td:first-child,#bo-t .n{white-space:nowrap}#bo-t .n{text-align:right;font-weight:600;font-variant-numeric:tabular-nums}
+.bo-isi details{margin-top:22px}.bo-isi summary{cursor:pointer;font-weight:600}#bo-log p{margin:6px 0;font-size:13px}#bo-log span{color:var(--mut);margin-right:8px}.sibuk .bo-isi{opacity:.6;pointer-events:none}
+@media (max-width:760px){#dk-box-bo{padding:8px}.bo-r>div{grid-template-columns:1fr 1fr}}
+#bo-t th:nth-child(6),#bo-t th:nth-child(7){text-align:right}
 `;
   const skinOn = () => GM_getValue('skin', true);
   function skinApply() {
@@ -1465,7 +1481,7 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
             </section>
             <section data-sec="daftar" hidden><h3>Daftar chat</h3>
               <label class="dk-c"><input type="checkbox" data-c="skin"> Tampilan baru</label>
-              <label class="dk-c"><input type="checkbox" data-c="top"> Yang paling lama nunggu di atas</label>
+              <label class="dk-f"><span>Urutan chat</span><select data-c="urut"><option value="masuk">Sesuai masuk: chat baru di bawah, nomor tetap</option><option value="nunggu">Yang paling lama nunggu di atas (bisa pindah)</option><option value="mega">Ikut Sort panel MEGA</option></select></label>
               <label class="dk-c"><input type="checkbox" data-c="blue"> Tandai biru yang belum dibalas</label>
               <div class="dk-row"><label class="dk-c"><input type="checkbox" data-c="red"> Merah setelah</label><label><input type="number" min="1" max="120" data-c="redMin"> menit</label></div>
               <label class="dk-c"><input type="checkbox" data-c="auto"> Bersihkan chat yang sudah selesai</label>
@@ -1533,7 +1549,9 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
       minBtn.onclick = () => { S.minimized = !S.minimized; saveS(); applyMin(); };
       panel.querySelector('#ar-x').onclick = () => showPanel(false);
       // 1.7.0: tombol update
-      const doUpd = () => { env.updClick(); ui(); };
+      // 2.1.1: tombol digambar ulang sesudah selesai (dulu nyangkut di 'Ngecek update...')
+      const doUpd = async () => { const p = env.updClick(); ui(); await p; if (!stopped) ui(); };
+      setInterval(() => { if (panel && panel.style.display !== 'none') ui(); }, 1000);
       panel.querySelector('#ar-upd').onclick = doUpd;
       panel.querySelector('#ar-updbtn').onclick = doUpd;
 
@@ -1961,9 +1979,140 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
         wd, promos, depDate: (top && top.confirm_date) || '' };
     }
 
+    // ---------- 2.2.0 HALAMAN BO: data member, rekening, transaksi, reset password / PIN, kunci, ganti nama ----------
+    // Tiap aksi dicek dulu: tombolnya harus ada di BO buat akun yang login (izin BO tetap berlaku). Sesudah itu dicek ulang.
+    const bo = (() => {
+      const alamat = () => { const b = GM_getValue('wdPanelUrl', ''); if (!b) throw new Error('alamat BO belum diisi (Setting CS > Koneksi BO)'); return b; };
+      const HABIS = () => new Error(mode() === 'cookie' ? 'BO minta login lagi: cookies sudah habis, ambil yang baru' : 'BO belum login di profil Chrome ini. Login dulu di tab lain');
+      async function hal(path, data) {
+        const b = alamat(), url = new URL(path, b + '/');
+        if (url.origin !== b) throw new Error('BO mengarah ke alamat lain');
+        const r = await gt(data ? 'POST' : 'GET', url.href, data && data.toString());
+        if (r.status === 419) throw new Error('sesi BO habis, coba lagi');
+        if (r.status !== 200) throw new Error('BO menjawab HTTP ' + r.status);
+        return r.responseText || '';
+      }
+      const dok = (t, aman) => { const d = parse(t); if (!aman && loginPage(d)) throw HABIS(); return d; };
+      const isi = (f) => {
+        const o = [];
+        for (const e of f.querySelectorAll('input[name],select[name],textarea[name]')) {
+          const t = (e.type || '').toLowerCase();
+          if (e.disabled || /^(submit|button|file|reset|image)$/.test(t) || ((t === 'checkbox' || t === 'radio') && !e.checked)) continue;
+          if (e.tagName === 'SELECT' && e.multiple) { for (const x of e.options) if (x.selected) o.push([e.name, x.value]); } else o.push([e.name, e.value || '']);
+        }
+        return o;
+      };
+      // cari member yang username-nya PERSIS sama
+      async function baris(user) {
+        const d0 = dok(await hal('/account_listing')), f = d0.getElementById('member_search_form');
+        if (!f) throw HABIS();
+        const body = new URLSearchParams();
+        let ada = false;
+        for (const [k, v] of isi(f)) {
+          if (k === 'user_name') ada = true;
+          body.append(k, k === 'form_option' || k === 'form_select' ? 'user_name' : k === 'user_name' ? user : v);
+        }
+        if (!ada) body.append('user_name', user);
+        const d = dok(await hal(f.getAttribute('action') || '/account_listing', body));
+        const el = [...d.querySelectorAll('[id^="uname_"]')].filter((e) => tx(e).toLowerCase() === user.toLowerCase());
+        if (!el.length) throw new Error('Username ' + user + ' nggak ketemu di BO.');
+        if (el.length > 1) throw new Error('Ada lebih dari satu username ' + user + ', buka langsung di BO.');
+        const id = el[0].id.slice(6), tr = el[0].closest('tr');
+        const csrf = ((d.querySelector('meta[name="csrf-token"]') || d0.querySelector('meta[name="csrf-token"]') || {}).content) || (f.querySelector('[name="_token"]') || {}).value || '';
+        if (!/^\w+$/.test(id) || !tr) throw new Error('Data member nggak kebaca.');
+        return { d, tr, id, csrf, user: tx(el[0]) };
+      }
+      function baca(b) {
+        const { tr, id, d } = b, heads = [...tr.closest('table').querySelectorAll('thead th')].map((h) => tx(h).toLowerCase());
+        const kol = (re) => { const i = heads.findIndex((h) => re.test(h)); return i >= 0 && tr.cells[i] ? tx(tr.cells[i]) : ''; };
+        const tampil = (k) => tx(d.getElementById(k + '_' + id + '_display'));
+        const a = tr.querySelector('a[href*="member_details/"]');
+        return { id, user: b.user, detail: ((a && a.getAttribute('href').match(/member_details\/([^/?#"']+)/)) || [])[1] || id,
+          nama: tampil('firstname') || kol(/^account name$/), status: tampil('status'), suspend: tampil('suspend'),
+          saldo: kol(/^(credit )?balance$/), ref: kol(/^referral balance$/), terakhir: kol(/^last deposit date$/), masuk: kol(/^last login time$/), daftar: kol(/^created date$/),
+          bisa: { edit: !!tr.querySelector('[onclick*="edit_button"]'), sandi: !!tr.querySelector('[onclick*="account_password_edit"]') } };
+      }
+      async function rekening(m) {
+        const d = dok(await hal('/member_details/bank_listing/' + encodeURIComponent(m.detail))), out = [];
+        for (const e of d.querySelectorAll('[id^="acc_no_"]')) {
+          const id = e.id.slice(7);
+          if (!/^\d+$/.test(id)) continue;
+          const g = (p) => tx(d.getElementById(p + id)), h = [...e.closest('table').querySelectorAll('th')].map(tx);
+          out.push({ jenis: h.some((x) => /e-?wallet/i.test(x)) ? 'E-wallet' : h.some((x) => /pulsa|phone/i.test(x)) ? 'Pulsa' : 'Bank', bank: g('acc_code_'), nama: g('acc_name_'), no: tx(e), status: g('acc_status_') });
+        }
+        return out;
+      }
+      // Transaction New Record. jenis: '' semua · '1' debit (withdraw) · '2' credit (deposit)
+      async function transaksi(user, jenis, dari, sampai) {
+        const b = alamat();
+        for (let i = 0; i < 2; i++) {
+          if (!tok || i) await token(b);
+          const body = new URLSearchParams([['promo_data', '1'], ['show_subsidi', '0'], ['_token', tok], ['daterange', dari + '  00:00:00 - ' + sampai + '  23:59:59'], ['_token', tok],
+            ['recordType', jenis], ['all', '0'], ['form_option', 'user_name'], ['agent_id', ''], ['user_name', user], ['acc_name', ''], ['acc_num', ''], ['transaction_id', ''], ['ref_id', ''],
+            ['ref_no', ''], ['status', 'all'], ['approved_user', ''], ['show_promotion', 'on']]);
+          const d = parse(await hal('/transaction_ajax', body));
+          const t = [...d.querySelectorAll('table')].find((x) => { const h = [...x.querySelectorAll('thead th')].map(tx); return h.some((y) => /user\s*name/i.test(y)) && h.some((y) => /^status/i.test(y)); });
+          if (!t) continue;                     // token basi / sesi habis -> ambil token baru, coba sekali lagi
+          const H = [...t.querySelectorAll('thead th')].map(tx), ix = (re) => H.findIndex((h) => re.test(h));
+          const K = { tgl: ix(/transaction\s*date/i), trx: ix(/transaction\s*id/i), user: ix(/user\s*name/i), via: ix(/fund\s*method/i), bank: ix(/bank\s*detail/i), status: ix(/^status/i),
+            debit: ix(/^debit/i), kredit: ix(/^credit/i), oleh: ix(/(confirm|reject|approv).*by/i), note: ix(/note|remark/i) };
+          return [...t.querySelectorAll('tbody tr')].filter((r) => r.cells.length > 5 && tx(r.cells[K.user]).toLowerCase() === user.toLowerCase())
+            .map((r) => Object.fromEntries(Object.entries(K).map(([k, n]) => [k, n >= 0 ? tx(r.cells[n]).slice(0, 300) : ''])));
+        }
+        throw new Error('BO nggak ngasih tabel transaksi (sesi habis? login ulang di BO)');
+      }
+      function jawab(t) {
+        let j = null;
+        try { j = JSON.parse(t); } catch (e) { if (loginPage(parse(t))) throw HABIS(); throw new Error('Jawaban BO nggak kebaca. Cek hasilnya langsung di BO sebelum coba lagi.'); }
+        if (j.form_validation) throw new Error('BO menolak: ' + Object.values(j.errors || {}).flat().join(', ').slice(0, 200));
+        const s = String(j.s || j.status || '');
+        if (!/^(s|success|200|true)$/i.test(s)) throw new Error('BO menolak: ' + String(j.m || j.message || s || 'tanpa keterangan').slice(0, 200));
+        return String(j.m || j.message || '').slice(0, 200);
+      }
+      const pas = async (m) => { const b = await baris(m.user); if (b.id !== m.id) throw new Error('ID member berubah, cari ulang dulu.'); return b; };
+      async function formSandi(m) {
+        const b = await pas(m);
+        if (!baca(b).bisa.sandi) throw new Error('Akun BO ini nggak punya izin ganti password / PIN.');
+        const d = dok(await hal('/account_password_edit?id=' + encodeURIComponent(m.id)), true), p = d.querySelector('input[type="password"][name="password"]'), f = p && p.closest('form');
+        if (!f || (f.querySelector('[name="id"]') || {}).value !== m.id) throw new Error('Form password di BO nggak kebaca (sesi habis?).');
+        return { b, d, f };
+      }
+      async function sandi(m, baru) {
+        const { f } = await formSandi(m), body = new URLSearchParams();
+        for (const [k, v] of isi(f)) body.append(k, k === 'password' ? baru : v);
+        return jawab(await hal('/account_password_edit', body));
+      }
+      async function pin(m) {
+        const { b, d } = await formSandi(m);
+        if (!d.querySelector('[onclick*="reset_pin"]')) throw new Error('Tombol Reset PIN nggak ada di BO buat akun ini.');
+        return jawab(await hal('/_reset_pin/' + encodeURIComponent(m.id), new URLSearchParams({ _token: b.csrf, id: m.id })));
+      }
+      // ubah = { kunci: true/false, alasan } atau { nama }. Isian lain dikirim apa adanya (sama dengan Kunci Member 1.0.0)
+      async function ubah(m, u) {
+        const b = await pas(m), s = baca(b);
+        if (!s.bisa.edit) throw new Error('Akun BO ini nggak punya izin edit member.');
+        const el = (k) => b.d.getElementById(k + b.id), nilai = (k) => { const e = el(k); return e ? e.value || '' : ''; };
+        const on = /^on$/i.test(s.status) ? '1' : /^off$/i.test(s.status) ? '0' : null, sus = /^no$/i.test(s.suspend) ? '0' : /^(suspended|yes)$/i.test(s.suspend) ? '1' : null;
+        const ref = tx(b.d.getElementById('refid_' + b.id + '_display'));
+        // pengaman: ada isian yang nggak kebaca -> jangan simpan, biar data member nggak ikut berubah
+        if (on === null || sus === null || !el('firstname_') || !el('refid_') || nilai('firstname_') !== s.nama || (ref && !nilai('refid_'))) throw new Error('Data member di BO nggak kebaca lengkap, nggak jadi disimpan.');
+        const K = 'kunci' in u;
+        if (K && on === (u.kunci ? '0' : '1') && sus === (u.kunci ? '1' : '0')) return { m: s, sama: true };
+        const t = await hal('/_account_listing/' + encodeURIComponent(b.id), new URLSearchParams({ _token: b.csrf, ref_id: nilai('refid_'), firstname: K ? nilai('firstname_') : u.nama, lastname: nilai('lastname_'), lock: nilai('lock_'),
+          suspend: K ? (u.kunci ? '1' : '0') : sus, status: K ? (u.kunci ? '0' : '1') : on, password: '', selected_social_handle: nilai('social_handles_'), selected_social_handle_val: nilai('social_input_'),
+          pin: '', subscription: nilai('subscription_'), _2fa: '', reason: K ? u.alasan : '' }));
+        jawab(t);
+        const z = baca(await pas(m));
+        if (K ? !(/^(suspended|yes)$/i.test(z.suspend) === u.kunci && /^off$/i.test(z.status) === u.kunci) : z.nama.toUpperCase() !== u.nama.toUpperCase()) throw new Error('BO belum berubah (Status ' + z.status + ', Suspend ' + z.suspend + ', nama ' + z.nama + '). Cek langsung di BO.');
+        if (K && z.nama !== s.nama) throw new Error('NAMA MEMBER IKUT BERUBAH, cek langsung di BO sekarang.');
+        return { m: z };
+      }
+      return { cari: async (u) => baca(await baris(u)), rekening, transaksi, sandi, pin, ubah, url: (m) => alamat() + '/member_details/' + encodeURIComponent(m.detail) };
+    })();
+
     const keys = (q) => GM_listValues().filter((k) => k.startsWith(P + q + '|')).sort();
     return {
-      toLookup, mode, setCookie, cookieInfo,
+      bo, toLookup, mode, setCookie, cookieInfo,
       setMode: (v) => { GM_setValue('boMode', v); tok = ''; },
       reset: () => { tok = ''; },
       tes: async () => { const b = GM_getValue('wdPanelUrl', ''); if (!b) throw new Error('Isi alamat BO dulu.'); await token(b); },
@@ -2238,7 +2387,7 @@ Terima kasih atas pengertian dan kesabarannya, bossku ❤️`;
     // 2.0.0: data lengkap buat tab BO
     const boData = new Map();
     const boSet = (c, o) => boData.set(String(c), Object.assign({}, boData.get(String(c)), o));
-    if (MG) MG.bo = { data: boData, wd: () => cekWD(), to: () => cekTO(), img: () => recopyTO() };
+    if (MG) MG.bo = { data: boData, wd: () => cekWD(), to: () => cekTO(), img: () => recopyTO(), user: (c) => userFor(c) };
     let cekEl = null, cekChat = '';
     const manualId = new Map();   // 2.6.3: chat_id -> ID yang diketik di box
     // ID dari box (kosong = '')
@@ -3325,7 +3474,7 @@ ewallet|MAXIM|MAXIM`.split('\n').map((l) => { const a = l.split('|'); return { t
       if (key === boKey) return;
       boKey = key;
       const base = GM_getValue('wdPanelUrl', '');
-      let h = `<p class="dk-net"><i class="${base ? 'ok' : ''}"></i><span>${base ? escD(new URL(base).host) + (WDQ.mode() === 'cookie' ? ' lewat cookies' : ' lewat profil Chrome ini') : 'Alamat BO belum diisi'}</span><button type="button" data-a="set">Atur</button></p>`;
+      let h = `<p class="dk-net"><i class="${base ? 'ok' : ''}"></i><span>${base ? escD(new URL(base).host) + (WDQ.mode() === 'cookie' ? ' lewat cookies' : ' lewat profil Chrome ini') : 'Alamat BO belum diisi'}</span><button type="button" data-a="set">Atur</button></p><button type="button" class="dk-btn2 dk-full" style="margin:0 0 12px" data-a="hal">Transaksi, rekening, reset password</button>`;
       if (!c) h += '<p class="dk-kosong">Pilih chat dulu, terus cek WD atau TO-nya dari sini.</p>';
       else {
         h += '<div class="dk-2"><button type="button" class="dk-btn" data-a="wd">Cek WD</button><button type="button" class="dk-btn" data-a="to">Cek TO</button></div>';
@@ -3356,6 +3505,7 @@ ewallet|MAXIM|MAXIM`.split('\n').map((l) => { const a = l.split('|'); return { t
       if (a.dataset.a === 'to') MG.bo.to();
       if (a.dataset.a === 'img') { MG.bo.img(); a.textContent = 'Gambar ke-copy'; setTimeout(() => { a.textContent = 'Copy gambar TO'; }, 2000); }
       if (a.dataset.a === 'set') MG.setting('bo');
+      if (a.dataset.a === 'hal') MG.bukaBo();
     });
 
     // ---------- tab Rekening: cek nomor bank / e-wallet ----------
@@ -3481,6 +3631,130 @@ ewallet|MAXIM|MAXIM`.split('\n').map((l) => { const a = l.split('|'); return { t
     if (rsSet) rsKlik(rsSet);
     semuaRs();
 
+    // ---------- halaman BO: 1 member lengkap ----------
+    const BX = document.createElement('div');
+    BX.id = 'dk-box-bo'; BX.style.display = 'none';
+    const hari = (n) => { const d = new Date(Date.now() + n * 864e5); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+    BX.innerHTML = `<div class="bo-w" role="dialog" aria-label="BO member">
+      <header><form class="bo-cari"><input name="u" placeholder="Username member" aria-label="Username member" autocomplete="off" spellcheck="false"><button class="dk-btn">Cari</button></form><span id="bo-st" role="status"></span><button type="button" class="dk-x" data-b="tutup" aria-label="Tutup BO">✕</button></header>
+      <div class="bo-isi"><div id="bo-m"></div>
+        <section><h3>Transaksi</h3><form class="bo-trx"><label>Jenis <select name="j"><option value="">Semua</option><option value="1">Withdraw (debit)</option><option value="2">Deposit (credit)</option></select></label>
+          <label>Dari <input type="date" name="a"></label><label>sampai <input type="date" name="z"></label><button class="dk-btn2">Tampilkan</button><span id="bo-tn"></span></form><div id="bo-t"></div></section>
+        <details><summary>Riwayat aksi di komputer ini</summary><div id="bo-log"></div></details></div></div>`;
+    document.body.appendChild(BX);
+    const bq = (s) => BX.querySelector(s), bSt = (t, c) => { const e = bq('#bo-st'); e.textContent = t || ''; e.className = c || ''; };
+    let bm = null, bKe = 0, bSibuk = false, bRek = null, bTanya = '';
+    bq('[name=a]').value = hari(-1); bq('[name=z]').value = hari(0);
+    const bLog = (t) => { const L = GM_getValue('boLog', []); L.unshift([Date.now(), t, MG.inbox ? MG.inbox.cfg.name : '']); GM_setValue('boLog', L.slice(0, 100)); bLogIsi(); };
+    const bLogIsi = () => { bq('#bo-log').innerHTML = GM_getValue('boLog', []).map(([t, x, n]) => `<p><span>${new Date(t).toLocaleString('id-ID', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</span> ${escD(x)}${n ? ' oleh ' + escD(n) : ''}</p>`).join('') || '<p class="dk-kosong">Belum ada.</p>'; };
+    const terkunci = (m) => /^(suspended|yes)$/i.test(m.suspend) || /^off$/i.test(m.status);
+    const AKSI = {
+      sandi: { t: 'Reset password', ya: 'Reset password', f: () => `<label class="dk-f"><span>Password baru</span><input name="v" autocomplete="off" spellcheck="false" value="${escD(GM_getValue('boSandi', ''))}" required></label><p class="dk-ket">Password ini diingat di browser ini buat reset berikutnya.</p>` },
+      pin: { t: 'Reset PIN', ya: 'Reset PIN', f: () => '<p class="dk-ket">PIN lama nggak bisa dipakai lagi. Member bikin PIN baru waktu masuk.</p>' },
+      kunci: { t: 'Kunci akun', ya: 'Kunci akun', f: () => `<label class="dk-f"><span>Alasan</span><input name="v" value="${escD(GM_getValue('boAlasan', 'done'))}" required></label><p class="dk-ket">Status jadi Off dan Suspend jadi Suspended.</p>` },
+      buka: { t: 'Buka kunci', ya: 'Buka kunci', f: () => `<label class="dk-f"><span>Alasan</span><input name="v" value="${escD(GM_getValue('boAlasan', 'done'))}" required></label><p class="dk-ket">Status jadi On dan Suspend jadi No.</p>` },
+      nama: { t: 'Ganti nama', ya: 'Ganti nama', f: () => `<label class="dk-f"><span>Nama baru (sekarang ${escD(bm.nama)})</span><input name="v" autocomplete="off" required></label>` },
+    };
+    function bGambar() {
+      const e = bq('#bo-m');
+      if (!bm) { e.innerHTML = '<p class="dk-kosong">Ketik username terus klik Cari. Kalau lagi buka chat, username-nya keisi sendiri.</p>'; return; }
+      const k = terkunci(bm), tb = (a, ok) => `<button type="button" class="dk-btn2" data-aksi="${a}" ${ok ? '' : 'disabled title="Akun BO ini nggak punya izinnya"'}>${AKSI[a].t}</button>`;
+      e.innerHTML = `<div class="bo-h"><h2>${escD(bm.user)}</h2><span class="bo-s ${k ? 'bad' : 'ok'}">${k ? 'Terkunci' : 'Aktif'}</span><b>Saldo ${escD(bm.saldo || '-')}</b><a href="${escD(WDQ.bo.url(bm))}" target="_blank" rel="noopener">Buka di BO</a></div>
+        <p class="bo-i">${[['Nama', bm.nama], ['Saldo referral', bm.ref], ['Depo terakhir', bm.terakhir], ['Login terakhir', bm.masuk], ['Daftar', bm.daftar]].filter((x) => x[1]).map(([a, b]) => `<span>${a} <b>${escD(b)}</b></span>`).join('')}</p>
+        <div class="bo-a">${tb('sandi', bm.bisa.sandi)}${tb('pin', bm.bisa.sandi)}${k ? tb('buka', bm.bisa.edit) : tb('kunci', bm.bisa.edit)}${tb('nama', bm.bisa.edit)}</div>
+        ${bTanya ? `<form class="bo-y"><h4>${AKSI[bTanya].t} <b>${escD(bm.user)}</b>?</h4>${AKSI[bTanya].f()}<div class="dk-row"><button class="dk-btn">${AKSI[bTanya].ya}</button><button type="button" class="dk-btn2" data-b="batal">Batal</button></div></form>` : ''}
+        <section><h3>Rekening &amp; e-wallet</h3>${bRek === null ? '<p class="dk-kosong">Memuat…</p>' : typeof bRek === 'string' ? `<p class="dk-err">${escD(bRek)}</p>` : bRek.length
+          ? `<div class="bo-r">${bRek.map((r) => `<div><span>${escD(r.jenis)}</span><b>${escD(r.bank)}</b><code>${escD(r.no)}</code><span>${escD(r.nama)}</span><span class="${/inactive|off|suspend/i.test(r.status) ? 'bad' : 'ok'}">${escD(r.status)}</span><button type="button" class="dk-btn2" data-no="${escD(r.no)}">Copy nomor</button></div>`).join('')}</div>` : '<p class="dk-kosong">Belum ada rekening.</p>'}</section>`;
+    }
+    async function bTrx() {
+      if (!bm) return;
+      const ke = bKe, e = bq('#bo-t'), n = bq('#bo-tn');
+      e.innerHTML = '<p class="dk-kosong">Memuat transaksi…</p>'; n.textContent = '';
+      let h;
+      try {
+        const L = await WDQ.bo.transaksi(bm.user, bq('[name=j]').value, bq('[name=a]').value, bq('[name=z]').value);
+        if (ke !== bKe) return;
+        n.textContent = L.length + ' transaksi';
+        const nol = (v) => (/^0(\.0+)?$/.test(v.replace(/,/g, '')) ? '' : v);
+        h = L.length ? `<table><thead><tr>${['Tanggal', 'ID', 'Via', 'Bank', 'Status', 'Debit', 'Kredit', 'Oleh', 'Catatan'].map((x) => `<th>${x}</th>`).join('')}</tr></thead><tbody>${L.map((r) => `<tr><td>${escD(r.tgl)}</td><td>${escD(r.trx)}</td><td>${escD(r.via)}</td><td>${escD(r.bank)}</td>
+          <td class="${/reject|cancel|fail/i.test(r.status) ? 'bad' : /pending|double|process/i.test(r.status) ? 'warn' : 'ok'}">${escD(r.status)}</td><td class="n">${escD(nol(r.debit))}</td><td class="n">${escD(nol(r.kredit))}</td><td>${escD(r.oleh)}</td><td>${escD(r.note)}</td></tr>`).join('')}</tbody></table>` : '<p class="dk-kosong">Nggak ada transaksi di tanggal itu.</p>';
+      } catch (x) { if (ke !== bKe) return; h = `<p class="dk-err">${escD(x.message)}</p>`; }
+      e.innerHTML = h;
+    }
+    async function bRekening() {
+      const ke = bKe, m = bm;
+      let r;
+      try { r = await WDQ.bo.rekening(m); } catch (e) { r = e.message; }
+      if (ke === bKe) { bRek = r; if (!bTanya) bGambar(); }
+    }
+    async function bCari(user) {
+      user = String(user || '').trim();
+      if (!user) { bSt('Isi username dulu.', 'bad'); return; }
+      if (bSibuk) { bSt('Tunggu, aksi sebelumnya masih jalan.', 'bad'); return; }
+      const ke = ++bKe;
+      bm = null; bRek = null; bTanya = ''; bq('[name=u]').value = user; bq('#bo-t').innerHTML = ''; bq('#bo-tn').textContent = '';
+      bGambar(); bSt('Mencari ' + user + '…');
+      try {
+        const m = await WDQ.bo.cari(user);
+        if (ke !== bKe) return;
+        bm = m; bSt(''); bGambar();
+        bRekening(); bTrx();
+      } catch (e) { if (ke === bKe) bSt(e.message, 'bad'); }
+    }
+    async function bAksi(a, v) {
+      if (!bm || bSibuk) return;
+      const m = bm;
+      v = String(v || '').trim();
+      if (a !== 'pin' && !v) return;
+      bSibuk = true; BX.classList.add('sibuk'); bSt(AKSI[a].t + ' ' + m.user + '…');
+      try {
+        let x = null;
+        if (a === 'sandi') { GM_setValue('boSandi', v); await WDQ.bo.sandi(m, v); }
+        if (a === 'pin') await WDQ.bo.pin(m);
+        if (a === 'kunci' || a === 'buka') { GM_setValue('boAlasan', v); x = await WDQ.bo.ubah(m, { kunci: a === 'kunci', alasan: v }); }
+        if (a === 'nama') x = await WDQ.bo.ubah(m, { nama: v.toUpperCase() });
+        if (x && x.m) bm = x.m;
+        bTanya = '';
+        bSt(x && x.sama ? m.user + ' memang sudah begitu, nggak ada yang diubah.' : AKSI[a].t + ' ' + m.user + ' berhasil.', 'ok');
+        if (!(x && x.sama)) bLog(AKSI[a].t + ' ' + m.user + (a === 'nama' ? ' dari ' + m.nama + ' jadi ' + v.toUpperCase() : ''));
+      } catch (e) { bSt(e.message, 'bad'); bLog(AKSI[a].t + ' ' + m.user + ' GAGAL: ' + e.message); }
+      bSibuk = false; BX.classList.remove('sibuk'); bGambar();
+    }
+    const bTutup = () => { BX.style.display = 'none'; };
+    MG.bukaBo = async () => {
+      BX.style.display = ''; bLogIsi();
+      const c = MG.cur();
+      let u = '';
+      if (c && MG.bo) { try { u = await MG.bo.user(String(c.id)); } catch (e) { /* */ } }
+      if (bSibuk || BX.style.display === 'none') return;
+      if (u && (!bm || bm.user.toLowerCase() !== u.toLowerCase())) bCari(u); else if (!bm) { bGambar(); bq('[name=u]').focus(); }
+    };
+    BX.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (e.target === BX) { bTutup(); return; }
+      const b = e.target.closest('button');
+      if (!b) return;
+      if (b.dataset.b === 'tutup') bTutup();
+      if (bSibuk) return;
+      if (b.dataset.b === 'batal') { bTanya = ''; bGambar(); }
+      if (b.dataset.aksi) { bTanya = b.dataset.aksi; bSt(''); bGambar(); const i = bq('.bo-y input'); if (i) i.focus(); }
+      if (b.dataset.no) navigator.clipboard.writeText(b.dataset.no).then(() => { b.textContent = 'Ke-copy'; }, () => { b.textContent = 'Gagal'; });
+    });
+    BX.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const f = e.target;
+      if (f.matches('.bo-cari')) bCari(f.elements.u.value);
+      if (f.matches('.bo-trx')) bTrx();
+      if (f.matches('.bo-y')) bAksi(bTanya, f.elements.v && f.elements.v.value);
+    });
+    on(window, 'keydown', (e) => { if (e.key === 'Escape' && BX.style.display !== 'none') { e.stopPropagation(); bTutup(); } }, true);
+    const bNav = document.createElement('div');
+    bNav.id = 'dk-bo-nav'; bNav.style.cssText = 'display:contents';
+    bNav.innerHTML = '<button type="button" class="ni" title="BO: transaksi, rekening, reset password"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9.5 12 4l9 5.5M5 10v8M10 10v8M14 10v8M19 10v8M3 20h18"/></svg><span class="lbl">BO</span></button>';
+    bNav.firstChild.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); MG.bukaBo(); });
+    if ($('tabs')) $('tabs').appendChild(bNav);
+    onStop(() => { BX.remove(); bNav.remove(); });
+
     // ---------- halaman Setting: isi yang bukan bagian Auto Reply / Sapaan ----------
     const P = $('csw-ar-panel');
     if (P) {
@@ -3512,6 +3786,7 @@ ewallet|MAXIM|MAXIM`.split('\n').map((l) => { const a = l.split('|'); return { t
         if (k === 'skin') { GM_setValue('skin', el.checked); skinApply(); return; }
         if (!I) return;
         if (el.type === 'checkbox') I.set(k, el.checked);
+        else if (k === 'urut') I.set(k, el.value);
         else if (k === 'redMin') { const v = Math.round(+el.value); if (v >= 1 && v <= 120) I.set(k, v); } else { I.set(k, el.value.replace(/\s+/g, ' ').trim().slice(0, 30)); I.nameLog(); }
         isi();
       }));
@@ -3964,7 +4239,7 @@ ewallet|MAXIM|MAXIM`.split('\n').map((l) => { const a = l.split('|'); return { t
             archived: tutup, closed: tutup && !cari && !!el.querySelector('[data-hide]'),   // lagi nyari / di-pin -> ga dibersihkan
             transfer: false, replied: w == null, lastTs: w ? w * 1000 : 0, fromStore: true, typing: false,
             age: 0, ageEl: null, nameEl: el.querySelector('.nm'), open: MG.S.cur === c.id,
-            group: '', mine: !!sec && !sec.classList.contains('queued'),
+            masuk: c.opened_at || c.created || 0, cid: c.id, group: '', mine: !!sec && !sec.classList.contains('queued'),
           });
         }
         return out;
@@ -3995,7 +4270,7 @@ ewallet|MAXIM|MAXIM`.split('\n').map((l) => { const a = l.split('|'); return { t
       try { localStorage.setItem(KEY, JSON.stringify(st)); } catch (e) { /* penuh / diblok */ }
     }
     // setelan per browser: blue = tandai semua yang belum dibalas, red = merah sesudah redMin menit, auto = bersihkan closed
-    const cfg = { blue: true, red: true, redMin: 2, auto: true, top: true, name: '', mate: '', log: [] };   // 2.6.0 + nama saya / kawan
+    const cfg = { blue: true, red: true, redMin: 2, auto: true, urut: 'masuk', name: '', mate: '', log: [] };   // 2.6.0 + nama saya / kawan
     try {
       cfg.auto = localStorage.getItem(KEY_AUTO) !== '0';
       Object.assign(cfg, JSON.parse(localStorage.getItem(KEY_SET)) || {});
@@ -4987,8 +5262,9 @@ html[data-csw-dark] [data-csw="red"][data-csw-t]::after{background:#e5484d;color
       let ordered = false;
       if (box && dir && items.length && A.canOrder(box, items)) { applyOrder(box, items, dir); ordered = true; }
       else clearOrder(box);
-      if (MG) {                            // 2.0.0: yang nunggu paling lama di atas (urutan lain tetap dari panel)
-        const L = cfg.top ? items.filter((it) => it.lastTs && !it.archived && !it.replied).sort((a, b) => a.lastTs - b.lastTs) : [];
+      if (MG) {                            // 2.0.0: urutan daftar chat, dipilih di Setting CS > Daftar chat
+        const L = cfg.urut === 'nunggu' ? items.filter((it) => it.lastTs && !it.archived && !it.replied).sort((a, b) => a.lastTs - b.lastTs)
+          : cfg.urut === 'mega' ? [] : items.filter((it) => !it.archived).sort((a, b) => a.masuk - b.masuk || a.cid - b.cid);   // 2.2.0: urut jam masuk, dibalas pun tetap di tempatnya
         for (const it of items) {
           const i = L.indexOf(it), v = i < 0 ? '' : String(i - 1000);
           if (it.wrap.style.order !== v) it.wrap.style.order = v;
@@ -5060,26 +5336,31 @@ html[data-csw-dark] [data-csw="red"][data-csw-t]::after{background:#e5484d;color
     if (typeof h.APP !== 'function') throw new Error('format file beda (harus versi 1.7.0 ke atas)');
     return h;
   }
-  function fetchCode() {
-    return new Promise((res, rej) => GM_xmlhttpRequest({
-      method: 'GET',
-      url: UPDATE_URL + (UPDATE_URL.includes('?') ? '&' : '?') + 't=' + Date.now(),
-      nocache: true,
-      timeout: 20000,
-      onload: (r) => (r.status === 200 ? res(r.responseText) : rej(new Error('HTTP ' + r.status))),
-      onerror: () => rej(new Error('jaringan error')),
-      ontimeout: () => rej(new Error('timeout')),
-    }));
+  // 2.1.1: dulu lewat GM_xmlhttpRequest ke raw (kadang nyangkut & cache GitHub sampai 5 menit).
+  // Klik tombol -> GitHub API dulu (langsung versi terbaru). Cek diam-diam -> raw dulu (API dibatasi 60x / jam per internet).
+  const UPDATE_API = 'https://api.github.com/repos/stevenkwok07/cs-helper/contents/cs-helper-mega.user.js?ref=main';
+  async function ambil(url, headers, ms) {
+    const c = new AbortController(), t = window.setTimeout(() => c.abort(), ms);
+    try {
+      const r = await window.fetch(url + (url.includes('?') ? '&' : '?') + 't=' + Date.now(), { headers, cache: 'no-store', credentials: 'omit', signal: c.signal });
+      if (r.status !== 200) throw new Error('GitHub HTTP ' + r.status);
+      return await r.text();
+    } catch (e) { throw e.name === 'AbortError' ? new Error('GitHub kelamaan jawab') : e; } finally { window.clearTimeout(t); }
+  }
+  async function fetchCode(klik) {
+    const api = () => ambil(UPDATE_API, { Accept: 'application/vnd.github.raw' }, 8000), raw = () => ambil(UPDATE_URL, {}, 8000);
+    const urut = klik ? [api, raw] : [raw, api];
+    try { return await urut[0](); } catch (e) { return urut[1](); }
   }
 
   const env = { tabId: Math.random().toString(36).slice(2), sock: null, version: VERSION, stop: null };
   const U = { st: 'idle', ver: '', msg: '', h: null, code: '' };
 
-  async function check() {
+  async function check(klik) {
     if (U.st === 'checking' || U.st === 'applying') return;
     U.st = 'checking';
     try {
-      const code = await fetchCode();
+      const code = await fetchCode(klik);
       const h = unpack(code);
       if (cmpVer(h.VERSION, env.version) > 0) Object.assign(U, { st: 'avail', ver: h.VERSION, h, code });
       else U.st = 'latest';
@@ -5116,7 +5397,7 @@ html[data-csw-dark] [data-csw="red"][data-csw-t]::after{background:#e5484d;color
     }
   }
   env.updClick = async () => {
-    if (U.st !== 'avail') await check();
+    if (U.st !== 'avail') await check(true);
     if (U.st === 'avail') apply();
     else if (U.st === 'latest') toast(`✅ Sudah versi terbaru (v${env.version})`);
     else if (U.st === 'error') toast(`⚠️ Gagal cek update: ${U.msg}`);

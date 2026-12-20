@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CS Helper MEGA (Loader)
 // @namespace    botmega-cs
-// @version      1.0.0
+// @version      1.1.0
 // @description  Loader kecil CS Helper MEGA. Kode lengkapnya diambil dari GitHub (stevenkwok07/cs-helper → cs-helper-mega.user.js), disimpan di browser, lalu dijalankan.
 // @match        https://*.chatmegagroup.com/*
 // @match        https://*/transaction*
@@ -25,10 +25,8 @@
 // ==/UserScript==
 
 /* Cara kerja:
- * 1. Halaman dibuka -> kode simpanan langsung jalan, nggak nunggu GitHub.
- * 2. Di belakang, versi GitHub dicek. Lebih baru -> disimpan, kepakai waktu halaman dibuka lagi.
- *    Mau langsung tanpa refresh: tombol Update di panel CS Helper.
- * 3. Pertama kali install -> ambil dari GitHub dulu, baru jalan.
+ * 1. Halaman dibuka -> ambil versi terbaru dari GitHub (maks 2,5 detik), lalu jalan.
+ * 2. GitHub lambat / putus -> kode simpanan di browser yang jalan; versi baru disimpan buat dibuka berikutnya.
  * Loader cuma perlu di-install ulang kalau header di atas berubah (domain / izin baru). */
 (function () {
   'use strict';
@@ -44,13 +42,15 @@
     for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0);
     return false;
   };
-  const ambil = (url, headers) => new Promise((res, rej) => GM_xmlhttpRequest({
-    method: 'GET', url: url + (url.includes('?') ? '&' : '?') + 't=' + Date.now(), headers: headers || {},
-    anonymous: true, nocache: true, timeout: 20000,
-    onload: (r) => (r.status === 200 ? res(r.responseText) : rej(new Error('GitHub HTTP ' + r.status))),
-    onerror: () => rej(new Error('jaringan error')),
-    ontimeout: () => rej(new Error('timeout')),
-  }));
+  // 1.1.0: fetch() biasa dengan batas waktu (GM_xmlhttpRequest kadang nyangkut)
+  async function ambil(url, headers) {
+    const c = new AbortController(), t = setTimeout(() => c.abort(), 8000);
+    try {
+      const r = await fetch(url + (url.includes('?') ? '&' : '?') + 't=' + Date.now(), { headers: headers || {}, cache: 'no-store', credentials: 'omit', signal: c.signal });
+      if (r.status !== 200) throw new Error('GitHub HTTP ' + r.status);
+      return await r.text();
+    } catch (e) { throw e.name === 'AbortError' ? new Error('GitHub kelamaan jawab') : e; } finally { clearTimeout(t); }
+  }
   async function ambilKode() {
     let code;
     try { code = await ambil(API, { Accept: 'application/vnd.github.raw' }); } catch (e) { code = await ambil(RAW); }
@@ -81,17 +81,23 @@
   }
 
   const simpan = GM_getValue(K, null);
-  if (simpan && simpan.code) {
+  const pakaiSimpanan = () => {
+    if (jalan || !simpan || !simpan.code) return;
     try { jalankan(simpan.code); } catch (e) { jalan = false; console.error('[CS Helper MEGA Loader] kode simpanan error, ambil ulang', e); GM_setValue(K, null); }
-  }
+  };
   // halaman transaction (bukan MEGA) cuma buat nyatet alamat panel UG: cukup pakai kode simpanan, nggak usah ke GitHub
-  if (!DI_MEGA) return;
+  if (!DI_MEGA) { pakaiSimpanan(); return; }
+  // 1.1.0: tunggu versi terbaru maks 2,5 detik, jadi 1x refresh langsung dapat yang baru. Lewat itu -> kode simpanan jalan dulu.
+  const tunggu = setTimeout(pakaiSimpanan, 2500);
   ambilKode().then((code) => {
-    const lama = GM_getValue(K, null), v = verDari(code);
-    if (!lama || !lama.code || lebihBaru(v, lama.ver)) GM_setValue(K, { ver: v, code });
-    if (!jalan) jalankan(code);
+    clearTimeout(tunggu);
+    const v = verDari(code), baru = !simpan || !simpan.code || lebihBaru(v, simpan.ver);
+    if (baru) GM_setValue(K, { ver: v, code });
+    if (!jalan) jalankan(baru ? code : simpan.code);
   }).catch((e) => {
     console.error('[CS Helper MEGA Loader] gagal ambil kode:', e);
+    clearTimeout(tunggu);
+    pakaiSimpanan();
     if (!jalan) pesan('gagal ambil kode dari GitHub (' + e.message + '). Cek internet lalu refresh.');
   });
 })();
