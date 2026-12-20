@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CS Helper MEGA (chatmegagroup.com)
 // @namespace    botmega-cs
-// @version      2.0.0
+// @version      2.0.1
 // @description  CS Helper buat panel MEGA Chat: sapaan otomatis, auto reply + centang per chat, Cek WD / Cek TO, Waiting biru/merah, auto clear, catat nama CS (Dibalas oleh), Export arsip ke Excel. Turunan cs-helper.user.js v2.12.4.
 // @match        https://*.chatmegagroup.com/*
 // @match        https://*/transaction*
@@ -356,7 +356,7 @@
       S, state, cur, tidOf,
       name: (c) => G.name(c), waitFrom: (c) => G.wait(c), web: () => G.web(),
       canned: () => (S.canned || []).map((x) => ({ text: x.text, tags: x.codes && x.codes.length ? x.codes : [x.code] })),
-      mayGreet: (id) => { const c = S.chats.get(+id); return !!c && (S.me.accepting || c.agent_id === S.me.id); },
+      mayGreet: (id) => { const c = S.chats.get(+id); return !!c && (S.me.accepting || c.agent_id === S.me.id || GM_getValue('sapaOff', false)); },
       hashtag: (t) => { if (!/^[\/#][^\n]{1,40}$/.test(t)) return t; const h = G.hit(t); return h ? h.text : t; },
       msgKey(mid) {
         const arsip = document.getElementById('v-arch'), c = arsip && !arsip.hidden ? G.AR && G.AR.chat : cur();
@@ -558,6 +558,7 @@ html:not(.csw-skin) #dk-acc{display:none}
 html[data-csw-site="mega"] #list .lbody{display:flex;flex-direction:column}html[data-csw-site="mega"] #list .lbody>.it{flex:none}
 html.csw-skin #csw-wd-cek .dk-wal{margin-left:auto}
 @media (max-width:760px){.dk-box{grid-template-columns:1fr;grid-template-rows:auto 1fr}.dk-nav{flex-direction:row;overflow-x:auto;padding:8px 48px 8px 8px}.dk-nav>b,#ar-conn{display:none}.dk-nav button{white-space:nowrap}#ar-body{padding:16px}.dk-slot{grid-template-columns:1fr 1fr}}
+#dk-sp-st{margin:0 0 14px;padding:10px 13px;border-radius:8px;font-weight:600;background:var(--soft)}#dk-sp-st.ok{color:var(--ok)}
 `;
   const skinOn = () => GM_getValue('skin', true);
   function skinApply() {
@@ -622,7 +623,7 @@ Selamat malam, ada yang bisa kami bantu?`
     const DEBUG = true;
     // 1.4.3: tepat sebelum kirim, cek isi chat. Kalau agent yang ada di chat ini SUDAH BALAS apa pun
     // (sapaan dari komputer lain, atau lo ketik manual) -> sapaan ga dikirim.
-    const ANTRI_SEC = 3;          // kalau 2 agent sama-sama di chat: agent ke-2 nunggu segini detik lebih lama, lalu cek lagi
+    const ANTRI_SEC = 1;          // kalau 2 agent sama-sama di chat: agent ke-2 nunggu segini detik lebih lama, lalu cek lagi
     // =========================================================
 
     if (!AKTIF) return null;
@@ -1420,6 +1421,8 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
             <section data-sec="sapa"><h3>Sapaan otomatis <small id="sp-now"></small></h3>
               <label class="dk-f"><span>Komputer ini</span><select data-s="mode">
                 <option value="utama">Utama: langsung nyapa</option><option value="cadangan">Cadangan: nyapa kalau belum ada yang nyapa</option><option value="off">Off: nggak nyapa</option></select></label>
+              <p id="dk-sp-st" role="status"></p>
+              <label class="dk-c"><input type="checkbox" id="dk-sp-off"> Tetap nyapa walau Terima chat OFF</label>
               <p class="dk-ket">Isi sapaan diambil dari menu Hashtag. Jam pakai WIB.</p>
               <datalist id="dk-tags"></datalist>
               ${SAPA.slots.map((k) => `<div class="dk-slot"><b>${k[0].toUpperCase() + k.slice(1)}</b>
@@ -3319,6 +3322,7 @@ Terima kasih atas pengertian dan kesabarannya, bossku ❤️`;
         else if (k === 'redMin') { const v = Math.round(+el.value); if (v >= 1 && v <= 120) I.set(k, v); } else { I.set(k, el.value.replace(/\s+/g, ' ').trim().slice(0, 30)); I.nameLog(); }
         isi();
       }));
+      q('#dk-sp-off').addEventListener('change', (e) => { GM_setValue('sapaOff', e.target.checked); isi(); });
       q('[data-setor]').addEventListener('click', () => { if (MG.inbox) MG.inbox.upload(true); });
 
       // koneksi BO
@@ -3363,6 +3367,13 @@ Terima kasih atas pengertian dan kesabarannya, bossku ❤️`;
           e.classList.toggle('bad', !t);
           e.closest('.dk-slot').classList.toggle('kini', SAPA.slotNow() === k);
         }
+        const off = !MG.S.me.accepting, tetap = GM_getValue('sapaOff', false), st = q('#dk-sp-st');
+        q('#dk-sp-off').checked = tetap;
+        const s = SAPA.getMode() === 'off' ? 'Sapaan dimatikan di komputer ini.'
+          : off && !tetap ? 'Sapaan lagi berhenti karena Terima chat OFF. Nyalakan Terima chat di menu atas, atau centang pilihan di bawah.'
+            : 'Sapaan aktif. Sekarang pakai #' + SAPA.getTag(SAPA.slotNow()) + '.';
+        if (st.textContent !== s) st.textContent = s;
+        st.className = /^Sapaan aktif/.test(s) ? 'ok' : 'bad';
         const ex = q('#ar-exp details');
         if (ex && !ex.open) ex.open = true;
         const dl = q('#dk-tags'), tags = MG.canned().flatMap((x) => x.tags).map((t) => String(t).replace(/^#/, ''));
