@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CS Helper MEGA (chatmegagroup.com)
 // @namespace    botmega-cs
-// @version      2.2.2
+// @version      2.3.0
 // @description  CS Helper buat panel MEGA Chat: sapaan otomatis, auto reply + centang per chat, Cek WD / Cek TO, Waiting biru/merah, auto clear, catat nama CS (Dibalas oleh), Export arsip ke Excel. Turunan cs-helper.user.js v2.12.4.
 // @match        https://*.chatmegagroup.com/*
 // @match        https://*/transaction*
@@ -409,7 +409,7 @@ html.csw-skin body,html.csw-skin #app{background:var(--base)}
 html.csw-skin .snav button:focus-visible{outline:2px solid var(--k-gold);outline-offset:-2px}
 html.csw-skin #csw-ar-nav .csw-ar-led{position:static;box-shadow:none}
 @media (min-width:761px) and (max-width:1100px){html.csw-skin .main,html.csw-skin .main.noinfo{grid-template-columns:290px minmax(0,1fr)}html.csw-skin .snav button.ni{padding:0 9px!important}html.csw-skin .main.showinfo .info{top:60px;width:min(350px,90vw)}}
-@media (min-width:761px) and (max-width:1280px){html.csw-skin .tabs button.ni:not(.on) .lbl{display:none}html.csw-skin #csw-ar-nav .lbl,html.csw-skin #dk-bo-nav .lbl{display:inline!important}}
+@media (min-width:761px) and (max-width:1280px){html.csw-skin .tabs button.ni:not(.on) .lbl{display:none}html.csw-skin #csw-ar-nav .lbl,html.csw-skin #dk-bo-nav .lbl,html.csw-skin #dk-trx-nav .lbl{display:inline!important}}
 
 /* ---- daftar chat: jam tunggu paling menonjol ---- */
 html.csw-skin .listc .bar{padding:10px 12px 6px}
@@ -563,23 +563,63 @@ html.csw-skin #csw-wd-cek .dk-wal{margin-left:auto}
 #dk-rk input:focus,#dk-rk select:focus,#dk-rk textarea:focus{outline:2px solid var(--brand);outline-offset:-1px}
 #dk-rk .dk-f{margin-bottom:10px;font-size:13.5px}.dk-rk2{display:grid;grid-template-columns:1fr 1.25fr;gap:8px;margin-top:14px}#dk-rk .dk-full{margin-top:2px}
 #dk-rk-h section{border-top:1px solid var(--line);margin-top:16px}#dk-rk .dk-big{overflow-wrap:anywhere}
-#dk-box-bo{position:fixed;inset:0;z-index:58;display:grid;padding:70px 20px 20px;background:rgba(20,8,12,.5)}
-.bo-w{display:flex;flex-direction:column;min-height:0;min-width:0;width:min(1180px,100%);margin:0 auto;background:var(--panel);color:var(--fg);border-radius:14px;overflow:hidden;box-shadow:0 24px 70px rgba(20,8,12,.4)}
-.bo-w header{display:flex;align-items:center;gap:14px;padding:12px 14px 12px 20px;border-bottom:1px solid var(--line);flex:none}.bo-cari{display:flex;gap:8px}
-#bo-st{flex:1;min-width:0;font-size:13.5px;font-weight:600;overflow-wrap:anywhere}#bo-st.ok,.bo-isi .ok{color:var(--ok)}.bo-isi .warn{color:var(--warn)}
-.bo-isi{overflow-y:auto;padding:18px 20px 24px}.bo-isi h3{font-size:16px;margin:22px 0 10px}
-#dk-box-bo input,#dk-box-bo select{border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--fg);padding:8px 10px;font:inherit;font-size:14px}#dk-box-bo input:focus,#dk-box-bo select:focus{outline:2px solid var(--brand);outline-offset:-1px}
-.bo-h{display:flex;align-items:baseline;flex-wrap:wrap;gap:6px 16px}.bo-h h2{margin:0;font-size:24px}.bo-h>b{font-size:17px}.bo-h a{margin-left:auto;color:var(--brand);font-weight:600}.bo-s{font-weight:700}
-.bo-i{display:flex;flex-wrap:wrap;gap:4px 22px;margin:8px 0 14px;font-size:13.5px;color:var(--mut)}.bo-i b{color:var(--fg);font-weight:600}
-.bo-a{display:flex;flex-wrap:wrap;gap:8px}.bo-w button:disabled{opacity:.45;cursor:not-allowed}
-.bo-y{margin-top:12px;padding:14px 16px 4px;border:1.5px solid var(--brand);border-radius:10px;background:var(--tint)}.bo-y h4{margin:0 0 10px;font-size:15px;font-weight:500}
-.bo-r>div{display:grid;grid-template-columns:70px 130px minmax(130px,auto) minmax(0,1fr) 90px auto;align-items:center;gap:12px;padding:8px 0;border-top:1px solid var(--line);font-size:14px}.bo-r code{font:600 15px/1.3 inherit;font-family:inherit;font-variant-numeric:tabular-nums}
-.bo-r .dk-btn2{padding:5px 10px}.bo-trx{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin-bottom:10px;font-size:13.5px}#bo-tn{color:var(--mut)}
-#bo-t{overflow-x:auto}#bo-t table{font-size:13px}#bo-t td{white-space:normal;vertical-align:top;overflow-wrap:anywhere}#bo-t td:first-child,#bo-t .n{white-space:nowrap}#bo-t .n{text-align:right;font-weight:600;font-variant-numeric:tabular-nums}
-.bo-isi details{margin-top:22px}.bo-isi summary{cursor:pointer;font-weight:600}#bo-log p{margin:6px 0;font-size:13px}#bo-log span{color:var(--mut);margin-right:8px}.sibuk .bo-isi{opacity:.6;pointer-events:none}
-@media (max-width:760px){#dk-box-bo{padding:8px}.bo-r>div{grid-template-columns:1fr 1fr}}
-#bo-t th:nth-child(6),#bo-t th:nth-child(7){text-align:right}
-.bo-p{display:flex;flex-wrap:wrap;gap:8px}.bo-p .dk-btn2{font-weight:500}
+
+/* ---- 2.3.0 BO & Transaksi ---- */
+.bo-ov{position:fixed;inset:0;z-index:58;display:grid;padding:68px 18px 18px;background:rgba(24,10,15,.55)}.bo-ov[hidden]{display:none}
+.bo-w{display:flex;flex-direction:column;min-height:0;min-width:0;width:min(1240px,100%);margin:0 auto;background:var(--bg);color:var(--fg);border-radius:16px;overflow:hidden;box-shadow:0 28px 80px rgba(24,10,15,.45)}
+.bo-w button{cursor:pointer;font-family:inherit}.bo-w button:focus-visible{outline:2px solid var(--brand2);outline-offset:2px}.bo-w button:disabled{opacity:.45;cursor:not-allowed}
+.bo-hd{display:flex;align-items:center;gap:12px;padding:12px 14px 12px 18px;background:var(--k-rail);color:#fff;flex:none;flex-wrap:wrap}
+.bo-judul{font-size:17px;margin-right:4px}
+.bo-hd form{display:flex;gap:8px;flex:1 1 420px;max-width:620px}
+.bo-hd input,.bo-hd select{border:0;border-radius:9px;padding:10px 13px;font:inherit;font-size:15px;background:#fff;color:#1e1b20}
+.bo-hd input{flex:1;min-width:0}.bo-hd input:focus,.bo-hd select:focus{outline:3px solid var(--k-gold);outline-offset:0}.bo-hd input:disabled{background:#e9e4e6;color:#6b6470}
+.bo-hd .dk-btn{background:var(--k-gold);border-color:var(--k-gold);color:var(--k-goldfg);padding:0 20px}
+.bo-saran{border:1px dashed rgba(255,255,255,.45);background:none;color:var(--k-ink);border-radius:999px;padding:6px 12px;font-size:13px}.bo-saran:hover{background:var(--k-rail2);color:#fff}.bo-saran b{color:#fff}
+.bo-st{flex:1 1 160px;min-width:0;font-size:13.5px;font-weight:600;color:var(--k-ink);overflow-wrap:anywhere}.bo-st.ok{color:#9be3b6}.bo-st.bad{color:#ffb1a8}
+.bo-hd .dk-x{color:var(--k-ink);margin-left:auto}.bo-hd .dk-x:hover{background:var(--k-rail2);color:#fff}
+.bo-isi{overflow-y:auto;padding:18px 20px 26px;min-height:0;flex:1}
+.bo-kosong{max-width:520px;margin:40px auto;text-align:center;color:var(--mut)}.bo-kosong h3{color:var(--fg);font-size:19px;margin:0 0 8px}.bo-kosong .dk-ket{margin:6px auto}
+.bo-p{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin-top:12px}.bo-p .dk-btn2{font-weight:500;background:var(--panel)}
+.bo-top{display:flex;align-items:flex-start;gap:16px;padding:18px;border-radius:14px;background:var(--panel);border:1px solid var(--line)}
+.bo-top.kena{border-color:var(--bad);box-shadow:inset 5px 0 0 var(--bad)}
+.bo-av{width:54px;height:54px;border-radius:14px;display:grid;place-items:center;background:var(--k-rail);color:var(--k-gold);font-size:24px;font-weight:700;flex:none}
+.bo-nm{flex:1;min-width:0}.bo-nm h2{margin:0;font-size:24px;letter-spacing:-.01em;overflow-wrap:anywhere}.bo-nm>p{margin:2px 0 10px;color:var(--mut);font-size:14px}
+.bo-bs{display:flex;flex-wrap:wrap;gap:6px}
+.bo-b{display:inline-block;padding:3px 10px;border-radius:999px;font-size:12.5px;font-weight:700;background:var(--soft);color:var(--fg);white-space:nowrap}
+.bo-b.ok{background:color-mix(in srgb,var(--ok) 14%,var(--panel));color:var(--ok)}.bo-b.bad{background:color-mix(in srgb,var(--bad) 14%,var(--panel));color:var(--bad)}
+.bo-b.warn{background:color-mix(in srgb,var(--warn) 16%,var(--panel));color:var(--warn)}.bo-b.lv{background:color-mix(in srgb,var(--k-gold) 28%,var(--panel));color:var(--fg)}
+.bo-ak{display:flex;flex-direction:column;align-items:flex-end;gap:8px;flex:none}.bo-ak a{color:var(--brand);font-weight:600;font-size:13.5px}
+.bo-ban{margin:10px 0 0;padding:11px 14px;border-radius:10px;background:var(--bad);color:#fff;font-weight:600;font-size:14px}
+.bo-kpi{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;margin:14px 0}
+.bo-kpi>div{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:11px 14px;min-width:0}.bo-kpi span{display:block;font-size:12.5px;color:var(--mut)}
+.bo-kpi b{display:block;font-size:19px;margin-top:2px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}.bo-kpi b.ok,.tx-sum b.ok,.bo-tb .ok{color:var(--ok)}.bo-kpi b.bad,.tx-sum b.bad,.bo-tb .bad{color:var(--bad)}.tx-sum b.warn,.bo-tb .warn{color:var(--warn)}
+.bo-a{display:flex;flex-wrap:wrap;gap:8px}.bo-a .dk-btn2{background:var(--panel)}
+.bo-y{margin-top:12px;padding:14px 16px 4px;border:1.5px solid var(--brand);border-radius:12px;background:var(--tint)}.bo-y h4{margin:0 0 10px;font-size:15px;font-weight:500}
+.bo-w .dk-f input{width:100%;max-width:420px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--fg);padding:8px 10px;font:inherit}
+.bo-tabs{display:flex;gap:2px;margin:18px 0 0;border-bottom:1px solid var(--line);overflow-x:auto}
+.bo-tabs button{border:0;background:none;padding:10px 14px;font-weight:600;font-size:14px;color:var(--mut);border-bottom:3px solid transparent;margin-bottom:-1px;white-space:nowrap}
+.bo-tabs button:hover{color:var(--fg)}.bo-tabs [aria-selected=true]{color:var(--fg);border-bottom-color:var(--brand)}
+.bo-pane{padding-top:14px;display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:12px;align-items:start}.bo-pane>:not(.bo-sek){grid-column:1/-1}
+.bo-sek{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px 16px}.bo-sek h4{margin:0 0 8px;font-size:14px}
+.bo-sek dl{display:grid;grid-template-columns:minmax(110px,42%) minmax(0,1fr);gap:7px 12px;margin:0;font-size:13.5px}.bo-sek dt{color:var(--mut)}.bo-sek dd{margin:0;font-weight:600;overflow-wrap:anywhere}.bo-sek dd.warn{color:var(--warn)}
+.bo-rk{display:grid;gap:8px}.bo-rk>div{display:grid;grid-template-columns:80px 120px minmax(150px,auto) minmax(0,1fr) auto auto;align-items:center;gap:12px;padding:11px 14px;background:var(--panel);border:1px solid var(--line);border-radius:12px;font-size:14px}
+.bo-rk>div.mati{opacity:.65}.bo-rk code{font:700 16px/1.3 inherit;font-family:inherit;font-variant-numeric:tabular-nums;letter-spacing:.02em}.bo-j{font-size:12px;color:var(--mut)}.bo-rk .dk-btn2{padding:5px 10px}
+.bo-note{white-space:pre-wrap;margin:0;padding:12px 14px;background:var(--panel);border:1px solid var(--line);border-radius:12px;font:inherit;font-size:14px}
+.bo-riw{list-style:none;margin:0;padding:0}.bo-riw li{padding:8px 0;border-bottom:1px solid var(--line);font-size:13.5px}.bo-riw span{color:var(--mut);margin-right:10px;font-variant-numeric:tabular-nums}.bo-riw i{color:var(--mut);font-style:normal}
+.bo-tb{width:100%;border-collapse:collapse;font-size:13px;background:var(--panel)}.bo-tb th{position:sticky;top:0;background:var(--soft);text-align:left;padding:9px 10px;font-size:12.5px;white-space:nowrap;z-index:1}
+.bo-tb td{padding:9px 10px;border-top:1px solid var(--line);vertical-align:top;overflow-wrap:anywhere}.bo-tb .n{text-align:right;white-space:nowrap;font-weight:700;font-variant-numeric:tabular-nums}.bo-tb .w{white-space:nowrap;font-variant-numeric:tabular-nums}
+.bo-tb small{display:block;color:var(--mut);font-size:11.5px}.bo-tb .nt{max-width:260px;color:var(--mut)}.bo-tb tbody tr:hover td{background:var(--hov)}
+.tx-f{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;padding:10px 18px;background:var(--panel);border-bottom:1px solid var(--line);font-size:13.5px;flex:none}
+.tx-f input,.tx-f select,.tx-sr input{border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--fg);padding:7px 9px;font:inherit;font-size:13.5px}
+.tx-seg{display:inline-flex;border:1px solid var(--line);border-radius:9px;overflow:hidden}.tx-seg button{border:0;background:var(--panel);color:var(--fg);padding:7px 12px;font-size:13px;font-weight:600}
+.tx-seg button+button{border-left:1px solid var(--line)}.tx-seg [aria-pressed=true]{background:var(--k-rail);color:#fff}
+.tx-sum{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:12px}.tx-sum>div{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:9px 14px;min-width:120px}
+.tx-sum span{display:block;font-size:12px;color:var(--mut)}.tx-sum b{font-size:18px;font-variant-numeric:tabular-nums}.tx-sr{margin-left:auto;align-self:center}.tx-sr input{width:220px}
+.tx-tb{border:1px solid var(--line);border-radius:12px;overflow:auto;max-height:calc(100vh - 330px)}
+.tx-u,.tx-id{border:0;background:none;padding:0;color:var(--brand);font:inherit;font-weight:700;text-align:left}.tx-id{color:var(--fg);font-weight:500;font-variant-numeric:tabular-nums}.tx-u:hover,.tx-id:hover{text-decoration:underline}
+.sibuk .bo-isi{opacity:.6;pointer-events:none}
+@media (max-width:1100px){.bo-kpi{grid-template-columns:repeat(3,minmax(0,1fr))}.bo-rk>div{grid-template-columns:1fr 1fr}}
+@media (max-width:760px){.bo-ov{padding:8px}.bo-top{flex-wrap:wrap}.bo-ak{flex-direction:row}.bo-kpi{grid-template-columns:1fr 1fr}}
 `;
   const skinOn = () => GM_getValue('skin', true);
   function skinApply() {
@@ -2085,8 +2125,81 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
         return { id, user: b.user, detail: ((a && a.getAttribute('href').match(/member_details\/([^/?#"']+)/)) || [])[1] || id,
           nama: tampil('firstname') || kol(/^account name$/), status: tampil('status'), suspend: tampil('suspend'),
           saldo: kol(/^(credit )?balance$/), ref: kol(/^referral balance$/), terakhir: kol(/^last deposit date$/), masuk: kol(/^last login time$/), daftar: kol(/^created date$/),
+          remark: kol(/^player remark$/), info: heads.map((h, i) => [tx(tr.closest('table').querySelectorAll('thead th')[i]), tr.cells[i] ? bersih(tr.cells[i]) : '']).filter(([h, v]) => h && v && !/^(#|edit|status|suspend)$/i.test(h)),
           bisa: { edit: !!tr.querySelector('[onclick*="edit_button"]'), sandi: !!tr.querySelector('[onclick*="account_password_edit"]') } };
       }
+      // isi sel tanpa pilihan dropdown / tombol (dulu "On" kebaca "On On Off")
+      function bersih(td) {
+        const s = td.querySelector('[id$="_display"]');
+        if (s) return tx(s);
+        const c = td.cloneNode(true);
+        c.querySelectorAll('select,option,input,textarea,button,script,style,i').forEach((e) => e.remove());
+        return tx(c).slice(0, 200);
+      }
+      // 2.3.0: halaman Member Details (Basic Information, Level, Saldo, Status WD, riwayat Status/Suspend, Catatan)
+      async function detail(m) {
+        const d = dok(await hal('/member_details/details/' + encodeURIComponent(m.detail)));
+        const nilai = (td) => {
+          const s = [...td.querySelectorAll('select')].map((e) => (e.options[e.selectedIndex] ? tx(e.options[e.selectedIndex]) : '')).filter(Boolean);
+          if (s.length) return s.join(' / ');
+          const cb = td.querySelector('input[type="checkbox"]');
+          if (cb) return cb.checked ? 'Ya' : 'Tidak';
+          const i = [...td.querySelectorAll('input:not([type=hidden]):not([type=radio]),textarea')].map((e) => String(e.value || e.textContent || '').trim()).filter(Boolean);
+          return i.length ? i.join(' / ') : bersih(td);
+        };
+        const JUDUL = /^(basic information|account information|member level|member deposit bank group|member turnover withdraw status|balance information|rewards program.*|status|notes information)$/i;
+        const sek = [];
+        let cur = null;
+        for (const tr of d.querySelectorAll('tr')) {
+          if (tr.closest('.modal')) continue;
+          const c = [...tr.children], isi = c.filter((x) => tx(x));
+          if (isi.length === 1 && JUDUL.test(tx(isi[0]))) { cur = { h: tx(isi[0]), kv: [] }; sek.push(cur); continue; }
+          if (!cur) continue;
+          for (let i = 0; i < c.length - 1; i++) {
+            const l = tx(c[i]);
+            if (!/:\s*\*?\s*$/.test(l)) continue;
+            const v = nilai(c[i + 1]);
+            if (v) cur.kv.push([l.replace(/\s*:\s*\*?\s*$/, ''), v.slice(0, 200)]);
+          }
+        }
+        const lt = [...d.querySelectorAll('table')].find((x) => { const h = [...x.querySelectorAll('th')].map(tx); return h.includes('Alias') && h.some((y) => /date/i.test(y)); });
+        const nt = d.querySelector('textarea[name="notes"]');
+        return { sek: sek.filter((s) => s.kv.length), log: lt ? [...lt.querySelectorAll('tbody tr')].filter((r) => r.cells.length >= 4).map((r) => [...r.cells].slice(0, 4).map(tx)) : [],
+          notes: nt ? String(nt.value || nt.textContent || '').trim() : '' };
+      }
+      // 2.3.0: halaman Transaksi. by: user_name / transaction_id / acc_num / Search (semua member)
+      let opsi = null;
+      async function opsiTrx() {
+        if (opsi && Date.now() - opsi.at < 30 * 60000) return opsi;
+        const d = dok(await hal('/transaction')), f = d.querySelector('[name="fund_methods[]"]'), k = d.querySelector('input[name="_token"]');
+        if (!k) throw HABIS();
+        tok = k.value;
+        opsi = { at: Date.now(), metode: f ? [...f.options].filter((o) => o.value && o.value !== 'all').map((o) => [o.value, tx(o)]) : [] };
+        return opsi;
+      }
+      async function trx(f) {
+        const b = alamat();
+        for (let i = 0; i < 2; i++) {
+          if (!tok || i) await token(b);
+          const body = new URLSearchParams([['promo_data', '1'], ['show_subsidi', '0'], ['_token', tok], ['daterange', f.dari + '  00:00:00 - ' + f.sampai + '  23:59:59'], ['_token', tok],
+            ['recordType', f.jenis || ''], ['all', '0'], ['form_option', f.by || 'Search'], ['agent_id', '']]);
+          for (const k of ['user_name', 'acc_name', 'acc_num', 'transaction_id', 'ref_id', 'ref_no']) body.append(k, k === f.by ? f.q : '');
+          body.append('status', f.status || 'all');
+          for (const m of f.metode || []) body.append('fund_methods[]', m);
+          body.append('approved_user', ''); body.append('show_promotion', 'on');
+          const d = parse(await hal('/transaction_ajax', body));
+          const t = [...d.querySelectorAll('table')].find((x) => { const h = [...x.querySelectorAll('thead th')].map(tx); return h.some((y) => /user\s*name/i.test(y)) && h.some((y) => /^status/i.test(y)); });
+          if (!t) { if (loginPage(d)) throw HABIS(); continue; }
+          const H = [...t.querySelectorAll('thead th')].map(tx), ix = (re) => H.findIndex((h) => re.test(h));
+          const K = { tgl: ix(/transaction\s*date/i), trx: ix(/transaction\s*id/i), nama: ix(/account\s*name/i), user: ix(/user\s*name/i), refno: ix(/^ref\s*no/i), via: ix(/fund\s*method/i),
+            bank: ix(/bank\s*detail/i), status: ix(/^status/i), debit: ix(/^debit/i), kredit: ix(/^credit/i), oleh: ix(/(confirm|comfirm|reject|approv).*by/i), waktu: ix(/(confirm|comfirm|reject).*time/i), note: ix(/note|remark/i) };
+          const L = [...t.querySelectorAll('tbody tr')].filter((r) => r.cells.length > 5)
+            .map((r) => Object.fromEntries(Object.entries(K).map(([k, n]) => [k, n >= 0 && r.cells[n] ? tx(r.cells[n]).slice(0, 300) : ''])));
+          return f.by === 'user_name' ? L.filter((r) => r.user.toLowerCase() === f.q.toLowerCase()) : L;
+        }
+        throw new Error('BO nggak ngasih tabel transaksi (sesi habis? login ulang di BO)');
+      }
+
       async function rekening(m) {
         const d = dok(await hal('/member_details/bank_listing/' + encodeURIComponent(m.detail))), out = [];
         for (const e of d.querySelectorAll('[id^="acc_no_"]')) {
@@ -2162,7 +2275,7 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
         if (K && z.nama !== s.nama) throw new Error('NAMA MEMBER IKUT BERUBAH, cek langsung di BO sekarang.');
         return { m: z };
       }
-      return { cari: async (u) => baca(await baris(u)), pemilik, rekening, transaksi, sandi, pin, ubah, url: (m) => alamat() + '/member_details/' + encodeURIComponent(m.detail) };
+      return { cari: async (u) => baca(await baris(u)), pemilik, detail, trx, opsiTrx, rekening, transaksi, sandi, pin, ubah, url: (m) => alamat() + '/member_details/' + encodeURIComponent(m.detail) };
     })();
 
     const keys = (q) => GM_listValues().filter((k) => k.startsWith(P + q + '|')).sort();
@@ -3686,77 +3799,123 @@ ewallet|MAXIM|MAXIM`.split('\n').map((l) => { const a = l.split('|'); return { t
     if (rsSet) rsKlik(rsSet);
     semuaRs();
 
-    // ---------- halaman BO: 1 member lengkap ----------
-    const BX = document.createElement('div');
-    BX.id = 'dk-box-bo'; BX.style.display = 'none';
+    // ---------- 2.3.0 HALAMAN BO (member) + HALAMAN TRANSAKSI ----------
+    // Dibuka -> nggak langsung nyari: kursor di kotak cari, username chat cuma jadi pilihan.
     const hari = (n) => { const d = new Date(Date.now() + n * 864e5); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
-    BX.innerHTML = `<div class="bo-w" role="dialog" aria-label="BO member">
-      <header><form class="bo-cari"><input name="u" placeholder="Username atau nomor" aria-label="Username, nomor rekening atau nomor HP" autocomplete="off" spellcheck="false"><button class="dk-btn">Cari</button></form><span id="bo-st" role="status"></span><button type="button" class="dk-x" data-b="tutup" aria-label="Tutup BO">✕</button></header>
-      <div class="bo-isi"><div id="bo-m"></div>
-        <section><h3>Transaksi</h3><form class="bo-trx"><label>Jenis <select name="j"><option value="">Semua</option><option value="1">Withdraw (debit)</option><option value="2">Deposit (credit)</option></select></label>
-          <label>Dari <input type="date" name="a"></label><label>sampai <input type="date" name="z"></label><button class="dk-btn2">Tampilkan</button><span id="bo-tn"></span></form><div id="bo-t"></div></section>
-        <details><summary>Riwayat aksi di komputer ini</summary><div id="bo-log"></div></details></div></div>`;
-    document.body.appendChild(BX);
-    const bq = (s) => BX.querySelector(s), bSt = (t, c) => { const e = bq('#bo-st'); e.textContent = t || ''; e.className = c || ''; };
-    let bm = null, bKe = 0, bSibuk = false, bRek = null, bTanya = '';
-    bq('[name=a]').value = hari(-1); bq('[name=z]').value = hari(0);
-    const bLog = (t) => { const L = GM_getValue('boLog', []); L.unshift([Date.now(), t, MG.inbox ? MG.inbox.cfg.name : '']); GM_setValue('boLog', L.slice(0, 100)); bLogIsi(); };
-    const bLogIsi = () => { bq('#bo-log').innerHTML = GM_getValue('boLog', []).map(([t, x, n]) => `<p><span>${new Date(t).toLocaleString('id-ID', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</span> ${escD(x)}${n ? ' oleh ' + escD(n) : ''}</p>`).join('') || '<p class="dk-kosong">Belum ada.</p>'; };
-    const terkunci = (m) => /^(suspended|yes)$/i.test(m.suspend) || /^off$/i.test(m.status);
+    const angka = (v) => { const x = parseFloat(String(v || '').replace(/,/g, '').replace(/[^\d.\-]/g, '')); return isNaN(x) ? 0 : x; };
+    const rpF = (v) => angka(v).toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+    const stTrx = (s) => (/reject|cancel|fail|gagal/i.test(s) ? 'bad' : /progess|progress|pending|process|double|wait/i.test(s) ? 'warn' : /confirm|approv|success|done|berhasil/i.test(s) ? 'ok' : '');
+    const ID_L = { 'Username': 'Username', 'Account Name': 'Nama rekening', 'Upline Agent': 'Agent', 'Upline Referral ID': 'Upline referral', 'Date Of Birth': 'Tanggal lahir', 'Created Date': 'Tanggal daftar',
+      'Telegram': 'Telegram', 'Home Address': 'Alamat', 'No Cashrebate / Cashback': 'Tanpa cashback', 'Referral Link': 'Link referral', 'No Allow Promotion': 'Tanpa promo', 'No Referral Commission': 'Tanpa komisi referral',
+      'Last Login Date': 'Login terakhir', 'Last Withdrawal': 'WD terakhir', 'Last IP Address': 'IP terakhir', 'Last Deposit': 'Depo terakhir', 'Register Domain': 'Domain daftar', 'IP Register': 'IP daftar',
+      'Member Level': 'Level', 'Level Validity': 'Masa level', 'Level Start Date': 'Level mulai', 'Level Expired Date': 'Level habis', 'Current Deposit/ Required Deposit': 'Deposit / syarat',
+      'Current Turnover/ Required Turnover': 'TO / syarat', 'Auto Mode': 'Mode otomatis', 'Member Level Bank Group': 'Grup bank', 'Game Wallet Withdraw Status': 'Status WD game',
+      'Commission Wallet Withdraw Status': 'Status WD komisi', 'Message': 'Pesan WD', 'Last Deposit Date': 'Tanggal depo terakhir', 'Last Deposit Amount': 'Nominal depo terakhir',
+      'Total TO after Last Deposit': 'TO sejak depo terakhir', 'TO percentage(%)': 'TO tercapai (%)', 'Formula Target': 'Rumus target', 'Balance': 'Saldo', 'Total Deposit': 'Total deposit',
+      'Total Withdrawal': 'Total withdraw', 'Ref Comm': 'Komisi referral', 'Total Promotion': 'Total promo', 'Total SUM': 'Total', 'Status': 'Status', 'Suspend': 'Suspend', 'Latest Update': 'Terakhir diubah' };
+    const ID_S = { 'Basic Information': 'Data member', 'Account Information': 'Aktivitas', 'Member Level': 'Level', 'Member Deposit Bank Group': 'Grup bank deposit', 'Member Turnover Withdraw Status': 'Status withdraw',
+      'Balance Information': 'Saldo & total', 'Status': 'Status akun' };
+    const lab = (k) => ID_L[k.replace(/\s+/g, ' ').trim()] || k;
+
+    function kotak(id, label) {
+      const B = document.createElement('div');
+      B.id = id; B.className = 'bo-ov'; B.hidden = true;
+      B.innerHTML = `<div class="bo-w" role="dialog" aria-label="${label}"></div>`;
+      document.body.appendChild(B);
+      B.addEventListener('click', (e) => { e.stopPropagation(); if (e.target === B) B.hidden = true; });
+      on(window, 'keydown', (e) => { if (e.key === 'Escape' && !B.hidden) { e.stopPropagation(); B.hidden = true; } }, true);
+      onStop(() => B.remove());
+      return B;
+    }
+    const userChat = async () => { const c = MG.cur(); if (!c || !MG.bo) return ''; try { return await MG.bo.user(String(c.id)); } catch (e) { return ''; } };
+
+    // =================== BO: member ===================
+    const BX = kotak('dk-box-bo', 'BO member'), BW = BX.firstChild;
+    BW.innerHTML = `<header class="bo-hd"><b class="bo-judul">BO</b><form class="bo-cari"><input name="u" placeholder="Username, nomor rekening, atau nomor HP" aria-label="Username, nomor rekening, atau nomor HP" autocomplete="off" spellcheck="false"><button class="dk-btn">Cari</button></form>
+        <button type="button" class="bo-saran" data-saran hidden></button><span class="bo-st" role="status"></span><button type="button" class="dk-x" data-tutup aria-label="Tutup">✕</button></header>
+      <div class="bo-isi"></div>`;
+    const bq = (s) => BW.querySelector(s), bSt = (t, c) => { const e = bq('.bo-st'); e.textContent = t || ''; e.className = 'bo-st ' + (c || ''); };
+    let bm = null, bKe = 0, bSibuk = false, bRek = null, bDet = null, bTanya = '', bTab = 'detail';
+    const bLog = (t) => { const L = GM_getValue('boLog', []); L.unshift([Date.now(), t, MG.inbox ? MG.inbox.cfg.name : '']); GM_setValue('boLog', L.slice(0, 100)); };
+    const kunci = (m) => /^(suspended|yes|1)$/i.test(m.suspend) || /^off$/i.test(m.status);
     const AKSI = {
-      sandi: { t: 'Reset password', ya: 'Reset password', f: () => `<label class="dk-f"><span>Password baru</span><input name="v" autocomplete="off" spellcheck="false" value="${escD(GM_getValue('boSandi', ''))}" required></label><p class="dk-ket">Password ini diingat di browser ini buat reset berikutnya.</p>` },
-      pin: { t: 'Reset PIN', ya: 'Reset PIN', f: () => '<p class="dk-ket">PIN lama nggak bisa dipakai lagi. Member bikin PIN baru waktu masuk.</p>' },
-      kunci: { t: 'Kunci akun', ya: 'Kunci akun', f: () => `<label class="dk-f"><span>Alasan</span><input name="v" value="${escD(GM_getValue('boAlasan', 'done'))}" required></label><p class="dk-ket">Status jadi Off dan Suspend jadi Suspended.</p>` },
-      buka: { t: 'Buka kunci', ya: 'Buka kunci', f: () => `<label class="dk-f"><span>Alasan</span><input name="v" value="${escD(GM_getValue('boAlasan', 'done'))}" required></label><p class="dk-ket">Status jadi On dan Suspend jadi No.</p>` },
-      nama: { t: 'Ganti nama', ya: 'Ganti nama', f: () => `<label class="dk-f"><span>Nama baru (sekarang ${escD(bm.nama)})</span><input name="v" autocomplete="off" required></label>` },
+      sandi: { t: 'Reset password', f: () => `<label class="dk-f"><span>Password baru</span><input name="v" autocomplete="off" spellcheck="false" value="${escD(GM_getValue('boSandi', ''))}" required></label><p class="dk-ket">Password ini diingat di browser ini buat reset berikutnya.</p>` },
+      pin: { t: 'Reset PIN', f: () => '<p class="dk-ket">PIN lama nggak bisa dipakai lagi. Member bikin PIN baru waktu masuk.</p>' },
+      kunci: { t: 'Kunci akun', f: () => `<label class="dk-f"><span>Alasan</span><input name="v" value="${escD(GM_getValue('boAlasan', 'done'))}" required></label><p class="dk-ket">Status jadi Off dan Suspend jadi Suspended.</p>` },
+      buka: { t: 'Buka kunci', f: () => `<label class="dk-f"><span>Alasan</span><input name="v" value="${escD(GM_getValue('boAlasan', 'done'))}" required></label><p class="dk-ket">Status jadi On dan Suspend jadi No.</p>` },
+      nama: { t: 'Ganti nama', f: () => `<label class="dk-f"><span>Nama baru (sekarang ${escD(bm.nama)})</span><input name="v" autocomplete="off" required></label>` },
     };
+    const cariDet = (re) => { if (!bDet || typeof bDet === 'string') return ''; for (const s of bDet.sek) for (const [k, v] of s.kv) if (re.test(k)) return v; return ''; };
     function bGambar() {
-      const e = bq('#bo-m');
-      if (!bm) { e.innerHTML = '<p class="dk-kosong">Ketik username, nomor rekening, atau nomor HP, terus klik Cari. Kalau lagi buka chat, username-nya keisi sendiri.</p>'; return; }
-      const k = terkunci(bm), tb = (a, ok) => `<button type="button" class="dk-btn2" data-aksi="${a}" ${ok ? '' : 'disabled title="Akun BO ini nggak punya izinnya"'}>${AKSI[a].t}</button>`;
-      e.innerHTML = `<div class="bo-h"><h2>${escD(bm.user)}</h2><span class="bo-s ${k ? 'bad' : 'ok'}">${k ? 'Terkunci' : 'Aktif'}</span><b>Saldo ${escD(bm.saldo || '-')}</b><a href="${escD(WDQ.bo.url(bm))}" target="_blank" rel="noopener">Buka di BO</a></div>
-        <p class="bo-i">${[['Nama', bm.nama], ['Saldo referral', bm.ref], ['Depo terakhir', bm.terakhir], ['Login terakhir', bm.masuk], ['Daftar', bm.daftar]].filter((x) => x[1]).map(([a, b]) => `<span>${a} <b>${escD(b)}</b></span>`).join('')}</p>
-        <div class="bo-a">${tb('sandi', bm.bisa.sandi)}${tb('pin', bm.bisa.sandi)}${k ? tb('buka', bm.bisa.edit) : tb('kunci', bm.bisa.edit)}${tb('nama', bm.bisa.edit)}</div>
-        ${bTanya ? `<form class="bo-y"><h4>${AKSI[bTanya].t} <b>${escD(bm.user)}</b>?</h4>${AKSI[bTanya].f()}<div class="dk-row"><button class="dk-btn">${AKSI[bTanya].ya}</button><button type="button" class="dk-btn2" data-b="batal">Batal</button></div></form>` : ''}
-        <section><h3>Rekening &amp; e-wallet</h3>${bRek === null ? '<p class="dk-kosong">Memuat…</p>' : typeof bRek === 'string' ? `<p class="dk-err">${escD(bRek)}</p>` : bRek.length
-          ? `<div class="bo-r">${bRek.map((r) => `<div><span>${escD(r.jenis)}</span><b>${escD(r.bank)}</b><code>${escD(r.no)}</code><span>${escD(r.nama)}</span><span class="${/inactive|off|suspend/i.test(r.status) ? 'bad' : 'ok'}">${escD(r.status)}</span><button type="button" class="dk-btn2" data-no="${escD(r.no)}">Copy nomor</button></div>`).join('')}</div>` : '<p class="dk-kosong">Belum ada rekening.</p>'}</section>`;
+      const e = bq('.bo-isi');
+      if (!bm) {
+        e.innerHTML = `<div class="bo-kosong"><h3>Cari member</h3><p>Ketik <b>username</b>, <b>nomor rekening</b>, atau <b>nomor HP</b>, terus Enter.</p><p class="dk-ket">Angka semua dibaca sebagai nomor. Ada hurufnya dibaca sebagai username.</p></div>`;
+        return;
+      }
+      const sus = /^(suspended|yes|1)$/i.test(bm.suspend), off = /^off$/i.test(bm.status), lv = cariDet(/^member level$/i), log1 = bDet && bDet.log && bDet.log[0];
+      const flag = bDet && typeof bDet !== 'string' ? [['No Allow Promotion', 'Tanpa promo'], ['No Cashrebate / Cashback', 'Tanpa cashback'], ['No Referral Commission', 'Tanpa komisi ref']]
+        .filter(([k]) => cariDet(new RegExp('^' + k.replace(/[/()]/g, '\\$&') + '$', 'i')) === 'Ya').map(([, t]) => `<span class="bo-b warn">${t}</span>`).join('') : '';
+      const kpi = [['Saldo', bm.saldo || cariDet(/^balance$/i)], ['Total deposit', cariDet(/^total deposit$/i)], ['Total withdraw', cariDet(/^total withdrawal$/i)], ['Komisi referral', bm.ref || cariDet(/^ref comm$/i)]];
+      const wdG = cariDet(/^game wallet withdraw status$/i);
+      const tb = (a, ok) => `<button type="button" class="dk-btn2" data-aksi="${a}" ${ok ? '' : 'disabled title="Akun BO ini nggak punya izinnya"'}>${AKSI[a].t}</button>`;
+      const nRek = Array.isArray(bRek) ? bRek.length : '';
+      e.innerHTML = `
+        <section class="bo-top ${sus || off ? 'kena' : ''}">
+          <div class="bo-av" aria-hidden="true">${escD((bm.user[0] || '?').toUpperCase())}</div>
+          <div class="bo-nm"><h2>${escD(bm.user)}</h2><p>${escD(bm.nama || '-')}${cariDet(/^upline agent$/i) ? ' · agent ' + escD(cariDet(/^upline agent$/i)) : ''}</p>
+            <div class="bo-bs"><span class="bo-b ${off ? 'bad' : 'ok'}">Status ${escD(bm.status || '-')}</span><span class="bo-b ${sus ? 'bad' : 'ok'}">Suspend ${escD(bm.suspend || '-')}</span>
+              ${lv ? `<span class="bo-b lv">${escD(lv)}</span>` : ''}${bm.remark ? `<span class="bo-b bad">${escD(bm.remark)}</span>` : ''}${flag}</div></div>
+          <div class="bo-ak"><button type="button" class="dk-btn" data-b="trx">Lihat transaksi</button><a href="${escD(WDQ.bo.url(bm))}" target="_blank" rel="noopener">Buka di BO</a></div>
+        </section>
+        ${sus || off ? `<p class="bo-ban">Akun ini ${sus ? 'di-suspend' : ''}${sus && off ? ' dan ' : ''}${off ? 'statusnya Off' : ''}.${log1 ? ` Terakhir: ${escD(log1[0])} oleh ${escD(log1[2])}, ${escD(log1[1])}${log1[3] ? ', alasan "' + escD(log1[3]) + '"' : ''}.` : ''}</p>` : ''}
+        <div class="bo-kpi">${kpi.map(([k, v]) => `<div><span>${k}</span><b>${v ? escD(rpF(v)) : bDet === null ? '…' : '-'}</b></div>`).join('')}
+          <div><span>Status WD game</span><b class="${/off|inactive|disable/i.test(wdG) ? 'bad' : wdG ? 'ok' : ''}">${escD(wdG || (bDet === null ? '…' : '-'))}</b></div></div>
+        <div class="bo-a">${tb('sandi', bm.bisa.sandi)}${tb('pin', bm.bisa.sandi)}${kunci(bm) ? tb('buka', bm.bisa.edit) : tb('kunci', bm.bisa.edit)}${tb('nama', bm.bisa.edit)}</div>
+        ${bTanya ? `<form class="bo-y"><h4>${AKSI[bTanya].t} <b>${escD(bm.user)}</b>?</h4>${AKSI[bTanya].f()}<div class="dk-row"><button class="dk-btn">${AKSI[bTanya].t}</button><button type="button" class="dk-btn2" data-b="batal">Batal</button></div></form>` : ''}
+        <nav class="bo-tabs" role="tablist">${[['detail', 'Detail'], ['rek', 'Rekening' + (nRek !== '' ? ' (' + nRek + ')' : '')], ['log', 'Riwayat status' + (bDet && bDet.log ? ' (' + bDet.log.length + ')' : '')], ['note', 'Catatan'], ['riw', 'Aksi di sini']]
+          .map(([k, t]) => `<button type="button" role="tab" data-tab="${k}" aria-selected="${bTab === k}">${t}</button>`).join('')}</nav>
+        <div class="bo-pane">${pane()}</div>`;
     }
-    async function bTrx() {
-      if (!bm) return;
-      const ke = bKe, e = bq('#bo-t'), n = bq('#bo-tn');
-      e.innerHTML = '<p class="dk-kosong">Memuat transaksi…</p>'; n.textContent = '';
-      let h;
-      try {
-        const L = await WDQ.bo.transaksi(bm.user, bq('[name=j]').value, bq('[name=a]').value, bq('[name=z]').value);
-        if (ke !== bKe) return;
-        n.textContent = L.length + ' transaksi';
-        const nol = (v) => (/^0(\.0+)?$/.test(v.replace(/,/g, '')) ? '' : v);
-        h = L.length ? `<table><thead><tr>${['Tanggal', 'ID', 'Via', 'Bank', 'Status', 'Debit', 'Kredit', 'Oleh', 'Catatan'].map((x) => `<th>${x}</th>`).join('')}</tr></thead><tbody>${L.map((r) => `<tr><td>${escD(r.tgl)}</td><td>${escD(r.trx)}</td><td>${escD(r.via)}</td><td>${escD(r.bank)}</td>
-          <td class="${/reject|cancel|fail/i.test(r.status) ? 'bad' : /pending|double|process/i.test(r.status) ? 'warn' : 'ok'}">${escD(r.status)}</td><td class="n">${escD(nol(r.debit))}</td><td class="n">${escD(nol(r.kredit))}</td><td>${escD(r.oleh)}</td><td>${escD(r.note)}</td></tr>`).join('')}</tbody></table>` : '<p class="dk-kosong">Nggak ada transaksi di tanggal itu.</p>';
-      } catch (x) { if (ke !== bKe) return; h = `<p class="dk-err">${escD(x.message)}</p>`; }
-      e.innerHTML = h;
+    function pane() {
+      if (bTab === 'rek') {
+        if (bRek === null) return '<p class="dk-kosong">Memuat rekening…</p>';
+        if (typeof bRek === 'string') return `<p class="dk-err">${escD(bRek)}</p>`;
+        if (!bRek.length) return '<p class="dk-kosong">Belum ada rekening.</p>';
+        return `<div class="bo-rk">${bRek.map((r) => `<div class="${/inactive|off|suspend|block/i.test(r.status) ? 'mati' : ''}"><span class="bo-j">${escD(r.jenis)}</span><b>${escD(r.bank)}</b><code>${escD(r.no)}</code><span>${escD(r.nama)}</span>
+          <span class="bo-b ${/inactive|off|suspend|block/i.test(r.status) ? 'bad' : 'ok'}">${escD(r.status || '-')}</span><button type="button" class="dk-btn2" data-no="${escD(r.no)}">Copy nomor</button></div>`).join('')}</div>`;
+      }
+      if (bDet === null) return '<p class="dk-kosong">Memuat detail…</p>';
+      if (typeof bDet === 'string') return `<p class="dk-err">${escD(bDet)}</p>` + (bTab === 'detail' ? daftar() : '');
+      if (bTab === 'log') return bDet.log.length ? `<table class="bo-tb"><thead><tr><th>Aksi</th><th>Waktu</th><th>Oleh</th><th>Alasan</th></tr></thead><tbody>${bDet.log.map((r) => `<tr>${r.map((x, i) => `<td class="${i === 0 ? stTrx(x) || (/suspend|off|lock/i.test(x) ? 'bad' : /unsuspend|on|unlock/i.test(x) ? 'ok' : '') : ''}">${escD(x)}</td>`).join('')}</tr>`).join('')}</tbody></table>` : '<p class="dk-kosong">Belum pernah diubah.</p>';
+      if (bTab === 'note') return bDet.notes ? `<pre class="bo-note">${escD(bDet.notes)}</pre>` : '<p class="dk-kosong">Nggak ada catatan.</p>';
+      if (bTab === 'riw') { const L = GM_getValue('boLog', []); return L.length ? `<ul class="bo-riw">${L.map(([t, x, n]) => `<li><span>${new Date(t).toLocaleString('id-ID', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</span>${escD(x)}${n ? ' <i>oleh ' + escD(n) + '</i>' : ''}</li>`).join('')}</ul>` : '<p class="dk-kosong">Belum ada aksi dari komputer ini.</p>'; }
+      return bDet.sek.filter((s) => !/^status$/i.test(s.h)).map((s) => `<section class="bo-sek"><h4>${escD(ID_S[s.h] || s.h)}</h4><dl>${s.kv.filter(([k]) => !/^(username|balance|ref comm|status|suspend)$/i.test(k.trim()))
+        .map(([k, v]) => `<dt>${escD(lab(k))}</dt><dd class="${v === 'Ya' ? 'warn' : ''}">${escD(v)}</dd>`).join('')}</dl></section>`).join('') + daftar();
     }
-    async function bRekening() {
-      const ke = bKe, m = bm;
-      let r;
-      try { r = await WDQ.bo.rekening(m); } catch (e) { r = e.message; }
-      if (ke === bKe) { bRek = r; if (!bTanya) bGambar(); }
+    // kolom Account List yang nggak ada di detail
+    function daftar() {
+      const L = (bm.info || []).filter(([h]) => /bank|e-wallet|telegram|first deposit|last deposit|last login|referral|own ref|bank group|domain|ip register/i.test(h));
+      return L.length ? `<section class="bo-sek"><h4>Dari Account List</h4><dl>${L.map(([k, v]) => `<dt>${escD(k)}</dt><dd>${escD(v)}</dd>`).join('')}</dl></section>` : '';
     }
+    const muat = (ke, m) => {
+      WDQ.bo.rekening(m).then((r) => r, (e) => e.message).then((r) => { if (ke === bKe) { bRek = r; if (!bTanya) bGambar(); } });
+      WDQ.bo.detail(m).then((r) => r, (e) => 'Detail nggak kebaca: ' + e.message).then((r) => { if (ke === bKe) { bDet = r; if (!bTanya) bGambar(); } });
+    };
     async function bCari(user) {
       user = String(user || '').trim();
-      if (!user) { bSt('Isi username atau nomor dulu.', 'bad'); return; }
+      if (!user) { bSt('Isi username atau nomor dulu.', 'bad'); bq('[name=u]').focus(); return; }
       if (bSibuk) { bSt('Tunggu, aksi sebelumnya masih jalan.', 'bad'); return; }
       const ke = ++bKe;
-      bm = null; bRek = null; bTanya = ''; bq('[name=u]').value = user; bq('#bo-t').innerHTML = ''; bq('#bo-tn').textContent = '';
-      bGambar(); bSt('Mencari ' + user + '…');
+      bm = null; bRek = null; bDet = null; bTanya = ''; bTab = 'detail'; bq('[name=u]').value = user;
+      bq('.bo-isi').innerHTML = '<div class="bo-kosong"><p>Mencari…</p></div>'; bSt('Mencari ' + user + '…');
       try {
         let lewat = '', siap = null;
         if (/^\+?[\d\s.\-]+$/.test(user) && user.replace(/\D/g, '').length >= 5) {      // angka semua = nomor; ada hurufnya = username
           const P = await WDQ.bo.pemilik(user);
           if (ke !== bKe) return;
-          if (P.length > 1) {                      // nomor dipakai beberapa member -> CS yang milih, nggak ditebak
+          if (P.length > 1) {
             bSt(P.length + ' member pakai nomor ini, pilih satu.');
-            bq('#bo-m').innerHTML = `<div class="bo-p">${P.slice(0, 30).map((x) => `<button type="button" class="dk-btn2" data-pilih="${escD(x.user)}"><b>${escD(x.user)}</b> ${escD(x.nama)}</button>`).join('')}</div>`;
+            bq('.bo-isi').innerHTML = `<div class="bo-kosong"><h3>Pilih member</h3><div class="bo-p">${P.slice(0, 30).map((x) => `<button type="button" class="dk-btn2" data-pilih="${escD(x.user)}"><b>${escD(x.user)}</b> ${escD(x.nama)}</button>`).join('')}</div></div>`;
             return;
           }
           if (P.length) { lewat = 'Ketemu dari nomor ' + user + '.'; user = P[0].user; siap = P[0].m; }
@@ -3764,9 +3923,8 @@ ewallet|MAXIM|MAXIM`.split('\n').map((l) => { const a = l.split('|'); return { t
         let m;
         try { m = siap || await WDQ.bo.cari(user); } catch (e) { throw !lewat && /^\+?[\d\s.\-]+$/.test(user) && /nggak ketemu/.test(e.message) ? new Error('Nomor ' + user + ' nggak ketemu di BO.') : e; }
         if (ke !== bKe) return;
-        bm = m; bSt(lewat, 'ok'); bGambar();
-        bRekening(); bTrx();
-      } catch (e) { if (ke === bKe) bSt(e.message, 'bad'); }
+        bm = m; bSt(lewat, 'ok'); bGambar(); muat(ke, m);
+      } catch (e) { if (ke === bKe) { bSt(e.message, 'bad'); bGambar(); } }
     }
     async function bAksi(a, v) {
       if (!bm || bSibuk) return;
@@ -3780,48 +3938,135 @@ ewallet|MAXIM|MAXIM`.split('\n').map((l) => { const a = l.split('|'); return { t
         if (a === 'pin') await WDQ.bo.pin(m);
         if (a === 'kunci' || a === 'buka') { GM_setValue('boAlasan', v); x = await WDQ.bo.ubah(m, { kunci: a === 'kunci', alasan: v }); }
         if (a === 'nama') x = await WDQ.bo.ubah(m, { nama: v.toUpperCase() });
-        if (x && x.m) bm = x.m;
+        if (x && x.m) { bm = x.m; bDet = null; muat(bKe, bm); }
         bTanya = '';
         bSt(x && x.sama ? m.user + ' memang sudah begitu, nggak ada yang diubah.' : AKSI[a].t + ' ' + m.user + ' berhasil.', 'ok');
         if (!(x && x.sama)) bLog(AKSI[a].t + ' ' + m.user + (a === 'nama' ? ' dari ' + m.nama + ' jadi ' + v.toUpperCase() : ''));
       } catch (e) { bSt(e.message, 'bad'); bLog(AKSI[a].t + ' ' + m.user + ' GAGAL: ' + e.message); }
       bSibuk = false; BX.classList.remove('sibuk'); bGambar();
     }
-    const bTutup = () => { BX.style.display = 'none'; };
-    MG.bukaBo = async () => {
-      BX.style.display = ''; bLogIsi();
-      const c = MG.cur();
-      let u = '';
-      if (c && MG.bo) { try { u = await MG.bo.user(String(c.id)); } catch (e) { /* */ } }
-      if (bSibuk || BX.style.display === 'none') return;
-      if (u && (!bm || bm.user.toLowerCase() !== u.toLowerCase())) bCari(u); else if (!bm) { bGambar(); bq('[name=u]').focus(); }
-    };
+    async function saran(B, q) {
+      const b = B.querySelector('[data-saran]'), u = await userChat();
+      b.hidden = !u; if (u) { b.dataset.u = u; b.innerHTML = 'Pakai username chat: <b>' + escD(u) + '</b>'; }
+      q.focus(); q.select();
+    }
+    MG.bukaBo = () => { BX.hidden = false; if (!bm) bGambar(); saran(BX, bq('[name=u]')); };
     BX.addEventListener('click', (e) => {
-      e.stopPropagation();
-      if (e.target === BX) { bTutup(); return; }
       const b = e.target.closest('button');
       if (!b) return;
-      if (b.dataset.b === 'tutup') bTutup();
+      if ('tutup' in b.dataset) { BX.hidden = true; return; }
       if (bSibuk) return;
+      if ('saran' in b.dataset) { bCari(b.dataset.u); return; }
       if (b.dataset.pilih) { bCari(b.dataset.pilih); return; }
+      if (b.dataset.b === 'trx' && bm) { MG.bukaTrx({ by: 'user_name', q: bm.user, cari: true }); return; }
       if (b.dataset.b === 'batal') { bTanya = ''; bGambar(); }
-      if (b.dataset.aksi) { bTanya = b.dataset.aksi; bSt(''); bGambar(); const i = bq('.bo-y input'); if (i) i.focus(); }
+      if (b.dataset.tab) { bTab = b.dataset.tab; bq('.bo-pane').innerHTML = pane(); BW.querySelectorAll('[data-tab]').forEach((x) => x.setAttribute('aria-selected', x === b)); }
+      if (b.dataset.aksi) { bTanya = b.dataset.aksi; bSt(''); bGambar(); const i = bq('.bo-y input'); if (i) i.focus(); else bq('.bo-y .dk-btn').focus(); }
       if (b.dataset.no) navigator.clipboard.writeText(b.dataset.no).then(() => { b.textContent = 'Ke-copy'; }, () => { b.textContent = 'Gagal'; });
     });
     BX.addEventListener('submit', (e) => {
       e.preventDefault();
       const f = e.target;
       if (f.matches('.bo-cari')) bCari(f.elements.u.value);
-      if (f.matches('.bo-trx')) bTrx();
       if (f.matches('.bo-y')) bAksi(bTanya, f.elements.v && f.elements.v.value);
     });
-    on(window, 'keydown', (e) => { if (e.key === 'Escape' && BX.style.display !== 'none') { e.stopPropagation(); bTutup(); } }, true);
-    const bNav = document.createElement('div');
-    bNav.id = 'dk-bo-nav'; bNav.style.cssText = 'display:contents';
-    bNav.innerHTML = '<button type="button" class="ni" title="BO: transaksi, rekening, reset password"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9.5 12 4l9 5.5M5 10v8M10 10v8M14 10v8M19 10v8M3 20h18"/></svg><span class="lbl">BO</span></button>';
-    bNav.firstChild.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); MG.bukaBo(); });
-    if ($('tabs')) $('tabs').appendChild(bNav);
-    onStop(() => { BX.remove(); bNav.remove(); });
+
+    // =================== TRANSAKSI ===================
+    const TX = kotak('dk-box-trx', 'Transaksi'), TW = TX.firstChild;
+    TW.innerHTML = `<header class="bo-hd"><b class="bo-judul">Transaksi</b><form class="tx-cari"><select name="by" aria-label="Cari berdasarkan"><option value="user_name">Username</option><option value="transaction_id">ID transaksi</option><option value="acc_num">Nomor rekening</option><option value="Search">Semua member</option></select>
+        <input name="q" placeholder="Username, ID transaksi, atau nomor" aria-label="Yang dicari" autocomplete="off" spellcheck="false"><button class="dk-btn">Cari</button></form>
+        <button type="button" class="bo-saran" data-saran hidden></button><span class="bo-st" role="status"></span><button type="button" class="dk-x" data-tutup aria-label="Tutup">✕</button></header>
+      <div class="tx-f">
+        <div class="tx-seg" role="group" aria-label="Tanggal">${[['0', 'Hari ini'], ['1', 'Kemarin'], ['7', '7 hari'], ['30', '30 hari']].map(([k, t]) => `<button type="button" data-hr="${k}">${t}</button>`).join('')}</div>
+        <label>Dari <input type="date" name="a"></label><label>sampai <input type="date" name="z"></label>
+        <div class="tx-seg" role="group" aria-label="Jenis">${[['', 'Semua'], ['2', 'Deposit'], ['1', 'Withdraw']].map(([k, t]) => `<button type="button" data-jn="${k}">${t}</button>`).join('')}</div>
+        <select name="st" aria-label="Status"><option value="all">Semua status</option><option value="1">In progress</option><option value="2">Confirm</option><option value="3">Reject</option><option value="4">Cancelled</option></select>
+        <select name="mt" aria-label="Metode"><option value="">Semua metode</option></select>
+      </div>
+      <div class="bo-isi tx-isi"></div>`;
+    const tq = (s) => TW.querySelector(s), tSt = (t, c) => { const e = tq('.bo-st'); e.textContent = t || ''; e.className = 'bo-st ' + (c || ''); };
+    let tL = null, tKe = 0, tJn = '', tMax = 200, tSaring = '';
+    const tHr = (n) => { tq('[name=a]').value = hari(n === '1' ? -1 : -Math.max(0, +n - 1)); tq('[name=z]').value = hari(n === '1' ? -1 : 0); tTanda(); };
+    const tTanda = () => {
+      const a = tq('[name=a]').value, z = tq('[name=z]').value;
+      TW.querySelectorAll('[data-hr]').forEach((b) => { const n = b.dataset.hr; b.setAttribute('aria-pressed', a === hari(n === '1' ? -1 : -Math.max(0, +n - 1)) && z === hari(n === '1' ? -1 : 0)); });
+      TW.querySelectorAll('[data-jn]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.jn === tJn));
+    };
+    tHr('0');
+    const tPh = () => { const by = tq('[name=by]').value, i = tq('[name=q]'); i.disabled = by === 'Search'; i.placeholder = { user_name: 'Username member', transaction_id: 'ID transaksi', acc_num: 'Nomor rekening / HP', Search: 'Semua member (maks 1 hari)' }[by]; };
+    tq('[name=by]').addEventListener('change', () => { tPh(); if (!tq('[name=q]').disabled) tq('[name=q]').focus(); });
+    function tGambar() {
+      const e = tq('.tx-isi');
+      if (tL === null) { e.innerHTML = '<div class="bo-kosong"><h3>Cari transaksi</h3><p>Pilih cari pakai apa, ketik, terus Enter. Tanggal, jenis, status, dan metode bisa diatur di atas.</p></div>'; return; }
+      if (typeof tL === 'string') { e.innerHTML = `<div class="bo-kosong"><p class="dk-err">${escD(tL)}</p></div>`; return; }
+      const s = tSaring.toLowerCase(), L = s ? tL.filter((r) => Object.values(r).join(' ').toLowerCase().includes(s)) : tL;
+      const dep = L.reduce((a, r) => a + angka(r.kredit), 0), wd = L.reduce((a, r) => a + angka(r.debit), 0);
+      const n = (re) => L.filter((r) => re.test(r.status)).length;
+      e.innerHTML = `<div class="tx-sum"><div><span>Transaksi</span><b>${L.length}</b></div><div><span>Deposit</span><b class="ok">${rpF(dep)}</b></div><div><span>Withdraw</span><b class="bad">${rpF(wd)}</b></div>
+          <div><span>In progress</span><b class="warn">${n(/progess|progress|pending|process/i)}</b></div><div><span>Reject / cancel</span><b class="bad">${n(/reject|cancel/i)}</b></div>
+          <label class="tx-sr"><input name="sr" placeholder="Saring hasil" value="${escD(tSaring)}" aria-label="Saring hasil"></label></div>
+        ${L.length ? `<div class="tx-tb"><table class="bo-tb"><thead><tr><th>Waktu</th><th>Username</th><th>ID</th><th>Metode</th><th>Rekening</th><th>Status</th><th class="n">Deposit</th><th class="n">Withdraw</th><th>Diproses</th><th>Catatan</th></tr></thead><tbody>
+          ${L.slice(0, tMax).map((r) => `<tr><td class="w">${escD(r.tgl)}</td><td><button type="button" class="tx-u" data-user="${escD(r.user)}" title="Buka member di BO">${escD(r.user)}</button></td>
+            <td><button type="button" class="tx-id" data-no="${escD(r.trx)}" title="Copy ID">${escD(r.trx)}</button></td><td>${escD(r.via)}</td><td>${escD(r.bank)}</td><td><span class="bo-b ${stTrx(r.status)}">${escD(r.status)}</span></td>
+            <td class="n ok">${angka(r.kredit) ? rpF(r.kredit) : ''}</td><td class="n bad">${angka(r.debit) ? rpF(r.debit) : ''}</td><td>${escD(r.oleh)}${r.waktu ? `<small>${escD(r.waktu)}</small>` : ''}</td><td class="nt">${escD(r.note)}</td></tr>`).join('')}
+          </tbody></table></div>${L.length > tMax ? `<button type="button" class="dk-btn2 dk-full" data-lagi>Tampilkan ${Math.min(200, L.length - tMax)} lagi (dari ${L.length})</button>` : ''}` : '<div class="bo-kosong"><p>Nggak ada transaksi yang cocok.</p></div>'}`;
+      const sr = tq('[name=sr]');
+      sr.addEventListener('input', () => { tSaring = sr.value; tMax = 200; const p = sr.selectionStart; tGambar(); const x = tq('[name=sr]'); x.focus(); x.setSelectionRange(p, p); });
+    }
+    async function tCari() {
+      const by = tq('[name=by]').value, q = tq('[name=q]').value.trim(), a = tq('[name=a]').value, z = tq('[name=z]').value;
+      if (by !== 'Search' && !q) { tSt('Isi yang mau dicari dulu.', 'bad'); tq('[name=q]').focus(); return; }
+      if (!a || !z || a > z) { tSt('Tanggalnya belum bener.', 'bad'); return; }
+      if (by === 'Search' && a !== z) { tSt('Semua member cuma bisa 1 hari (datanya berat). Pilih Hari ini atau Kemarin.', 'bad'); return; }
+      const ke = ++tKe;
+      tL = null; tMax = 200; tSaring = ''; tq('.tx-isi').innerHTML = '<div class="bo-kosong"><p>Mencari…</p></div>'; tSt('Mencari…');
+      const t0 = Date.now();
+      try {
+        const L = await WDQ.bo.trx({ by, q: by === 'acc_num' ? q.replace(/\D/g, '') : q, dari: a, sampai: z, jenis: tJn, status: tq('[name=st]').value, metode: tq('[name=mt]').value ? [tq('[name=mt]').value] : [] });
+        if (ke !== tKe) return;
+        tL = L; tSt(L.length + ' transaksi · ' + ((Date.now() - t0) / 1000).toFixed(1) + ' dtk', 'ok');
+      } catch (e) { if (ke !== tKe) return; tL = e.message; tSt(''); }
+      tGambar();
+    }
+    MG.bukaTrx = (o) => {
+      TX.hidden = false; BX.hidden = true;
+      if (o) { tq('[name=by]').value = o.by; tq('[name=q]').value = o.q; tPh(); }
+      if (tL === null) tGambar();
+      WDQ.bo.opsiTrx().then((x) => {
+        const s = tq('[name=mt]');
+        if (s.options.length > 1) return;
+        s.insertAdjacentHTML('beforeend', x.metode.map(([v, t]) => `<option value="${escD(v)}">${escD(t)}</option>`).join(''));
+      }, () => {});
+      if (o && o.cari) { tCari(); return; }
+      saran(TX, tq('[name=q]'));
+    };
+    TX.addEventListener('click', (e) => {
+      const b = e.target.closest('button');
+      if (!b) return;
+      if ('tutup' in b.dataset) { TX.hidden = true; return; }
+      if ('saran' in b.dataset) { tq('[name=by]').value = 'user_name'; tq('[name=q]').value = b.dataset.u; tPh(); tCari(); return; }
+      if (b.dataset.hr != null) { tHr(b.dataset.hr); if (tL !== null) tCari(); }
+      if (b.dataset.jn != null) { tJn = b.dataset.jn; tTanda(); if (tL !== null) tCari(); }
+      if ('lagi' in b.dataset) { tMax += 200; tGambar(); }
+      if (b.dataset.user) { TX.hidden = true; MG.bukaBo(); bCari(b.dataset.user); }
+      if (b.dataset.no) { navigator.clipboard.writeText(b.dataset.no).then(() => { tSt('ID ' + b.dataset.no + ' ke-copy.', 'ok'); }, () => {}); }
+    });
+    TX.addEventListener('submit', (e) => { e.preventDefault(); if (e.target.matches('.tx-cari')) tCari(); });
+    TW.querySelectorAll('[name=a],[name=z]').forEach((i) => i.addEventListener('change', () => { tTanda(); if (tL !== null) tCari(); }));
+    TW.querySelectorAll('[name=st],[name=mt]').forEach((i) => i.addEventListener('change', () => { if (tL !== null) tCari(); }));
+    tPh();
+
+    // tombol di menu atas
+    const navB = (id, t, svg, f) => {
+      const n = document.createElement('div');
+      n.id = id; n.style.cssText = 'display:contents';
+      n.innerHTML = `<button type="button" class="ni" title="${t}"><svg viewBox="0 0 24 24" aria-hidden="true">${svg}</svg><span class="lbl">${t}</span></button>`;
+      n.firstChild.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); f(); });
+      if ($('tabs')) $('tabs').appendChild(n);
+      onStop(() => n.remove());
+    };
+    navB('dk-bo-nav', 'BO', '<path d="M3 9.5 12 4l9 5.5M5 10v8M10 10v8M14 10v8M19 10v8M3 20h18"/>', () => MG.bukaBo());
+    navB('dk-trx-nav', 'Transaksi', '<path d="M4 7h13l-3-3M20 17H7l3 3"/>', () => MG.bukaTrx());
 
     // ---------- halaman Setting: isi yang bukan bagian Auto Reply / Sapaan ----------
     const P = $('csw-ar-panel');
