@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CS Helper MEGA (chatmegagroup.com)
 // @namespace    botmega-cs
-// @version      2.3.1
+// @version      2.4.0
 // @description  CS Helper buat panel MEGA Chat: sapaan otomatis, auto reply + centang per chat, Cek WD / Cek TO, Waiting biru/merah, auto clear, catat nama CS (Dibalas oleh), Export arsip ke Excel. Turunan cs-helper.user.js v2.12.4.
 // @match        https://*.chatmegagroup.com/*
 // @match        https://*/transaction*
@@ -493,6 +493,106 @@ html.csw-skin .info .side>*{background:transparent!important;padding:0!important
 html.csw-skin .snav .nb:not(:empty){min-width:17px;padding:0 3px}
 html.csw-skin .lsp{max-height:min(84vh,660px)}
 html.csw-skin #list .it{grid-template-columns:38px minmax(0,1fr) auto!important;gap:11px!important;padding:11px 14px 11px 16px!important}
+
+/* ==== 2.4.0 layar chat: susunan baru (bukan cuma warna) ==== */
+html.csw-skin{--cv:#f4eef0;--lst:#fbf8f9;--card:#fff;--ring:rgba(134,32,58,.18);--sh1:0 1px 2px rgba(52,16,26,.07),0 3px 10px rgba(52,16,26,.05);
+  --ag1:#9a2c4a;--ag2:#6c1a30;--agfg:#fff;--botbg:#e9e4f0;--botfg2:#3a3150;--redbg:#fdeceb;--bluebg:#e9f0fb}
+html.csw-skin.csw-skin-d{--cv:#17141a;--lst:#1a171d;--card:#232027;--ring:rgba(239,191,95,.22);--sh1:0 1px 2px rgba(0,0,0,.35);
+  --ag1:#80223b;--ag2:#59152a;--agfg:#fff3f5;--botbg:#2a2c3b;--botfg2:#dcdff2;--redbg:#3a1f22;--bluebg:#1f2a3c}
+
+/* --- daftar chat: baris tiket, timer jadi pil, auto-reply jadi lencana di avatar --- */
+html.csw-skin .listc{background:var(--lst)}
+html.csw-skin .listc .bar{padding:12px 12px 8px}
+html.csw-skin #q.search{background:var(--card);border:1px solid var(--line);border-radius:12px;height:40px}
+html.csw-skin #csw-bar{margin:2px 12px 8px!important}
+html.csw-skin #csw-bar .csw-need{border-radius:12px;text-align:left;padding:11px 14px;display:flex;align-items:center;gap:8px}
+html.csw-skin #csw-bar .csw-need.red{background:var(--redbg);color:var(--bad);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--bad) 30%,transparent)}
+html.csw-skin .listc .grp{padding:10px 18px 6px;font-size:12.5px;color:var(--mut);font-weight:700;letter-spacing:.02em}
+html.csw-skin .listc .grp .gn{background:var(--soft);border-radius:999px;padding:1px 8px;color:var(--fg)}
+html.csw-skin #list .lbody{padding:0 8px 12px!important}
+html.csw-skin #list .it{margin:0 0 2px!important;border:0!important;border-radius:14px!important;background:transparent;padding:10px 12px!important;min-height:64px;
+  grid-template-columns:46px minmax(0,1fr) auto!important;gap:12px!important;align-items:center}
+html.csw-skin #list .it::before{display:none}
+html.csw-skin #list .it:hover{background:color-mix(in srgb,var(--card) 70%,transparent)}
+html.csw-skin #list .it.on{background:var(--card)!important;box-shadow:var(--sh1)!important}
+html.csw-skin #list .it.on::after{content:"";position:absolute;left:-8px;top:14px;bottom:14px;width:4px;border-radius:0 4px 4px 0;background:var(--brand)}
+html.csw-skin #list .it[data-csw=red]:not(.on){background:transparent}
+html.csw-skin #list .it .av{width:46px!important;height:46px!important;border-radius:50%!important;font-size:17px;box-shadow:0 0 0 2.5px var(--lst),0 0 0 4.5px transparent}
+html.csw-skin #list .it[data-csw=red] .av{box-shadow:0 0 0 2.5px var(--lst),0 0 0 4.5px var(--bad)}
+html.csw-skin #list .it[data-csw=blue] .av{box-shadow:0 0 0 2.5px var(--lst),0 0 0 4.5px var(--brand2)}
+html.csw-skin #list .it.on .av{--lst:var(--card)}
+html.csw-skin #list .it .nm{font-size:14.5px;font-weight:700;display:block}
+html.csw-skin #list .it .ls{font-size:13px;color:var(--mut);margin-top:2px}
+html.csw-skin #list .it .csw-ar{position:absolute;left:44px;top:42px;width:20px;height:20px;border-radius:50%;border:2.5px solid var(--lst);background:var(--soft);margin:0;z-index:1;font-size:0}
+html.csw-skin #list .it.on .csw-ar{border-color:var(--card)}
+html.csw-skin #list .it .csw-ar[aria-checked=true]{background:var(--ok)}
+html.csw-skin #list .it .csw-ar[aria-checked=true]::after{content:"";position:absolute;inset:4px 3px;border:solid #fff;border-width:0 0 2px 2px;transform:rotate(-45deg) translate(1px,-1px);height:4px}
+html.csw-skin #list .it .rt{display:flex;flex-direction:column;align-items:flex-end;gap:5px}
+html.csw-skin #list .it .tm.red,html.csw-skin #list .it .tm.blue{font-size:13.5px!important;font-weight:800!important;padding:3px 9px!important;border-radius:999px;line-height:1.2;font-variant-numeric:tabular-nums}
+html.csw-skin #list .it .tm.red{background:var(--redbg)!important}html.csw-skin #list .it .tm.blue{background:var(--bluebg)!important}
+html.csw-skin #list .it .tm:not(.red):not(.blue){color:var(--mut);font-weight:600}
+html.csw-skin #list .it .un{background:var(--brand);color:var(--brandfg);border-radius:999px;font-weight:800;min-width:20px;text-align:center}
+
+/* --- kepala chat --- */
+html.csw-skin .chatc>.bar{background:var(--card);border-bottom:1px solid var(--line);min-height:64px;padding:10px 18px;gap:12px}
+html.csw-skin .chatc>.bar .av{width:42px;height:42px;border-radius:50%!important;font-size:17px}
+html.csw-skin .chatc .hnm{font-size:18px;font-weight:800;letter-spacing:-.01em}
+html.csw-skin .chatc>.bar .btn{border-radius:12px;border-color:var(--line)}
+html.csw-skin #csw-wd-cek{background:var(--card)!important;border-bottom:1px solid var(--line);padding:0 18px 10px!important}
+html.csw-skin #csw-wd-cek button[data-act],html.csw-skin #csw-wd-cek button[data-a]{border-radius:10px!important;border:1px solid var(--line)!important;background:var(--soft)!important;color:var(--fg)!important;padding:6px 14px!important;font-weight:700!important}
+html.csw-skin #csw-wd-cek button[data-act]:hover{background:var(--brand)!important;border-color:var(--brand)!important;color:var(--brandfg)!important}
+html.csw-skin #csw-wd-cek .dk-wal{border-color:color-mix(in srgb,var(--bad) 35%,var(--line))!important;color:var(--bad)!important;background:var(--redbg)!important}
+html.csw-skin #csw-wd-id{border-radius:10px!important;background:var(--card)!important;border:1px solid var(--line)!important;padding:0 12px!important;height:32px!important}
+
+/* --- isi chat: jam di dalam gelembung, ekor gelembung, pemisah hari --- */
+html.csw-skin #chat{background:var(--cv);padding:18px 28px 10px}
+html.csw-skin #chat .dday span{background:var(--card);color:var(--mut);border-radius:999px;padding:4px 14px;font-size:12px;font-weight:700;box-shadow:var(--sh1)}
+html.csw-skin #chat .gtm{display:none!important}
+html.csw-skin #chat .gnm{font-size:12px;font-weight:700;color:var(--mut);margin-top:12px}
+html.csw-skin #chat .gnm.member{color:var(--brand)}
+html.csw-skin #chat .msg{position:relative;border-radius:18px;line-height:1.45;box-shadow:var(--sh1);max-width:min(560px,76%);padding:8px 12px 8px 14px;font-size:14.5px;margin-top:3px}
+html.csw-skin #chat .msg .mt{display:inline-flex!important;align-items:center;gap:3px;float:right;margin:7px -2px -3px 12px;font-size:11px;opacity:.65;position:static!important;visibility:visible!important;background:none!important;color:inherit!important;padding:0!important}
+html.csw-skin #chat .msg .mt .tk svg{width:14px;height:14px}
+html.csw-skin #chat .msg.member{background:var(--card);border:0;color:var(--themfg)}
+html.csw-skin #chat .msg.member.g-one,html.csw-skin #chat .msg.member.g-last{border-bottom-left-radius:5px}
+html.csw-skin #chat .msg.member.g-first,html.csw-skin #chat .msg.member.g-mid{border-bottom-left-radius:8px}
+html.csw-skin #chat .msg.member.g-mid,html.csw-skin #chat .msg.member.g-last{border-top-left-radius:8px}
+html.csw-skin #chat .msg.agent{background:linear-gradient(150deg,var(--ag1),var(--ag2));color:var(--agfg)}
+html.csw-skin #chat .msg.agent.g-one,html.csw-skin #chat .msg.agent.g-last{border-bottom-right-radius:5px}
+html.csw-skin #chat .msg.agent.g-first,html.csw-skin #chat .msg.agent.g-mid{border-bottom-right-radius:8px}
+html.csw-skin #chat .msg.agent.g-mid,html.csw-skin #chat .msg.agent.g-last{border-top-right-radius:8px}
+html.csw-skin #chat .msg.agent a{color:#ffd98a}
+html.csw-skin #chat .msg.agent.auto,html.csw-skin #chat .msg.bot,html.csw-skin #chat .msg.agent.bot{background:var(--botbg)!important;color:var(--botfg2)!important}
+html.csw-skin #chat .fbx{border:0;border-radius:16px;box-shadow:var(--sh1);background:var(--card);border-top:4px solid var(--k-gold);max-width:420px;margin:6px auto 10px}
+html.csw-skin #chat .fbx .ft{color:var(--mut)}
+
+/* --- kotak balas: kartu melayang, tombol bulat --- */
+html.csw-skin .comp{background:var(--cv);border-top:0;padding:6px 22px 18px}
+html.csw-skin #cbox{background:var(--card);border:1px solid var(--line);border-radius:20px;box-shadow:0 8px 26px rgba(52,16,26,.09);padding:4px 6px 6px}
+html.csw-skin #cbox:focus-within{border-color:var(--ring);box-shadow:0 8px 26px rgba(52,16,26,.09),0 0 0 3px color-mix(in srgb,var(--brand) 12%,transparent)}
+html.csw-skin #tx{padding:10px 12px!important}
+html.csw-skin .ctool .tb{border-radius:50%;width:34px;height:34px}
+html.csw-skin .ctool .tb:hover{background:var(--soft)}
+html.csw-skin .mdb{border-radius:999px!important}
+html.csw-skin #send{border-radius:999px!important;background:var(--brand);color:var(--brandfg);border:0;min-width:104px;height:38px;box-shadow:0 4px 12px color-mix(in srgb,var(--brand) 35%,transparent)}
+html.csw-skin #send:hover{filter:brightness(1.08)}
+
+/* --- kolom member: kartu profil --- */
+html.csw-skin .info .side .cu-hd{margin:-16px -16px 6px;padding:22px 16px 16px;background:linear-gradient(160deg,color-mix(in srgb,var(--brand) 14%,var(--panel)),var(--panel) 75%)}
+html.csw-skin .info .side .cu-hd .av{width:54px;height:54px;border-radius:50%;font-size:21px;box-shadow:0 0 0 3px var(--panel)}
+html.csw-skin .info .side .cu-nm{font-size:18px;font-weight:800}
+html.csw-skin .info .side .cu-sec{background:var(--soft)!important;border-radius:14px;padding:12px 14px!important;margin-top:10px;border:0}
+html.csw-skin .info .side .cu-st{font-size:12.5px;font-weight:800;color:var(--mut);margin-bottom:4px}
+html.csw-skin .info .side .cu-li{border:0!important;padding:5px 0}
+html.csw-skin .info .side .cu-li b{font-weight:500;color:var(--mut)}
+html.csw-skin .info .side .cu-li span{font-weight:700}
+@media (prefers-reduced-motion:no-preference){html.csw-skin #list .it{transition:background .12s,box-shadow .12s}}
+html.csw-skin #list .it .csw-ar[aria-checked=false]{opacity:0}
+html.csw-skin #list .it:hover .csw-ar,html.csw-skin #list .it .csw-ar:focus-visible{opacity:1}
+html.csw-skin #list .it .csw-ar[aria-checked=false]:hover{background:color-mix(in srgb,var(--ok) 35%,var(--soft))}
+html.csw-skin .info .side .cu-form{background:var(--card);border-radius:10px;padding:4px 10px}
+html.csw-skin #csw-wd-cek>*:not(.res){flex-shrink:0}html.csw-skin #csw-wd-cek .res{flex:1 1 0;min-width:0;white-space:nowrap}
+html.csw-skin #csw-wd-cek{overflow-x:auto!important;scrollbar-width:none}html.csw-skin #csw-wd-id{width:92px!important}@media (max-width:1400px){html.csw-skin #csw-wd-cek button[data-act],html.csw-skin #csw-wd-cek button[data-a]{padding:6px 10px!important}}
 
 /* ---- layar baru: tab kanan, Response, Setting (warna ikut variabel panel) ---- */
 #dk-acc{border:1px solid var(--line);border-radius:8px;font-size:11px}
