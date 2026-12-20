@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CS Helper MEGA (chatmegagroup.com)
 // @namespace    botmega-cs
-// @version      2.0.1
+// @version      2.1.0
 // @description  CS Helper buat panel MEGA Chat: sapaan otomatis, auto reply + centang per chat, Cek WD / Cek TO, Waiting biru/merah, auto clear, catat nama CS (Dibalas oleh), Export arsip ke Excel. Turunan cs-helper.user.js v2.12.4.
 // @match        https://*.chatmegagroup.com/*
 // @match        https://*/transaction*
@@ -466,7 +466,7 @@ html.csw-skin #csw-wd-cek{background:var(--panel)!important;color:var(--fg)!impo
 html.csw-skin #csw-wd-cek button[data-act]{background:var(--panel)!important;color:var(--brand)!important;border:1.5px solid var(--brand)!important;border-radius:8px!important;padding:5px 13px!important;font-weight:700!important}
 html.csw-skin #csw-wd-cek button[data-act]:hover{background:var(--brand)!important;color:var(--brandfg)!important}
 html.csw-skin #csw-wd-cek button[data-a]{border-radius:8px!important}
-html.csw-skin #csw-wd-id{background:var(--soft)!important;color:var(--fg)!important;border-color:transparent!important;border-radius:8px!important;height:30px!important;width:140px!important}
+html.csw-skin #csw-wd-id{background:var(--soft)!important;color:var(--fg)!important;border-color:transparent!important;border-radius:8px!important;height:30px!important;width:118px!important}
 html.csw-skin #csw-wd-cek .res [style*="#4ade80"],html.csw-skin #csw-wd-cek .res [style*="#bbf7d0"]{color:var(--ok)!important}
 html.csw-skin #csw-wd-cek .res [style*="#ff6b6b"],html.csw-skin #csw-wd-cek .res [style*="#ffb3b3"]{color:var(--bad)!important}
 html.csw-skin #csw-wd-cek .res [style*="#fbbf24"],html.csw-skin #csw-wd-cek .res [style*="#fde68a"]{color:var(--warn)!important}
@@ -498,13 +498,13 @@ html.csw-skin #list .it{grid-template-columns:38px minmax(0,1fr) auto!important;
 #dk-acc{border:1px solid var(--line);border-radius:8px;font-size:11px}
 html:not(.csw-skin) #dk-acc{display:none}
 #dk-tabs{display:flex;gap:2px;padding:10px 12px 0;border-bottom:1px solid var(--line);background:var(--panel);flex:none}
-#dk-tabs [data-t]{border:0;background:none;padding:9px 12px 10px;font-weight:600;font-size:13.5px;color:var(--mut);border-bottom:3px solid transparent;margin-bottom:-1px}
+#dk-tabs [data-t]{border:0;background:none;padding:9px 10px 10px;font-weight:600;font-size:13.5px;color:var(--mut);border-bottom:3px solid transparent;margin-bottom:-1px}
 #dk-tabs [data-t]:hover{color:var(--fg)}
 #dk-tabs [aria-selected=true]{color:var(--fg);border-bottom-color:var(--brand)}
 .dk-x{margin-left:auto;border:0;background:none;width:34px;height:34px;border-radius:8px;color:var(--mut);font-size:14px}.dk-x:hover{background:var(--soft);color:var(--fg)}
 @media (min-width:1101px){#dk-tabs .dk-x{display:none}}
 .info[data-tab] .sclose{display:none!important}
-.info:not([data-tab=member]) #side,.info:not([data-tab=bo]) #dk-bo,.info:not([data-tab=rs]) #dk-rs{display:none!important}
+.info:not([data-tab=member]) #side,.info:not([data-tab=bo]) #dk-bo,.info:not([data-tab=rk]) #dk-rk,.info:not([data-tab=rs]) #dk-rs{display:none!important}
 .info #side{flex:1;min-height:0}
 .dk-pane{flex:1;min-height:0;overflow-y:auto;padding:14px 16px 20px}
 .dk-pane h4,#dk-set-rs h4{margin:16px 0 8px;font-size:13.5px}.dk-pane h4 b{font-weight:600;color:var(--mut)}
@@ -559,6 +559,10 @@ html[data-csw-site="mega"] #list .lbody{display:flex;flex-direction:column}html[
 html.csw-skin #csw-wd-cek .dk-wal{margin-left:auto}
 @media (max-width:760px){.dk-box{grid-template-columns:1fr;grid-template-rows:auto 1fr}.dk-nav{flex-direction:row;overflow-x:auto;padding:8px 48px 8px 8px}.dk-nav>b,#ar-conn{display:none}.dk-nav button{white-space:nowrap}#ar-body{padding:16px}.dk-slot{grid-template-columns:1fr 1fr}}
 #dk-sp-st{margin:0 0 14px;padding:10px 13px;border-radius:8px;font-weight:600;background:var(--soft)}#dk-sp-st.ok{color:var(--ok)}
+#dk-rk input,#dk-rk select,#dk-rk textarea{width:100%;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--fg);padding:8px 10px;font:inherit;font-size:14px}
+#dk-rk input:focus,#dk-rk select:focus,#dk-rk textarea:focus{outline:2px solid var(--brand);outline-offset:-1px}
+#dk-rk .dk-f{margin-bottom:10px;font-size:13.5px}.dk-rk2{display:grid;grid-template-columns:1fr 1.25fr;gap:8px;margin-top:14px}#dk-rk .dk-full{margin-top:2px}
+#dk-rk-h section{border-top:1px solid var(--line);margin-top:16px}#dk-rk .dk-big{overflow-wrap:anywhere}
 `;
   const skinOn = () => GM_getValue('skin', true);
   function skinApply() {
@@ -2266,9 +2270,11 @@ Terima kasih atas pengertian dan kesabarannya, bossku ❤️`;
         const bs = 'border:0;border-radius:999px;padding:4px 10px;cursor:pointer;font:inherit;color:#fff;flex:none;background:';
         cekEl.innerHTML = `<button type="button" data-act="wd" style="${bs}#2f6fed">Cek WD</button>`
           + `<button type="button" data-act="to" style="${bs}#7c3aed">Cek TO</button>`
+          + `<button type="button" data-act="rek" title="Ambil nomor & jenis bank / e-wallet dari chat member, terus dicek" style="${bs}#0f766e">Cek nomor</button>`
           // 2.6.3: box ID manual. Diisi -> Cek WD / Cek TO cari ID ini. Kosong -> ambil dari chat kayak biasa.
           + '<input type="text" id="csw-wd-id" placeholder="ID (opsional)" autocomplete="off" spellcheck="false" style="flex:none;width:120px;height:24px;box-sizing:border-box;padding:0 8px;border:1px solid #555;border-radius:999px;background:#2b2f38;color:#eee;font:inherit;font-weight:500;outline:none">'
           + '<span class="res" style="overflow:hidden;text-overflow:ellipsis"></span><button type="button" class="dk-wal" data-act="wal" title="Bank & e-wallet yang lagi gangguan">Bank gangguan</button>';
+        cekEl.querySelector('[data-act=rek]').addEventListener('click', (e) => { e.stopPropagation(); if (MG.cekNomor) MG.cekNomor(); });
         cekEl.querySelector('[data-act=wal]').addEventListener('click', () => { if (MG.dock) MG.dock('rs'); });
         cekEl.querySelector('[data-act=wd]').addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); cekWD(); });
         cekEl.querySelector('[data-act=to]').addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); cekTO(); });
@@ -3149,6 +3155,114 @@ Terima kasih atas pengertian dan kesabarannya, bossku ❤️`;
     };
   })();
 
+  // #####################################################################
+  // BAGIAN I: CEK NOMOR REKENING / E-WALLET (2.1.0) lewat https://cekrekmega.netlify.app
+  // Yang diambil dari chat cuma NOMOR dan JENIS bank / e-wallet. Nama tidak dibaca & tidak dikirim.
+  // #####################################################################
+  const REK = (() => {
+    const API = 'https://cekrekmega.netlify.app/api/validate';
+    // [jenis, kode, label, ...sebutan lain]
+    const P = `bank|014|BCA
+bank|002|BRI
+bank|009|BNI
+bank|008|MANDIRI|MDR
+bank|451|BSI
+bank|022|CIMB NIAGA|CIMB
+bank|535|SEABANK|SEA BANK
+bank|562|SUPERBANK|SUPER BANK
+bank|490|BANK NEO|NEO|BNC|NEO COMMERCE
+bank|542|BANK JAGO|JAGO
+bank|011|DANAMON
+bank|013|PERMATA
+bank|200|BTN
+bank|567|ALLO BANK|ALLO
+bank|501|BLU|BCA DIGITAL|BLU BCA
+bank|213|BTPN|JENIUS
+bank|019|PANIN
+bank|028|OCBC|OCBC NISP
+bank|016|MAYBANK
+bank|426|BANK MEGA
+bank|147|MUAMALAT
+bank|153|SINARMAS
+bank|110|BANK BJB|BJB
+bank|111|BANK DKI|DKI
+bank|113|BANK JATENG|JATENG
+bank|114|BANK JATIM|JATIM
+bank|117|BANK SUMUT|SUMUT
+bank|441|BUKOPIN|KB BUKOPIN
+bank|494|BANK RAYA
+bank|459|KROM|BANK KROM
+bank|947|BANK ALADIN|ALADIN
+bank|536|BCA SYARIAH
+ewallet|DANA|DANA
+ewallet|GOPAY|GOPAY|GO PAY|GPAY
+ewallet|OVO|OVO
+ewallet|SHOPEEPAY|SHOPEEPAY|SHOPEE PAY|SPAY|SHOPEE
+ewallet|LINKAJA|LINKAJA|LINK AJA
+ewallet|GOPAYDRIVER|GOPAY DRIVER
+ewallet|MAXIM|MAXIM`.split('\n').map((l) => { const a = l.split('|'); return { type: a[0], code: a[1], label: a[2], key: a[0] + '|' + a[1], a: a.slice(2) }; });
+    const lev = (a, b) => {
+      let p = [...Array(b.length + 1).keys()];
+      for (let i = 1; i <= a.length; i++) { const q = [i]; for (let j = 1; j <= b.length; j++) q[j] = Math.min(p[j] + 1, q[j - 1] + 1, p[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); p = q; }
+      return p[b.length];
+    };
+    function jenis(s) {
+      const up = ' ' + String(s).toUpperCase() + ' ';
+      let best = null;
+      for (const p of P) for (const al of p.a) {
+        if (new RegExp('[^A-Z]' + al.replace(/ /g, '\\s*') + '[^A-Z]').test(up) && (!best || al.length > best.n)) best = { p, n: al.length };
+      }
+      if (best) return best.p;
+      const c = [];                                   // salah ketik 1 huruf (mis. MANDIRY, SEABNK); ragu -> tidak ditebak
+      for (const t of up.match(/[A-Z]{5,}/g) || []) for (const p of P) for (const al of p.a) { const x = al.replace(/ /g, ''); if (x.length >= 5 && lev(t, x) === 1) c.push(p); }
+      return c.length && c.every((p) => p === c[0]) ? c[0] : null;
+    }
+    const nomor = (s) => (String(s).match(/\+?\d(?:[\s.,\-_/]?\d){4,}/g) || []).map((x) => x.replace(/\D/g, '')).filter((x) => x.length >= 5 && x.length <= 20);
+    const LBL = /^[\s\-–•*.\d)]*(nama|nomor|nomer|no|norek|nomor\s*hp|jenis|bank|e-?\s?wallet|rekening|rek|via|metode)\b([^:=]{0,40})[:=]\s*(.*)$/i;
+    // format "- nomor rekening / e-wallet : ..." dan "- jenis bank / e-wallet : ..."; tanpa label juga kebaca
+    function baca(teks) {
+      let t = String(teks || '').replace(/\r/g, '');
+      const i = t.toLowerCase().search(/data\s*(rekening\s*)?baru(?![\s\S]*data\s*(rekening\s*)?baru)/);
+      if (i >= 0) t = t.slice(i);                    // ada "Data lama" & "Data baru" -> cuma yang baru
+      const isi = { nama: '', nomor: '', jenis: '' }, sisa = [];
+      let cur = '';
+      for (const l of t.split('\n')) {
+        const m = LBL.exec(l);
+        if (m) {
+          const k = m[1].toLowerCase();
+          cur = k === 'nama' ? 'nama' : /^(no|rek|norek)/.test(k) ? 'nomor' : 'jenis';
+          isi[cur] += ' ' + m[3];
+        } else if (cur && l.trim() && !isi[cur].trim()) isi[cur] += ' ' + l;   // isinya ditulis di baris bawahnya
+        else sisa.push(l);
+      }
+      // tanpa label: minimal 8 angka, biar nominal (mis. 500.000) nggak dikira nomor rekening
+      const bebas = sisa.join('\n');
+      const num = nomor(isi.nomor)[0] || nomor(isi.jenis)[0] || nomor(bebas).filter((x) => x.length >= 8).sort((a, b) => b.length - a.length)[0] || '';
+      return { num, p: jenis(isi.jenis) || jenis(isi.nomor) || jenis(bebas) };
+    }
+    const rapi = (type, v) => { let d = String(v || '').replace(/\D/g, ''); if (type === 'ewallet') { if (d.startsWith('62')) d = '0' + d.slice(2); else if (d.startsWith('8')) d = '0' + d; } return d; };
+    function salah(p, num) {
+      if (!p) return 'Pilih bank / e-wallet dulu.';
+      if (p.type === 'ewallet' ? !/^08\d{7,13}$/.test(num) : num.length < 5) return p.type === 'ewallet' ? 'Nomor e-wallet harus nomor HP, contoh 08123456789.' : 'Nomor rekening belum bener.';
+      return '';
+    }
+    function cek(p, num, ulang) {
+      return new Promise((res, rej) => GM_xmlhttpRequest({
+        method: 'POST', url: API, timeout: 30000, anonymous: true,
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        data: JSON.stringify({ type: p.type, code: p.code, accountNumber: num, refresh: ulang ? '1' : '0', pname: p.label }),
+        onload: (r) => {
+          let d = {};
+          try { d = JSON.parse(r.responseText) || {}; } catch (e) { /* */ }
+          if (d.success && d.data && d.data.account_name) res(String(d.data.account_name));
+          else rej(new Error(d.message || (d.notFound ? 'Nomor tidak ditemukan' : 'Web cek nomor lagi gangguan (HTTP ' + r.status + ')')));
+        },
+        onerror: () => rej(new Error('Web cek nomor nggak bisa dihubungi')), ontimeout: () => rej(new Error('Web cek nomor kelamaan jawab')),
+      }));
+    }
+    return { P, baca, rapi, salah, cek };
+  })();
+
   function initDesk() {
     const $ = (id) => document.getElementById(id);
     const main = $('main'), info = main && main.querySelector('.col.info');
@@ -3171,16 +3285,16 @@ Terima kasih atas pengertian dan kesabarannya, bossku ❤️`;
     if (foot) foot.prepend(acc);
 
     // ---------- kolom kanan ----------
-    const tabs = document.createElement('div'), bo = document.createElement('div'), rs = document.createElement('div');
-    tabs.id = 'dk-tabs'; bo.id = 'dk-bo'; rs.id = 'dk-rs';
-    bo.className = rs.className = 'dk-pane';
+    const tabs = document.createElement('div'), bo = document.createElement('div'), rs = document.createElement('div'), rk = document.createElement('div');
+    tabs.id = 'dk-tabs'; bo.id = 'dk-bo'; rs.id = 'dk-rs'; rk.id = 'dk-rk';
+    bo.className = rk.className = rs.className = 'dk-pane';
     tabs.setAttribute('role', 'tablist');
-    tabs.innerHTML = [['member', 'Member'], ['bo', 'BO'], ['rs', 'Response']].map(([k, t]) => `<button type="button" role="tab" data-t="${k}">${t}</button>`).join('')
+    tabs.innerHTML = [['member', 'Member'], ['bo', 'BO'], ['rk', 'Rekening'], ['rs', 'Response']].map(([k, t]) => `<button type="button" role="tab" data-t="${k}">${t}</button>`).join('')
       + '<button type="button" class="dk-x" data-x aria-label="Tutup kolom">✕</button>';
     info.prepend(tabs);
-    info.append(bo, rs);
+    info.append(bo, rk, rs);
     // panel menutup kolom ini kalau ada klik "di luar"; isi tab digambar ulang waktu diklik, jadi kliknya ditahan di sini
-    [tabs, bo, rs].forEach((e) => e.addEventListener('click', (x) => x.stopPropagation()));
+    [tabs, bo, rk, rs].forEach((e) => e.addEventListener('click', (x) => x.stopPropagation()));
     let tab = GM_getValue('dkTab', 'member');
     const pilih = (t) => {
       tab = t; GM_setValue('dkTab', t);
@@ -3242,6 +3356,85 @@ Terima kasih atas pengertian dan kesabarannya, bossku ❤️`;
       if (a.dataset.a === 'to') MG.bo.to();
       if (a.dataset.a === 'img') { MG.bo.img(); a.textContent = 'Gambar ke-copy'; setTimeout(() => { a.textContent = 'Copy gambar TO'; }, 2000); }
       if (a.dataset.a === 'set') MG.setting('bo');
+    });
+
+    // ---------- tab Rekening: cek nomor bank / e-wallet ----------
+    rk.innerHTML = `<form><label class="dk-f"><span>Tempel data atau ketik</span><textarea id="dk-rk-in" rows="4" placeholder="dana 081234567890"></textarea></label>
+      <button type="button" class="dk-btn2" data-r="chat">Ambil dari chat member</button>
+      <div class="dk-rk2"><label class="dk-f"><span>Jenis</span><select id="dk-rk-p"><option value="">Pilih</option>${[['bank', 'Bank'], ['ewallet', 'E-wallet']]
+        .map(([k, n]) => `<optgroup label="${n}">${REK.P.filter((p) => p.type === k).map((p) => `<option value="${p.key}">${p.label}</option>`).join('')}</optgroup>`).join('')}</select></label>
+      <label class="dk-f"><span>Nomor</span><input id="dk-rk-n" inputmode="numeric" autocomplete="off"></label></div>
+      <button class="dk-btn dk-full">Cek nomor</button></form><div id="dk-rk-h" role="status"></div>`;
+    const rkIn = rk.querySelector('#dk-rk-in'), rkP = rk.querySelector('#dk-rk-p'), rkN = rk.querySelector('#dk-rk-n'), rkH = rk.querySelector('#dk-rk-h');
+    const rkSimpan = new Map();              // ID chat -> isian & hasil terakhir, biar nggak ketuker waktu pindah chat
+    let rkChat = null, rkKe = 0;
+    const idNow = () => (MG.cur() ? String(MG.cur().id) : '');
+    const rkKet = (t, bad) => { rkH.innerHTML = t ? `<p class="${bad ? 'dk-err' : 'dk-kosong'}">${escD(t)}</p>` : ''; };
+    const rkIsi = (b) => { if (b.p) rkP.value = b.p.key; if (b.num) rkN.value = b.p ? REK.rapi(b.p.type, b.num) : b.num; return !!(b.p && b.num); };
+    function rkGanti() {                     // pindah chat -> isian chat lama disimpan, isian chat ini dibalikin
+      const id = idNow();
+      if (id === rkChat) return;
+      if (rkChat !== null) rkSimpan.set(rkChat, [rkIn.value, rkP.value, rkN.value, rkH.innerHTML]);
+      rkChat = id; rkKe++;
+      const s = rkSimpan.get(id) || ['', '', '', ''];
+      [rkIn.value, rkP.value, rkN.value] = s; rkH.innerHTML = /dk-load/.test(s[3]) ? '' : s[3];
+    }
+    async function rkCek(ulang) {
+      const p = REK.P.find((x) => x.key === rkP.value), num = REK.rapi(p && p.type, rkN.value), er = REK.salah(p, num);
+      if (num) rkN.value = num;
+      if (er) { rkKet(er, true); return; }
+      const ke = ++rkKe, id = rkChat;
+      rkH.innerHTML = `<p class="dk-kosong dk-load">Mengecek ${escD(p.label)} ${escD(num)}…</p>`;
+      let h;
+      try {
+        const nama = await REK.cek(p, num, ulang);
+        h = `<section><h4>${escD(p.label)} <b>${escD(num)}</b></h4><p class="dk-big ok">${escD(nama)}</p><div class="dk-row"><button type="button" class="dk-btn2" data-r="copy" data-v="${escD(nama)}">Copy nama</button><button type="button" class="dk-btn2" data-r="ulang">Cek ulang</button></div></section>`;
+      } catch (e) {
+        h = `<section><h4>${escD(p.label)} <b>${escD(num)}</b></h4><p class="dk-err">${escD(e.message)}</p><button type="button" class="dk-btn2" data-r="ulang">Cek ulang</button></section>`;
+      }
+      if (ke === rkKe) rkH.innerHTML = h;
+      else if (id !== rkChat && rkSimpan.has(id)) rkSimpan.get(id)[3] = h;      // udah pindah chat: hasil disimpan di chat asalnya
+    }
+    // cari dari pesan member paling baru ke atas; nomor & jenis boleh kepisah di beberapa pesan beruntun
+    function dariChat() {
+      const c = MG.cur(), M = c ? (MG.S.msgs.get(c.id) || []).filter((m) => m.kind === 'member' && !m.dl && m.text && (!m.chat_id || m.chat_id === c.id)).slice(-15) : [];
+      // nomor PALING BARU yang dipakai. Jenisnya nggak ada di pesan itu -> lihat pesan sesudahnya, lalu sebelumnya. Nomor lama nggak pernah dipakai.
+      for (let i = M.length - 1; i >= 0; i--) {
+        const b = REK.baca(M[i].text);
+        if (!b.num) continue;
+        if (b.p) return Object.assign(b, { teks: M[i].text });
+        for (const k of [i + 1, i + 2, i - 1, i - 2]) {
+          const g = M[k] && REK.baca(M[k].text);
+          if (!g || !g.p || g.num) continue;          // pesan itu punya nomornya sendiri -> jenisnya bukan buat nomor ini
+          return { num: b.num, p: g.p, teks: (k > i ? [M[i], M[k]] : [M[k], M[i]]).map((m) => m.text).join('\n') };
+        }
+        return Object.assign(b, { teks: M[i].text });
+      }
+      return { num: '', p: null };
+    }
+    function rkAmbil() {
+      rkGanti();
+      const b = dariChat();
+      if (!b.num) { rkKet('Nomor nggak ketemu di chat member. Tempel atau ketik di atas.', true); return; }
+      rkIn.value = b.teks; rkP.value = ''; rkN.value = '';
+      if (rkIsi(b)) rkCek(false); else rkKet('Nomor ketemu, jenis bank / e-wallet belum. Pilih jenisnya terus klik Cek nomor.', true);
+    }
+    MG.cekNomor = () => { buka('rk'); rkAmbil(); };
+    let rkPaste = false;
+    rkIn.addEventListener('paste', () => { rkPaste = true; });
+    rkIn.addEventListener('input', () => {
+      const tempel = rkPaste; rkPaste = false;
+      rkP.value = ''; rkN.value = ''; rkKe++; rkKet('');
+      if (rkIsi(REK.baca(rkIn.value)) && tempel) rkCek(false);
+    });
+    rkIn.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); rkCek(false); } });
+    rk.querySelector('form').addEventListener('submit', (e) => { e.preventDefault(); rkCek(false); });
+    rk.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-r]');
+      if (!b) return;
+      if (b.dataset.r === 'chat') rkAmbil();
+      if (b.dataset.r === 'ulang') rkCek(true);
+      if (b.dataset.r === 'copy') navigator.clipboard.writeText(b.dataset.v).then(() => { b.textContent = 'Nama ke-copy'; }, () => { b.textContent = 'Gagal copy'; });
     });
 
     // ---------- Response manager (kolom kanan & halaman Setting) ----------
@@ -3386,12 +3579,13 @@ Terima kasih atas pengertian dan kesabarannya, bossku ❤️`;
       const a = !!(MG.S.me && MG.S.me.accepting);
       if (acc.dataset.on !== String(a)) { acc.dataset.on = String(a); acc.textContent = a ? 'Terima chat: ON' : 'Terima chat: OFF'; acc.setAttribute('aria-pressed', String(a)); }
       gambarBo();
+      rkGanti();
     }
     MG.dock = buka;
     MG.dockTerlihat = () => info.offsetParent !== null;
     setInterval(tick, 400);
     pilih(tab); tick();
-    onStop(() => { [tabs, bo, rs, acc].forEach((e) => e.remove()); delete info.dataset.tab; });
+    onStop(() => { [tabs, bo, rk, rs, acc].forEach((e) => e.remove()); delete info.dataset.tab; });
   }
 
   // #####################################################################
