@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CS Helper MEGA (chatmegagroup.com)
 // @namespace    botmega-cs
-// @version      2.3.0
+// @version      2.3.1
 // @description  CS Helper buat panel MEGA Chat: sapaan otomatis, auto reply + centang per chat, Cek WD / Cek TO, Waiting biru/merah, auto clear, catat nama CS (Dibalas oleh), Export arsip ke Excel. Turunan cs-helper.user.js v2.12.4.
 // @match        https://*.chatmegagroup.com/*
 // @match        https://*/transaction*
@@ -620,6 +620,7 @@ html.csw-skin #csw-wd-cek .dk-wal{margin-left:auto}
 .sibuk .bo-isi{opacity:.6;pointer-events:none}
 @media (max-width:1100px){.bo-kpi{grid-template-columns:repeat(3,minmax(0,1fr))}.bo-rk>div{grid-template-columns:1fr 1fr}}
 @media (max-width:760px){.bo-ov{padding:8px}.bo-top{flex-wrap:wrap}.bo-ak{flex-direction:row}.bo-kpi{grid-template-columns:1fr 1fr}}
+.dk-sub{margin:18px 0 6px;font-size:14px}
 `;
   const skinOn = () => GM_getValue('skin', true);
   function skinApply() {
@@ -1519,6 +1520,10 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
                 <p class="dk-ket">Cookies sama kuatnya dengan password: siapa pun yang pegang bisa masuk BO lo. Disimpan cuma di browser ini dan cuma dikirim ke alamat BO di atas. Jangan kirim lewat chat.</p>
               </div>
               <div class="dk-row"><button type="button" class="dk-btn" id="dk-bo-tes">Tes koneksi</button><span id="dk-bo-st" role="status"></span></div>
+              <h4 class="dk-sub">Reset password member</h4>
+              <label class="dk-f"><span>Password default</span><input type="password" id="dk-sandi" autocomplete="new-password" spellcheck="false" placeholder="Belum diisi"></label>
+              <div class="dk-row"><button type="button" class="dk-btn" id="dk-sandi-save">Simpan</button><button type="button" class="dk-btn2" id="dk-sandi-lihat">Lihat</button><button type="button" class="dk-btn2" id="dk-sandi-del">Hapus</button><span id="dk-sandi-st" role="status"></span></div>
+              <p class="dk-ket">Dipakai otomatis tiap Reset password di halaman BO. Disimpan cuma di browser ini, nggak ikut ke repo atau riwayat.</p>
             </section>
             <section data-sec="daftar" hidden><h3>Daftar chat</h3>
               <label class="dk-c"><input type="checkbox" data-c="skin"> Tampilan baru</label>
@@ -3839,7 +3844,9 @@ ewallet|MAXIM|MAXIM`.split('\n').map((l) => { const a = l.split('|'); return { t
     const bLog = (t) => { const L = GM_getValue('boLog', []); L.unshift([Date.now(), t, MG.inbox ? MG.inbox.cfg.name : '']); GM_setValue('boLog', L.slice(0, 100)); };
     const kunci = (m) => /^(suspended|yes|1)$/i.test(m.suspend) || /^off$/i.test(m.status);
     const AKSI = {
-      sandi: { t: 'Reset password', f: () => `<label class="dk-f"><span>Password baru</span><input name="v" autocomplete="off" spellcheck="false" value="${escD(GM_getValue('boSandi', ''))}" required></label><p class="dk-ket">Password ini diingat di browser ini buat reset berikutnya.</p>` },
+      sandi: { t: 'Reset password', f: () => GM_getValue('boSandi', '')
+        ? `<input type="hidden" name="v" value="${escD(GM_getValue('boSandi', ''))}"><p class="dk-ket">Pakai password default dari Setting CS. Mau ganti, buka Setting CS → Koneksi BO.</p>`
+        : `<label class="dk-f"><span>Password baru</span><input name="v" type="password" autocomplete="new-password" spellcheck="false" required></label><p class="dk-ket">Belum ada password default. Yang lo ketik di sini jadi default berikutnya (bisa diubah di Setting CS → Koneksi BO).</p>` },
       pin: { t: 'Reset PIN', f: () => '<p class="dk-ket">PIN lama nggak bisa dipakai lagi. Member bikin PIN baru waktu masuk.</p>' },
       kunci: { t: 'Kunci akun', f: () => `<label class="dk-f"><span>Alasan</span><input name="v" value="${escD(GM_getValue('boAlasan', 'done'))}" required></label><p class="dk-ket">Status jadi Off dan Suspend jadi Suspended.</p>` },
       buka: { t: 'Buka kunci', f: () => `<label class="dk-f"><span>Alasan</span><input name="v" value="${escD(GM_getValue('boAlasan', 'done'))}" required></label><p class="dk-ket">Status jadi On dan Suspend jadi No.</p>` },
@@ -3934,7 +3941,7 @@ ewallet|MAXIM|MAXIM`.split('\n').map((l) => { const a = l.split('|'); return { t
       bSibuk = true; BX.classList.add('sibuk'); bSt(AKSI[a].t + ' ' + m.user + '…');
       try {
         let x = null;
-        if (a === 'sandi') { GM_setValue('boSandi', v); await WDQ.bo.sandi(m, v); }
+        if (a === 'sandi') { await WDQ.bo.sandi(m, v); if (!GM_getValue('boSandi', '')) GM_setValue('boSandi', v); }
         if (a === 'pin') await WDQ.bo.pin(m);
         if (a === 'kunci' || a === 'buka') { GM_setValue('boAlasan', v); x = await WDQ.bo.ubah(m, { kunci: a === 'kunci', alasan: v }); }
         if (a === 'nama') x = await WDQ.bo.ubah(m, { nama: v.toUpperCase() });
@@ -4127,6 +4134,18 @@ ewallet|MAXIM|MAXIM`.split('\n').map((l) => { const a = l.split('|'); return { t
         kata('Mengetes…');
         try { await WDQ.tes(); kata('Tersambung. BO kebaca.', 'ok'); } catch (e) { kata(e.message, 'bad'); }
       });
+
+      // password default reset member
+      const sd = q('#dk-sandi'), sdK = (t, c) => { const e = q('#dk-sandi-st'); e.textContent = t; e.className = c || ''; };
+      q('#dk-sandi-save').addEventListener('click', () => {
+        const v = sd.value.trim();
+        if (v.length < 6) { sdK('Minimal 6 karakter.', 'bad'); sd.focus(); return; }
+        GM_setValue('boSandi', v); sdK('Tersimpan.', 'ok');
+      });
+      q('#dk-sandi-lihat').addEventListener('click', (e) => { const l = sd.type === 'password'; sd.type = l ? 'text' : 'password'; e.target.textContent = l ? 'Sembunyikan' : 'Lihat'; });
+      q('#dk-sandi-del').addEventListener('click', () => { GM_setValue('boSandi', ''); sd.value = ''; sdK('Dihapus.'); });
+      sd.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); q('#dk-sandi-save').click(); } });
+      sd.value = GM_getValue('boSandi', '');
 
       function isi() {
         if (P.style.display === 'none') return;
