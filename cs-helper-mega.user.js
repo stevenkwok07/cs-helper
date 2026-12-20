@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CS Helper MEGA (chatmegagroup.com)
 // @namespace    botmega-cs
-// @version      2.2.0
+// @version      2.2.1
 // @description  CS Helper buat panel MEGA Chat: sapaan otomatis, auto reply + centang per chat, Cek WD / Cek TO, Waiting biru/merah, auto clear, catat nama CS (Dibalas oleh), Export arsip ke Excel. Turunan cs-helper.user.js v2.12.4.
 // @match        https://*.chatmegagroup.com/*
 // @match        https://*/transaction*
@@ -579,6 +579,7 @@ html.csw-skin #csw-wd-cek .dk-wal{margin-left:auto}
 .bo-isi details{margin-top:22px}.bo-isi summary{cursor:pointer;font-weight:600}#bo-log p{margin:6px 0;font-size:13px}#bo-log span{color:var(--mut);margin-right:8px}.sibuk .bo-isi{opacity:.6;pointer-events:none}
 @media (max-width:760px){#dk-box-bo{padding:8px}.bo-r>div{grid-template-columns:1fr 1fr}}
 #bo-t th:nth-child(6),#bo-t th:nth-child(7){text-align:right}
+.bo-p{display:flex;flex-wrap:wrap;gap:8px}.bo-p .dk-btn2{font-weight:500}
 `;
   const skinOn = () => GM_getValue('skin', true);
   function skinApply() {
@@ -2002,19 +2003,39 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
         }
         return o;
       };
-      // cari member yang username-nya PERSIS sama
-      async function baris(user) {
+      async function listing(jenis, nilai) {          // jenis: user_name / user_account_number / user_mobile
         const d0 = dok(await hal('/account_listing')), f = d0.getElementById('member_search_form');
         if (!f) throw HABIS();
         const body = new URLSearchParams();
         let ada = false;
+        if (![...f.querySelectorAll('[name="form_option"] option,[name="form_select"] option')].some((o) => o.value === jenis)) return null;   // BO ini nggak punya pilihan itu
         for (const [k, v] of isi(f)) {
-          if (k === 'user_name') ada = true;
-          body.append(k, k === 'form_option' || k === 'form_select' ? 'user_name' : k === 'user_name' ? user : v);
+          if (k === jenis) ada = true;
+          body.append(k, k === 'form_option' || k === 'form_select' ? jenis : k === jenis ? nilai : /^user_(name|mobile|account_number)$/.test(k) ? '' : v);
         }
-        if (!ada) body.append('user_name', user);
+        if (!ada) body.append(jenis, nilai);
         const d = dok(await hal(f.getAttribute('action') || '/account_listing', body));
-        const el = [...d.querySelectorAll('[id^="uname_"]')].filter((e) => tx(e).toLowerCase() === user.toLowerCase());
+        return { d, d0, f };
+      }
+      // 2.2.1: nomor rekening / HP -> daftar username pemiliknya
+      async function pemilik(nomor) {
+        let n = String(nomor).replace(/\D/g, '');
+        const coba = [n];
+        if (/^62\d{8,}$/.test(n)) coba.unshift('0' + n.slice(2)); else if (/^8\d{8,12}$/.test(n)) coba.unshift('0' + n);
+        for (const jenis of ['user_account_number', 'user_mobile']) for (const c of coba) {
+          const r = await listing(jenis, c);
+          if (!r) break;
+          const out = new Map();
+          for (const e of r.d.querySelectorAll('[id^="uname_"]')) out.set(tx(e), tx(r.d.getElementById('firstname_' + e.id.slice(6) + '_display')));
+          if (out.size) return [...out].map(([user, nama]) => ({ user, nama }));
+        }
+        return [];
+      }
+      // cari member yang username-nya PERSIS sama
+      async function baris(user) {
+        const L = await listing('user_name', user);
+        if (!L) throw new Error('Pencarian Username nggak ada di BO ini.');
+        const { d, d0, f } = L, el = [...d.querySelectorAll('[id^="uname_"]')].filter((e) => tx(e).toLowerCase() === user.toLowerCase());
         if (!el.length) throw new Error('Username ' + user + ' nggak ketemu di BO.');
         if (el.length > 1) throw new Error('Ada lebih dari satu username ' + user + ', buka langsung di BO.');
         const id = el[0].id.slice(6), tr = el[0].closest('tr');
@@ -2107,7 +2128,7 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
         if (K && z.nama !== s.nama) throw new Error('NAMA MEMBER IKUT BERUBAH, cek langsung di BO sekarang.');
         return { m: z };
       }
-      return { cari: async (u) => baca(await baris(u)), rekening, transaksi, sandi, pin, ubah, url: (m) => alamat() + '/member_details/' + encodeURIComponent(m.detail) };
+      return { cari: async (u) => baca(await baris(u)), pemilik, rekening, transaksi, sandi, pin, ubah, url: (m) => alamat() + '/member_details/' + encodeURIComponent(m.detail) };
     })();
 
     const keys = (q) => GM_listValues().filter((k) => k.startsWith(P + q + '|')).sort();
@@ -3636,7 +3657,7 @@ ewallet|MAXIM|MAXIM`.split('\n').map((l) => { const a = l.split('|'); return { t
     BX.id = 'dk-box-bo'; BX.style.display = 'none';
     const hari = (n) => { const d = new Date(Date.now() + n * 864e5); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
     BX.innerHTML = `<div class="bo-w" role="dialog" aria-label="BO member">
-      <header><form class="bo-cari"><input name="u" placeholder="Username member" aria-label="Username member" autocomplete="off" spellcheck="false"><button class="dk-btn">Cari</button></form><span id="bo-st" role="status"></span><button type="button" class="dk-x" data-b="tutup" aria-label="Tutup BO">✕</button></header>
+      <header><form class="bo-cari"><input name="u" placeholder="Username atau nomor" aria-label="Username, nomor rekening atau nomor HP" autocomplete="off" spellcheck="false"><button class="dk-btn">Cari</button></form><span id="bo-st" role="status"></span><button type="button" class="dk-x" data-b="tutup" aria-label="Tutup BO">✕</button></header>
       <div class="bo-isi"><div id="bo-m"></div>
         <section><h3>Transaksi</h3><form class="bo-trx"><label>Jenis <select name="j"><option value="">Semua</option><option value="1">Withdraw (debit)</option><option value="2">Deposit (credit)</option></select></label>
           <label>Dari <input type="date" name="a"></label><label>sampai <input type="date" name="z"></label><button class="dk-btn2">Tampilkan</button><span id="bo-tn"></span></form><div id="bo-t"></div></section>
@@ -3657,7 +3678,7 @@ ewallet|MAXIM|MAXIM`.split('\n').map((l) => { const a = l.split('|'); return { t
     };
     function bGambar() {
       const e = bq('#bo-m');
-      if (!bm) { e.innerHTML = '<p class="dk-kosong">Ketik username terus klik Cari. Kalau lagi buka chat, username-nya keisi sendiri.</p>'; return; }
+      if (!bm) { e.innerHTML = '<p class="dk-kosong">Ketik username, nomor rekening, atau nomor HP, terus klik Cari. Kalau lagi buka chat, username-nya keisi sendiri.</p>'; return; }
       const k = terkunci(bm), tb = (a, ok) => `<button type="button" class="dk-btn2" data-aksi="${a}" ${ok ? '' : 'disabled title="Akun BO ini nggak punya izinnya"'}>${AKSI[a].t}</button>`;
       e.innerHTML = `<div class="bo-h"><h2>${escD(bm.user)}</h2><span class="bo-s ${k ? 'bad' : 'ok'}">${k ? 'Terkunci' : 'Aktif'}</span><b>Saldo ${escD(bm.saldo || '-')}</b><a href="${escD(WDQ.bo.url(bm))}" target="_blank" rel="noopener">Buka di BO</a></div>
         <p class="bo-i">${[['Nama', bm.nama], ['Saldo referral', bm.ref], ['Depo terakhir', bm.terakhir], ['Login terakhir', bm.masuk], ['Daftar', bm.daftar]].filter((x) => x[1]).map(([a, b]) => `<span>${a} <b>${escD(b)}</b></span>`).join('')}</p>
@@ -3689,15 +3710,27 @@ ewallet|MAXIM|MAXIM`.split('\n').map((l) => { const a = l.split('|'); return { t
     }
     async function bCari(user) {
       user = String(user || '').trim();
-      if (!user) { bSt('Isi username dulu.', 'bad'); return; }
+      if (!user) { bSt('Isi username atau nomor dulu.', 'bad'); return; }
       if (bSibuk) { bSt('Tunggu, aksi sebelumnya masih jalan.', 'bad'); return; }
       const ke = ++bKe;
       bm = null; bRek = null; bTanya = ''; bq('[name=u]').value = user; bq('#bo-t').innerHTML = ''; bq('#bo-tn').textContent = '';
       bGambar(); bSt('Mencari ' + user + '…');
       try {
-        const m = await WDQ.bo.cari(user);
+        let lewat = '';
+        if (/^\+?[\d\s.\-]+$/.test(user) && user.replace(/\D/g, '').length >= 5) {      // angka semua = nomor; ada hurufnya = username
+          const P = await WDQ.bo.pemilik(user);
+          if (ke !== bKe) return;
+          if (P.length > 1) {                      // nomor dipakai beberapa member -> CS yang milih, nggak ditebak
+            bSt(P.length + ' member pakai nomor ini, pilih satu.');
+            bq('#bo-m').innerHTML = `<div class="bo-p">${P.slice(0, 30).map((x) => `<button type="button" class="dk-btn2" data-pilih="${escD(x.user)}"><b>${escD(x.user)}</b> ${escD(x.nama)}</button>`).join('')}</div>`;
+            return;
+          }
+          if (P.length) { lewat = 'Ketemu dari nomor ' + user + '.'; user = P[0].user; }
+        }
+        let m;
+        try { m = await WDQ.bo.cari(user); } catch (e) { throw !lewat && /^\+?[\d\s.\-]+$/.test(user) && /nggak ketemu/.test(e.message) ? new Error('Nomor ' + user + ' nggak ketemu di BO.') : e; }
         if (ke !== bKe) return;
-        bm = m; bSt(''); bGambar();
+        bm = m; bSt(lewat, 'ok'); bGambar();
         bRekening(); bTrx();
       } catch (e) { if (ke === bKe) bSt(e.message, 'bad'); }
     }
@@ -3736,6 +3769,7 @@ ewallet|MAXIM|MAXIM`.split('\n').map((l) => { const a = l.split('|'); return { t
       if (!b) return;
       if (b.dataset.b === 'tutup') bTutup();
       if (bSibuk) return;
+      if (b.dataset.pilih) { bCari(b.dataset.pilih); return; }
       if (b.dataset.b === 'batal') { bTanya = ''; bGambar(); }
       if (b.dataset.aksi) { bTanya = b.dataset.aksi; bSt(''); bGambar(); const i = bq('.bo-y input'); if (i) i.focus(); }
       if (b.dataset.no) navigator.clipboard.writeText(b.dataset.no).then(() => { b.textContent = 'Ke-copy'; }, () => { b.textContent = 'Gagal'; });
@@ -5044,7 +5078,7 @@ html[data-csw-dark] [data-csw="red"][data-csw-t]::after{background:#e5484d;color
     let orderOn = false;                 // urutan script sedang dipakai (scan terakhir)
     // Alt+↑/↓: urutan layar dari hasil pindai terakhir; sesudah pindah, pemindai ditahan sebentar supaya aplikasi menggambar dulu
     let lastItems = [], navAt = 0, holdUntil = 0;
-    const isOpen = (it) => location.pathname.includes('/' + it.id)
+    const isOpen = (it) => MG ? MG.S.cur === it.cid : location.pathname.includes('/' + it.id)
       || (SITE === 'text' && (it.clickEl.getAttribute('aria-current') === 'page' || /message-list-item--active/.test(String(it.el.className))));
     altNav = (e) => {
       if (!e.altKey || e.ctrlKey || e.shiftKey || e.metaKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
@@ -5054,10 +5088,12 @@ html[data-csw-dark] [data-csw="red"][data-csw-t]::after{background:#e5484d;color
       e.preventDefault();
       e.stopImmediatePropagation();
       const now = Date.now();
-      if (now - navAt < 120) return;        // tombol ditahan: maks 1 pindah / 120 ms
+      if ((!MG || e.repeat) && now - navAt < 120) return;        // tombol ditahan: maks 1 pindah / 120 ms
       const dom = new Map(live.map((it, k) => [it, k]));
       const ord = (it) => { const o = it.wrap.style.order; return o === '' ? dom.get(it) : +o; };
-      const list = live.slice().sort((a, b) => (a.wrap.parentElement === b.wrap.parentElement ? ord(a) - ord(b) : 0) || dom.get(a) - dom.get(b));
+      // 2.2.1 MEGA: urutan = posisi di layar (paling atas ke paling bawah)
+      const atas = MG && new Map(live.map((it) => [it, it.wrap.getBoundingClientRect().top]));
+      const list = MG ? live.slice().sort((a, b) => atas.get(a) - atas.get(b)) : live.slice().sort((a, b) => (a.wrap.parentElement === b.wrap.parentElement ? ord(a) - ord(b) : 0) || dom.get(a) - dom.get(b));
       const i = list.findIndex(isOpen), up = e.key === 'ArrowUp';
       const j = i < 0 ? (up ? list.length - 1 : 0) : i + (up ? -1 : 1);
       if (j < 0 || j >= list.length || j === i) return;    // ujung daftar: diam (seperti bawaan)
