@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      3.3.4
+// @version      3.3.5
 // @description  Dashboard auto confirm / reject WD per gateway (jenis bank / e-wallet dibaca dari BO per web) & nominal + Refund Bridge (mode Tab qrishoki: tab mati / ketiduran -> otomatis ambil langsung pakai login qrishoki Chrome ini) + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + NEW MEMBER (WD pertama / "First Time" di BO) bisa ON / OFF: OFF = nggak di-auto confirm / auto reject, dibiarkan pending + CEK INVALID WB100% (WELCOME BONUS 100% + daftar pakai E-wallet / SEABANK / JENIUS / BTPN / JAGO / ALLO: INVALID / CANCEL PROMO = WD ditahan + format CUT SALDO, yang lolos diproses) + pilih manual (centang) + menu WD Manual (salin baris WD pending persis kayak tabel BO, kolom No. s/d Debit, dipisah tab buat ditempel ke sheet; pilih bank / e-wallet yang MANUAL (yang lagi Auto Confirm PG tetap lewat PG, nggak dimanualin), saklar Auto kirim ke Google Sheet tanpa Apps Script: baris WD (K–U) ditulis mulai kolom K di bawah baris terakhir lewat akun robot (Sheets API), TID yang udah ada nggak dikirim ulang, ID (B) / NOMINAL (G) / STATUS (J) + warna MERAH baris itu dibaca balik, dashboard cuma nampilin ID · NOMINAL · STATUS; saklar Auto confirm MANUAL: WD yang udah ketempel & barisnya nggak merah -> J diisi BOT lalu di-confirm di belakang layar pakai payment Manual (payment=0), yang merah dibiarin + note MERAH; WD >= 2 juta baru ditempel & diproses setelah diklik (✓ Proses / ✓ Confirm >= 2jt); WD tetap tampil di dashboard sampai J = SUCCESS; jalur cepat: WD baru langsung ditempel (baca K:M aja), BOT + confirm langsung nyusul, status sheet dibaca tiap 5 detik; 📦 Pindah ke buku coin (E-wallet): baris AUTOWD sampai batas (diatur, default 400) -> stop nempel + LAGI DIPINDAH MOHON TUNGGU -> nunggu semua J SUCCESS (FAILED: tunggu 5 menit / peringatan) -> sheet sumber (pilih dari daftar sheet bot) disalin ke buku tujuan (link + sheet dipilih, ada link buka; kolom dicari dari judul: USERID, TIME, BCA WD xx, NAME, RECEIPT, anti dobel) -> saldo AUTOWD B1-B7 dicocokin sama buku coin baris 4, WD yang udah masuk sheet manual nggak pernah di-confirm PG) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal) + Balance Mutation Report qrishoki (Settlement hari ini, Gross / Nett bisa di-copy) + Selisih Deposit (qrishoki Success per paid date vs BO Transaction New Record Credit Confirm, keluarin ID + nominal + TID yang selisih) + Auto reject GAGAL PG (WD yang udah dikirim ke PG tapi balik abu / putih & nggak ada di qrishoki -> reject, alasan bisa diatur, default OFF) + Selisih Withdraw (qrishoki Withdraw Report Success, Total Amount vs BO Debit Confirm yang diproses Payment Gateway + yang di-approve akun @qrishoki) + Cek Buku BO UG & GIGA (COIN buku per tanggal = rumus COIN HISTORY!A3 s/d tanggal itu vs saldo akhir Coin Log 01:00:00 – 00:59:59 besoknya, cek utama + Google Sheet semua tab & semua baris (kecuali tab di-lock) vs BO Transaction Summary per fund method + Withdraw (WD yang di-confirm lalu di-adjust balik nggak dihitung selisih) + Promotion + Rebate, Credit Log ber-ID vs UP / CUT CREDIT, cek ID + nominal kalau nggak pas) + Coin Log (BO Credit Logs per hari 01:00:00 – 00:59:59 besoknya, download Excel + salin saldo akhir). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO + Sesi qrishoki tempel (qrishoki login di profile Chrome lain, tanpa bridge) + Login qrishoki khusus menu Settlement per web (ikut Refund / Chrome ini / Profile lain)
 // @author       You
 // @include      *instant_transaction*
@@ -1163,6 +1163,18 @@ let lagiKlik = false;
 // v2.42.0: manual (Confirm / Reject Terpilih, Confirm >= 2jt) boleh jalan BARENGAN sama siklus auto.
 // Pengaman dobel: tiap WD dikunci (KLAIM) selama diproses, dan WD yang udah sukses (SELESAI, 3 menit) nggak diproses lagi dari jalur mana pun.
 const KLAIM = new Set(), SELESAI = new Map();
+// v3.3.5: WD yang lagi dikerjain langsung kelihatan di baris + tombolnya dikunci. UI_PROSES = key -> aksi manual yang barusan diklik.
+const UI_PROSES = new Map();
+let uiSegarT = null;
+const uiSegar = () => { if(!uiSegarT) uiSegarT = setTimeout(() => { uiSegarT = null; renderPending(); }, 0); };
+// '' = bebas. Barusan di-confirm -> dua tombol dikunci 15 detik, nunggu tabel BO ke-refresh (refund / double confirm tetap bisa di-reject).
+function uiSibuk(r){
+  const a = UI_PROSES.get(r.key);
+  if(a) return a === 'reject' ? 'Mengirim reject…' : 'Mengirim confirm…';
+  if(KLAIM.has(r.key)) return 'Lagi dikirim ke BO…';
+  if(!r.refund && !r.dbl && r.bo !== 'kuning' && Date.now() - (SELESAI.get('confirm:' + r.key) || 0) < 15e3) return 'Confirm terkirim';
+  return '';
+}
 let manualJalan = false;
 const udahSelesai = k => { const t = SELESAI.get(k); if(t && Date.now() - t < 3*60e3) return true; if(t) SELESAI.delete(k); return false; };
 // v2.64.4: SELESAI dipisah per aksi ('confirm:<key>' / 'reject:<key>'). Sebelumnya WD yang barusan di-confirm lalu balik
@@ -1175,9 +1187,9 @@ function klaim(r, lbl, aksi){
   if(cfg.sbJeda && r.plan && r.plan.src!=='manual' && r.plan.src!=='refund'){ log('info', `Ditahan: ${lbl}`, 'auto dijeda buat settlement'); return false; }
   if(KLAIM.has(r.key)){ log('info', `Dilewati: ${lbl}`, 'lagi diproses jalur lain (auto / manual)'); return false; }
   if(udahSelesai('reject:' + r.key) || (aksi === 'confirm' && udahSelesai('confirm:' + r.key))){ log('info', `Dilewati: ${lbl}`, 'barusan udah di-' + (udahSelesai('reject:' + r.key) ? 'reject' : 'confirm')); return false; }
-  KLAIM.add(r.key); return true;
+  KLAIM.add(r.key); uiSegar(); return true;
 }
-const lepas = r => KLAIM.delete(r.key);
+const lepas = r => { KLAIM.delete(r.key); uiSegar(); };
 
 // Penanda "udah diproses" dipisah per aksi ('confirm:<key>' / 'reject:<key>'),
 // jadi WD yang barusan di-confirm tetap bisa langsung di-reject kalau balik sebagai refund.
@@ -9011,6 +9023,7 @@ async function jalankan(force, cuma, cari=true){
 }
 
 // ===== PROSES MANUAL (baris yang dicentang) =====
+let segarBelakang=null;
 async function prosesManual(aksi){
   if(manualJalan){ toast('Proses manual sebelumnya masih jalan, tunggu sebentar'); return; }
   const keys=new Set(PILIH);
@@ -9037,9 +9050,11 @@ async function prosesManual(aksi){
   manualJalan=true;
   const myId=runId, stopped=()=>myId!==runId || appStop;
   setBusyManual(true);
+  awal.forEach(r=>UI_PROSES.set(r.key, aksi)); renderPending();   // v3.3.5: langsung kelihatan, nggak nunggu BO
   const barengAuto=isRunning;
   if(barengAuto) log('info','Manual jalan barengan sama auto','WD yang lagi diproses auto otomatis dilewati');
   try{
+    if(segarBelakang) await segarBelakang;   // refresh dari proses manual sebelumnya kelar dulu
     // auto lagi jalan -> jangan klik Search (bisa tabrakan), cukup baca tabel yang ada sekarang
     if(barengAuto || isRunning){ ROWS=scan(); tandaiRefund(); }
     else await refreshData();   // baca ulang tabel biar data paling baru
@@ -9066,9 +9081,14 @@ async function prosesManual(aksi){
       if(list.length){ log('scan',`Manual: reject ${list.length} WD`); await doReject(list, stopped); }
     }
     PILIH.clear();
-    if(!stopped()){ if(isRunning) adaPerubahan=true; else await refreshData(); }
+    // v3.3.5: refresh tabel jalan di belakang -> tombol langsung bisa dipakai lagi
+    if(!stopped()){
+      if(isRunning) adaPerubahan=true;
+      else segarBelakang=refreshData().catch(e=>console.error('[WD Manager] refresh', e)).finally(()=>{ segarBelakang=null; });
+    }
   } finally {
     manualJalan=false;
+    UI_PROSES.clear();
     setBusyManual(false);
     renderPending();
   }
@@ -10270,6 +10290,7 @@ async function uiCariQh(){
 // [teks, warna, yang disalin ('' | 'wb' | 'cwd')]
 function uiStatus(r){
   const p=rencana(r), wb=wbStatus(r);
+  { const b=uiSibuk(r); if(b) return [b,'bir','']; }
   if(udahDitolak(r.key)) return ['Sudah di-reject','min',''];
   const q=uiQh(r);
   if(r.refund || q) return uiQhTeks(q);
@@ -10291,8 +10312,11 @@ function uiStatus(r){
 }
 function uiCp(v,l){ return `<button type="button" class="ui-cp" data-cp="${esc(v)}" title="${esc(l)}" aria-label="${esc(l)}">${uiIkonSalin()}</button>`; }
 function uiBaris(r){
-  const k=esc(r.key), pil=PILIH.has(r.key); let s=['Cek di BO','kun',''], t='gagal dicek', why='';
+  const k=esc(r.key), pil=PILIH.has(r.key); let s=['Cek di BO','kun',''], t='gagal dicek', why='', tr='';
   try{ s=uiStatus(r); t=uiTahan(r); why=rencana(r).why||''; if(r.dbl) why='BO: Need Double Confirm'+(why?' · '+why:''); }catch(e){ console.error('[WD Manager] status baris', e); }
+  const sb=uiSibuk(r), kunci=!sb && !r.refund && r.bo==='kuning';
+  if(sb) t=sb;
+  tr=sb || (r.bo==='kuning' ? 'lagi diproses Payment Gateway' : '');
   const nama = ANCHORS.has(r.key) ? `<a class="ulink" href="#" data-key="${k}" title="Buka member details (tab baru)">${esc(r.user||'-')}</a>` : `<b>${esc(r.user||'-')}</b>`;
   const tanda=[r.first?'Member baru':'', /SPORT/.test(badgeSport(r))?'Main sport':''].filter(Boolean).join(' · ');
   return `<tr class="${(r.nominal||0)>=BATAS_BIRU?'rw-blue':''}${pil?' sel':''}" data-key="${k}">
@@ -10301,8 +10325,8 @@ function uiBaris(r){
     <td>${nama} ${r.user?uiCp(r.user,'Salin username'):''}${tanda?`<div class="s2">${esc(tanda)}</div>`:''}</td>
     <td class="rk" title="${esc(r.rekNama||'')}">${esc(r.rek||'-')} / ${esc(r.gw||r.metodeTxt.slice(0,20)||'-')} ${r.rek?uiCp(r.rek,'Salin nomor rekening'):''}</td>
     <td class="nm">${r.nominal==null?'-':formatRibuan(r.nominal)}</td>
-    <td title="${esc(why)}"><span class="${s[1]}">${esc(s[0])}</span>${s[2]?` <button type="button" class="ui-cp" data-sts="${s[2]}" data-key="${k}" title="${s[2]==='wb'?'Salin CUT SALDO':'Salin CEK WD'}" aria-label="${s[2]==='wb'?'Salin CUT SALDO':'Salin CEK WD'}">${uiIkonSalin()}</button>`:''}</td>
-    <td><div class="ui-a"><button type="button" class="ok1" data-aksi1="confirm" data-key="${k}" ${t?'disabled':''} title="${esc(t||'Confirm WD ini')}">Confirm</button><button type="button" class="no1" data-aksi1="reject" data-key="${k}" ${r.bo==='kuning'?'disabled':''} title="${r.bo==='kuning'?'lagi diproses Payment Gateway':'Reject WD ini'}">Reject</button></div></td></tr>`;
+    <td title="${esc(why)}"><span class="${s[1]}">${esc(s[0])}</span>${s[2]?` <button type="button" class="ui-cp" data-sts="${s[2]}" data-key="${k}" title="${s[2]==='wb'?'Salin CUT SALDO':'Salin CEK WD'}" aria-label="${s[2]==='wb'?'Salin CUT SALDO':'Salin CEK WD'}">${uiIkonSalin()}</button>`:''}${kunci?'<div class="s2">Reject dikunci, uang lagi di PG</div>':''}</td>
+    <td><div class="ui-a"><button type="button" class="ok1" data-aksi1="confirm" data-key="${k}" ${t?'disabled':''} title="${esc(t||'Confirm WD ini')}">Confirm</button><button type="button" class="no1" data-aksi1="reject" data-key="${k}" ${tr?'disabled':''} title="${esc(tr||'Reject WD ini')}">Reject</button></div></td></tr>`;
 }
 // Tombol per baris = centang 1 WD itu + prosesManual() yang sama (popup konfirmasi tetap muncul). Centangan lain dibalikin.
 async function uiAksiBaris(aksi, key){

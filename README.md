@@ -28,6 +28,8 @@ Reset Password, Buka Kunci / Kunci, Reset PIN, Ganti Nama, Bank Helper.
 
 # WD Auto Manager (Dashboard)
 
+**v3.3.5:** klik Confirm / Reject langsung kelihatan di baris (Mengirim…) dan tombolnya dikunci selama diproses. Refresh tabel sesudahnya jalan di belakang, jadi WD berikutnya bisa langsung diklik. WD yang lagi di PG ada tulisan kenapa Reject dikunci. Aturan confirm / reject nggak berubah.
+
 **v3.3.4:** di tabel WD Beranda, baris WD 2 juta ke atas berwarna biru. Baris lain (pending, refund, dll) tanpa warna.
 
 **v3.3.3:** Settlement › Deposit per sesi: angka pakai koma (224,302,107), kolom Bersih sekarang sebelum Fee.
