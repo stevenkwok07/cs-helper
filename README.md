@@ -28,6 +28,8 @@ Reset Password, Buka Kunci / Kunci, Reset PIN, Ganti Nama, Bank Helper.
 
 # WD Auto Manager (Dashboard)
 
+**v3.3.8 + Loader 1.4.0:** Akun & rekening: form Tambah / Ganti / Perbaiki diganti kotak **Cek rekening** (nomor + bank, bebas urutan, tempel langsung dicek). Hasil diambil dari API cekrekmega. Loader **wajib di-install ulang sekali** karena ada izin domain baru.
+
 **v3.3.7:** Akun & rekening: search jauh lebih cepat (di GIGA dulu nunggu 8 detik buat kolom yang nggak ada), Account Name kebaca lagi, dan ada tombol **Cek rekening** (cekrekmega) di Ubah rekening + tiap baris rekening.
 
 **v3.3.6:** begitu cek WB100% kelar, WD yang lolos langsung di-confirm. Sebelumnya nunggu Search berikutnya (± 5 detik). Aturan confirm / reject nggak berubah.
