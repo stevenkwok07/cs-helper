@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CS Helper MEGA (chatmegagroup.com)
 // @namespace    botmega-cs
-// @version      2.4.0
+// @version      2.4.1
 // @description  CS Helper buat panel MEGA Chat: sapaan otomatis, auto reply + centang per chat, Cek WD / Cek TO, Waiting biru/merah, auto clear, catat nama CS (Dibalas oleh), Export arsip ke Excel. Turunan cs-helper.user.js v2.12.4.
 // @match        https://*.chatmegagroup.com/*
 // @match        https://*/transaction*
@@ -721,6 +721,7 @@ html.csw-skin #csw-wd-cek .dk-wal{margin-left:auto}
 @media (max-width:1100px){.bo-kpi{grid-template-columns:repeat(3,minmax(0,1fr))}.bo-rk>div{grid-template-columns:1fr 1fr}}
 @media (max-width:760px){.bo-ov{padding:8px}.bo-top{flex-wrap:wrap}.bo-ak{flex-direction:row}.bo-kpi{grid-template-columns:1fr 1fr}}
 .dk-sub{margin:18px 0 6px;font-size:14px}
+.bo-hasil{margin-top:12px;padding:14px 16px;border-radius:12px;background:color-mix(in srgb,var(--ok) 10%,var(--panel));border:1.5px solid color-mix(in srgb,var(--ok) 45%,transparent)}.bo-hasil>div:first-child{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:baseline}.bo-hasil>div:first-child span{color:var(--ok);font-weight:600;font-size:13.5px}.bo-hasil pre{margin:10px 0;padding:10px 12px;border-radius:8px;background:var(--panel);border:1px solid var(--line);font:600 15px/1.5 inherit;font-family:inherit;white-space:pre-wrap}#dk-fmt{width:100%;font:inherit;border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:var(--panel);color:var(--fg)}
 `;
   const skinOn = () => GM_getValue('skin', true);
   function skinApply() {
@@ -1623,7 +1624,7 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
               <h4 class="dk-sub">Reset password member</h4>
               <label class="dk-f"><span>Password default</span><input type="password" id="dk-sandi" autocomplete="new-password" spellcheck="false" placeholder="Belum diisi"></label>
               <div class="dk-row"><button type="button" class="dk-btn" id="dk-sandi-save">Simpan</button><button type="button" class="dk-btn2" id="dk-sandi-lihat">Lihat</button><button type="button" class="dk-btn2" id="dk-sandi-del">Hapus</button><span id="dk-sandi-st" role="status"></span></div>
-              <p class="dk-ket">Dipakai otomatis tiap Reset password di halaman BO. Disimpan cuma di browser ini, nggak ikut ke repo atau riwayat.</p>
+              <p class="dk-ket">Klik Reset password di halaman BO langsung jalan pakai password default, terus ID member otomatis ke-copy. Disimpan cuma di browser ini, nggak ikut ke repo atau riwayat.</p>
             </section>
             <section data-sec="daftar" hidden><h3>Daftar chat</h3>
               <label class="dk-c"><input type="checkbox" data-c="skin"> Tampilan baru</label>
@@ -3940,7 +3941,9 @@ ewallet|MAXIM|MAXIM`.split('\n').map((l) => { const a = l.split('|'); return { t
         <button type="button" class="bo-saran" data-saran hidden></button><span class="bo-st" role="status"></span><button type="button" class="dk-x" data-tutup aria-label="Tutup">✕</button></header>
       <div class="bo-isi"></div>`;
     const bq = (s) => BW.querySelector(s), bSt = (t, c) => { const e = bq('.bo-st'); e.textContent = t || ''; e.className = 'bo-st ' + (c || ''); };
-    let bm = null, bKe = 0, bSibuk = false, bRek = null, bDet = null, bTanya = '', bTab = 'detail';
+    let bm = null, bKe = 0, bSibuk = false, bRek = null, bDet = null, bTanya = '', bTab = 'detail', bHasil = null;
+    const salin = async (t) => { try { await navigator.clipboard.writeText(t); return true; } catch (e) { const a = document.createElement('textarea'); a.value = t; a.style.cssText = 'position:fixed;opacity:0'; document.body.appendChild(a); a.select(); let ok = false; try { ok = document.execCommand('copy'); } catch (x) {} a.remove(); return ok; } };
+    const keBalas = (t) => { const x = $('tx'), k = $('comp'); if (!MG.cur() || !x || !k || k.hidden) return false; x.value = (x.value.trim() ? x.value.replace(/\s+$/, '') + '\n' : '') + t; x.dispatchEvent(new PW.Event('input')); BX.hidden = true; x.focus(); return true; };
     const bLog = (t) => { const L = GM_getValue('boLog', []); L.unshift([Date.now(), t, MG.inbox ? MG.inbox.cfg.name : '']); GM_setValue('boLog', L.slice(0, 100)); };
     const kunci = (m) => /^(suspended|yes|1)$/i.test(m.suspend) || /^off$/i.test(m.status);
     const AKSI = {
@@ -3978,6 +3981,7 @@ ewallet|MAXIM|MAXIM`.split('\n').map((l) => { const a = l.split('|'); return { t
         <div class="bo-kpi">${kpi.map(([k, v]) => `<div><span>${k}</span><b>${v ? escD(rpF(v)) : bDet === null ? '…' : '-'}</b></div>`).join('')}
           <div><span>Status WD game</span><b class="${/off|inactive|disable/i.test(wdG) ? 'bad' : wdG ? 'ok' : ''}">${escD(wdG || (bDet === null ? '…' : '-'))}</b></div></div>
         <div class="bo-a">${tb('sandi', bm.bisa.sandi)}${tb('pin', bm.bisa.sandi)}${kunci(bm) ? tb('buka', bm.bisa.edit) : tb('kunci', bm.bisa.edit)}${tb('nama', bm.bisa.edit)}</div>
+        ${bHasil ? `<div class="bo-hasil"><div><b>Password ${escD(bHasil.user)} sudah direset</b><span>${bHasil.cp ? 'ID-nya udah ke-copy, tinggal paste.' : 'Gagal copy otomatis, klik Copy.'}</span></div><pre>${escD(bHasil.t)}</pre><div class="dk-row"><button type="button" class="dk-btn" data-b="tx">Taruh di kotak balas</button><button type="button" class="dk-btn2" data-b="cp">Copy</button><button type="button" class="dk-btn2" data-b="tutupH">Tutup</button></div></div>` : ''}
         ${bTanya ? `<form class="bo-y"><h4>${AKSI[bTanya].t} <b>${escD(bm.user)}</b>?</h4>${AKSI[bTanya].f()}<div class="dk-row"><button class="dk-btn">${AKSI[bTanya].t}</button><button type="button" class="dk-btn2" data-b="batal">Batal</button></div></form>` : ''}
         <nav class="bo-tabs" role="tablist">${[['detail', 'Detail'], ['rek', 'Rekening' + (nRek !== '' ? ' (' + nRek + ')' : '')], ['log', 'Riwayat status' + (bDet && bDet.log ? ' (' + bDet.log.length + ')' : '')], ['note', 'Catatan'], ['riw', 'Aksi di sini']]
           .map(([k, t]) => `<button type="button" role="tab" data-tab="${k}" aria-selected="${bTab === k}">${t}</button>`).join('')}</nav>
@@ -4013,7 +4017,7 @@ ewallet|MAXIM|MAXIM`.split('\n').map((l) => { const a = l.split('|'); return { t
       if (!user) { bSt('Isi username atau nomor dulu.', 'bad'); bq('[name=u]').focus(); return; }
       if (bSibuk) { bSt('Tunggu, aksi sebelumnya masih jalan.', 'bad'); return; }
       const ke = ++bKe;
-      bm = null; bRek = null; bDet = null; bTanya = ''; bTab = 'detail'; bq('[name=u]').value = user;
+      bm = null; bRek = null; bDet = null; bTanya = ''; bTab = 'detail'; bHasil = null; bq('[name=u]').value = user;
       bq('.bo-isi').innerHTML = '<div class="bo-kosong"><p>Mencari…</p></div>'; bSt('Mencari ' + user + '…');
       try {
         let lewat = '', siap = null;
@@ -4041,7 +4045,12 @@ ewallet|MAXIM|MAXIM`.split('\n').map((l) => { const a = l.split('|'); return { t
       bSibuk = true; BX.classList.add('sibuk'); bSt(AKSI[a].t + ' ' + m.user + '…');
       try {
         let x = null;
-        if (a === 'sandi') { await WDQ.bo.sandi(m, v); if (!GM_getValue('boSandi', '')) GM_setValue('boSandi', v); }
+        if (a === 'sandi') {
+          await WDQ.bo.sandi(m, v);
+          if (!GM_getValue('boSandi', '')) GM_setValue('boSandi', v);
+          const t = m.user;
+          bHasil = { user: m.user, t, cp: await salin(t) };
+        }
         if (a === 'pin') await WDQ.bo.pin(m);
         if (a === 'kunci' || a === 'buka') { GM_setValue('boAlasan', v); x = await WDQ.bo.ubah(m, { kunci: a === 'kunci', alasan: v }); }
         if (a === 'nama') x = await WDQ.bo.ubah(m, { nama: v.toUpperCase() });
@@ -4068,7 +4077,11 @@ ewallet|MAXIM|MAXIM`.split('\n').map((l) => { const a = l.split('|'); return { t
       if (b.dataset.b === 'trx' && bm) { MG.bukaTrx({ by: 'user_name', q: bm.user, cari: true }); return; }
       if (b.dataset.b === 'batal') { bTanya = ''; bGambar(); }
       if (b.dataset.tab) { bTab = b.dataset.tab; bq('.bo-pane').innerHTML = pane(); BW.querySelectorAll('[data-tab]').forEach((x) => x.setAttribute('aria-selected', x === b)); }
-      if (b.dataset.aksi) { bTanya = b.dataset.aksi; bSt(''); bGambar(); const i = bq('.bo-y input'); if (i) i.focus(); else bq('.bo-y .dk-btn').focus(); }
+      if (b.dataset.b === 'cp' && bHasil) salin(bHasil.t).then((ok) => { b.textContent = ok ? 'Ke-copy' : 'Gagal'; });
+      if (b.dataset.b === 'tx' && bHasil && !keBalas(bHasil.t)) b.textContent = 'Buka chat yang aktif dulu';
+      if (b.dataset.b === 'tutupH') { bHasil = null; bGambar(); }
+      if (b.dataset.aksi === 'sandi' && GM_getValue('boSandi', '')) { bTanya = ''; bAksi('sandi', GM_getValue('boSandi', '')); return; }
+      if (b.dataset.aksi) { bHasil = null; bTanya = b.dataset.aksi; bSt(''); bGambar(); const i = bq('.bo-y input'); if (i) i.focus(); else bq('.bo-y .dk-btn').focus(); }
       if (b.dataset.no) navigator.clipboard.writeText(b.dataset.no).then(() => { b.textContent = 'Ke-copy'; }, () => { b.textContent = 'Gagal'; });
     });
     BX.addEventListener('submit', (e) => {
