@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WD Auto Manager (Dashboard)
 // @namespace    http://tampermonkey.net/
-// @version      3.3.6
+// @version      3.3.7
 // @description  Dashboard auto confirm / reject WD per gateway (jenis bank / e-wallet dibaca dari BO per web) & nominal + Refund Bridge (mode Tab qrishoki: tab mati / ketiduran -> otomatis ambil langsung pakai login qrishoki Chrome ini) + DOUBLE CONFIRM cuma di-reject kalau REFUND (walau gateway diblokir) + NEW MEMBER (WD pertama / "First Time" di BO) bisa ON / OFF: OFF = nggak di-auto confirm / auto reject, dibiarkan pending + CEK INVALID WB100% (WELCOME BONUS 100% + daftar pakai E-wallet / SEABANK / JENIUS / BTPN / JAGO / ALLO: INVALID / CANCEL PROMO = WD ditahan + format CUT SALDO, yang lolos diproses) + pilih manual (centang) + menu WD Manual (salin baris WD pending persis kayak tabel BO, kolom No. s/d Debit, dipisah tab buat ditempel ke sheet; pilih bank / e-wallet yang MANUAL (yang lagi Auto Confirm PG tetap lewat PG, nggak dimanualin), saklar Auto kirim ke Google Sheet tanpa Apps Script: baris WD (K–U) ditulis mulai kolom K di bawah baris terakhir lewat akun robot (Sheets API), TID yang udah ada nggak dikirim ulang, ID (B) / NOMINAL (G) / STATUS (J) + warna MERAH baris itu dibaca balik, dashboard cuma nampilin ID · NOMINAL · STATUS; saklar Auto confirm MANUAL: WD yang udah ketempel & barisnya nggak merah -> J diisi BOT lalu di-confirm di belakang layar pakai payment Manual (payment=0), yang merah dibiarin + note MERAH; WD >= 2 juta baru ditempel & diproses setelah diklik (✓ Proses / ✓ Confirm >= 2jt); WD tetap tampil di dashboard sampai J = SUCCESS; jalur cepat: WD baru langsung ditempel (baca K:M aja), BOT + confirm langsung nyusul, status sheet dibaca tiap 5 detik; 📦 Pindah ke buku coin (E-wallet): baris AUTOWD sampai batas (diatur, default 400) -> stop nempel + LAGI DIPINDAH MOHON TUNGGU -> nunggu semua J SUCCESS (FAILED: tunggu 5 menit / peringatan) -> sheet sumber (pilih dari daftar sheet bot) disalin ke buku tujuan (link + sheet dipilih, ada link buka; kolom dicari dari judul: USERID, TIME, BCA WD xx, NAME, RECEIPT, anti dobel) -> saldo AUTOWD B1-B7 dicocokin sama buku coin baris 4, WD yang udah masuk sheet manual nggak pernah di-confirm PG) + win/lose per betting type untuk WD >= 2 juta + cek risky level member yang main SPORT + Account Management (cari member, Member ID / Agent ID bisa diklik ke Member details, saldo + status + suspend member, lihat rekening terdaftar, Tambah / Ganti / Perbaiki / Aktif-Nonaktif rekening, cek rekening terdaftar di ID lain, Kunci / Buka Kunci dengan cek status) + Adjust Deposit / Withdrawal (paste baris transaksi -> Admin Deposit QRISHOKI, Manual Adjustment, Adjust Withdrawal) + auto Confirm di Instant Transaction + Settlement deposit qrishoki per sesi (S1 00-06, S2 06-18, S3 18-24 WIB per paid date, kotor/bersih, salin 8 kolom ke sheet) + Settlement berjalan di dashboard BO (Active balance qrishoki + WD Pending + WD Success hari ini termasuk fee, salin WEB + nominal) + Balance Mutation Report qrishoki (Settlement hari ini, Gross / Nett bisa di-copy) + Selisih Deposit (qrishoki Success per paid date vs BO Transaction New Record Credit Confirm, keluarin ID + nominal + TID yang selisih) + Auto reject GAGAL PG (WD yang udah dikirim ke PG tapi balik abu / putih & nggak ada di qrishoki -> reject, alasan bisa diatur, default OFF) + Selisih Withdraw (qrishoki Withdraw Report Success, Total Amount vs BO Debit Confirm yang diproses Payment Gateway + yang di-approve akun @qrishoki) + Cek Buku BO UG & GIGA (COIN buku per tanggal = rumus COIN HISTORY!A3 s/d tanggal itu vs saldo akhir Coin Log 01:00:00 – 00:59:59 besoknya, cek utama + Google Sheet semua tab & semua baris (kecuali tab di-lock) vs BO Transaction Summary per fund method + Withdraw (WD yang di-confirm lalu di-adjust balik nggak dihitung selisih) + Promotion + Rebate, Credit Log ber-ID vs UP / CUT CREDIT, cek ID + nominal kalau nggak pas) + Coin Log (BO Credit Logs per hari 01:00:00 – 00:59:59 besoknya, download Excel + salin saldo akhir). Confirm SELALU lewat Payment Gateway (anti Manual). DOUBLE CONFIRM nggak pernah di-confirm. Proses lewat request langsung ke BO + Sesi qrishoki tempel (qrishoki login di profile Chrome lain, tanpa bridge) + Login qrishoki khusus menu Settlement per web (ikut Refund / Chrome ini / Profile lain)
 // @author       You
 // @include      *instant_transaction*
@@ -2504,6 +2504,12 @@ root.innerHTML=`
             <div class="am-f"><label>Nomor rekening yang benar</label><input id="am-fix-no" inputmode="numeric" autocomplete="off"></div>
             <button type="button" class="btn sm green am-go" id="am-fix-go">🛠 Perbaiki</button>
           </div>
+          <button type="button" class="btn sm ghost am-go" id="am-cek-go" style="margin-top:10px">🔎 Cek rekening</button>
+          <div id="am-cek-box" style="display:none;margin-top:10px;flex:1 1 100%">
+            <div class="hint" id="am-cek-info" style="margin:0 0 8px"></div>
+            <div id="am-cek-fr"></div>
+            <button type="button" class="btn sm ghost" id="am-cek-x" style="margin-top:8px">Tutup cek rekening</button>
+          </div>
           <div class="hint">Klik tombol Bank / E-Wallet, isi nomor, lalu tekan Enter atau tombol hijau. Nomor yang sudah dipakai member lain otomatis ditolak.</div>
         </div>
       </div>
@@ -4120,7 +4126,7 @@ function bukaView(v){
   root.querySelectorAll('.nav').forEach(n=>n.classList.toggle('act', n.dataset.v===v));
   root.querySelectorAll('.tab').forEach(t=>t.classList.toggle('act', t.dataset.go===v));
   if(v==='adjust'){ setTimeout(()=>{ const q=$('#adj-paste'); if(q && !ADJ_ROWS.length) q.focus(); }, 50); }
-  if(v==='account'){ setTimeout(()=>{ const q=$('#am-q-user'); if(q && !am.id) q.focus(); }, 50); amIsiAgent(); }
+  if(v==='account'){ amFormListing().catch(()=>{}); setTimeout(()=>{ const q=$('#am-q-user'); if(q && !am.id) q.focus(); }, 50); amIsiAgent(); }
   if(v==='wdmanual'){ try{ renderWdManual(); }catch(e){} }
   if(v==='settle'){ sbRender(); if(Date.now() - sbT > 1500) sbAmbil(); }
   if(v==='settle' && !stHasil && !stJalan) stHitung();
@@ -4288,8 +4294,8 @@ function amParseLinks(d){
       const c=td.cloneNode(true); c.querySelectorAll('select,option,input,script').forEach(x=>x.remove());
       return bersih(c.textContent);
     };
-    const x={id, username:u, agent:cel(/^(agent|member|player) id$/), bal:cel(/^balance$/), ref:cel(/^referral balance$/), sts:cel(/^status$/,'status'), sus:cel(/^suspend$/,'suspend')};
-    if(x.bal || x.sts || x.sus || x.agent) SALDO.set(id, {agent:x.agent, bal:x.bal, ref:x.ref, sts:x.sts, sus:x.sus, t:Date.now()});
+    const x={id, username:u, agent:cel(/^(agent|member|player) id$/), bal:cel(/^balance$/), ref:cel(/^referral balance$/), sts:cel(/^status$/,'status'), sus:cel(/^suspend$/,'suspend'), nama:cel(/^account name$/,'firstname')};
+    if(x.bal || x.sts || x.sus || x.agent) SALDO.set(id, {agent:x.agent, bal:x.bal, ref:x.ref, sts:x.sts, sus:x.sus, nama:x.nama, t:Date.now()});
     out.push(x);
   });
   return out;
@@ -4392,6 +4398,7 @@ function amRenderSaldo(){
 // Simpan hasil Account Listing ke header member yang lagi dibuka
 function amSetAkun(id, x){
   if(id!==am.id) return;
+  if(x) $('#am-d-acc').textContent=amAccName() || '-';
   am.saldo = x ? {st:'ok', agent:x.agent, bal:x.bal, ref:x.ref, sts:x.sts, sus:x.sus, t:Date.now()}
                : {st:'err', pesan:'member nggak ketemu di Account Listing'};
   amRenderSaldo();
@@ -4510,9 +4517,12 @@ async function amBankTab(){
   if(tab) tab.click();
   return !!(await amWait(amBankTabLoaded, 15000));
 }
-const amAccName = () => { const d=amFD(); const el=d && d.getElementById('account_name'); return ((el && el.value)||'').trim().toUpperCase(); };
-function amRows(){
-  const d=amFD(); if(!d) return [];
+// v3.3.7: GIGA nggak punya kolom account_name di Member details -> namanya dari kolom Account Name di Account Listing
+const amAccName = () => { const d=amFD(); const el=d && d.getElementById('account_name'); return ((el ? el.value : (SALDO.get(am.id)||{}).nama)||'').trim().toUpperCase(); };
+// Nama udah kebaca -> nggak usah nunggu. Belum -> tunggu isi Member details (maks 3 detik; dulu selalu 8 detik di GIGA)
+const amTungguNama = () => amAccName() ? Promise.resolve(true) : amWait(()=>{ const d=amFD(); return d.getElementById('account_name') || d.getElementById('member_status'); }, 3000);
+function amRows(d=amFD()){
+  if(!d) return [];
   return [...d.querySelectorAll('[id^="acc_no_"]')]
     .filter(e=>!e.id.startsWith('acc_no_edit_'))
     .map(e=>{
@@ -4683,7 +4693,7 @@ async function amMuatCepat(){
 
 async function amMuatUlang(){
   amOpenFrame(am.id);
-  if(await amBankTab()){ await amWait(()=>amFD().getElementById('account_name'), 8000); am.loaded=true; amRefresh(); return true; }
+  if(await amBankTab()){ await amTungguNama(); am.loaded=true; amRefresh(); return true; }
   return false;
 }
 async function amRun(steps, ringkas){
@@ -4778,8 +4788,7 @@ function amMethodRow(r){
   if(AM_METHODS.includes(m)) return m;
   return EWALLETS.some(o=>o.a.some(a=>norm(r.provider).includes(' '+a+' '))) ? 7 : 5;
 }
-function amRenderAcc(){
-  const rows=amRows();
+function amRenderAcc(rows=amRows(), awal=false){
   const nAktif=rows.filter(r=>amAktif(r.status)).length;
   $('#am-acc-info').textContent = rows.length ? `${rows.length} rekening terdaftar · ${nAktif} aktif` : '';
   // urut: aktif dulu, lalu per jenis (Bank, E-Wallet, Pulsa)
@@ -4793,7 +4802,8 @@ function amRenderAcc(){
       <td><span style="font-variant-numeric:tabular-nums;font-weight:700;color:#fff">${esc(r.no)}</span> <button class="cp" data-cp="${esc(r.no)}" title="Copy nomor">⧉</button></td>
       <td>${esc(r.name)}</td>
       <td><span class="bd ${on?'on':'off'}">${esc(r.status||'-')}</span></td>
-      <td><div class="am-act">
+      <td><div class="am-act"${awal?' style="opacity:.45;pointer-events:none" title="Lagi nyiapin tombol…"':''}>
+        <button type="button" data-act="cek" data-id="${esc(r.id)}" title="Salin nomor & buka cek rekening">🔎 Cek</button>
         <button type="button" data-act="swap" data-id="${esc(r.id)}" ${on?'':'disabled style="opacity:.4"'}>🔁 Ganti</button>
         <button type="button" data-act="fix" data-id="${esc(r.id)}">🛠 Perbaiki</button>
         <button type="button" data-act="${on?'off':'on'}" data-id="${esc(r.id)}">${on?'⛔ Nonaktifkan':'✅ Aktifkan'}</button>
@@ -4820,6 +4830,14 @@ function amFocusNo(){
   if(inp) inp.focus();
 }
 
+// v3.3.7: tabel rekening diambil langsung (± 0,4 detik), tombolnya nyala begitu halaman member di belakang siap
+async function amBankCepat(id){
+  try{
+    const doc=new DOMParser().parseFromString(await wbPost('/member_details/bank_listing', [['player_id', id]]),'text/html');
+    if(id!==am.id || am.loaded) return;
+    const rows=amRows(doc); if(rows.length) amRenderAcc(rows, true);
+  }catch(e){}
+}
 async function amLoad(id, user, force){
   if(am.running || am.loading){ amStatus('Masih memproses, tunggu sebentar...'); return false; }
   am.loading=true;
@@ -4833,11 +4851,13 @@ async function amLoad(id, user, force){
     $('#am-detail').style.display='';
     $('#am-d-user').textContent=user;
     $('#am-d-id').textContent=id;
-    $('#am-d-acc').textContent='-';
+    $('#am-d-acc').textContent=(SALDO.get(id)||{}).nama || '-';
     $('#am-acc-body').innerHTML='<tr><td colspan="7" class="empty">Memuat data rekening…</td></tr>';
     amRenderUsers();
-    amMuatSaldo(id, user);   // saldo + status + suspend jalan paralel, nggak nunggu iframe
-    csWarm();                // siapin Account Listing buat CS Tools di belakang
+    am.loaded=false;
+    amBankCepat(id);
+    // hasil search barusan (< 10 detik) dipakai langsung, nggak minta data yang sama dua kali
+    { const x=SALDO.get(id); if(!force && x && x.bal && Date.now()-x.t<10e3){ ++amSaldoReq; amSetAkun(id, x); } else amMuatSaldo(id, user); }
     amStatus('Memuat data '+user+'...');
     if(!(await amBankTab())){
       const d=amFD();
@@ -4846,7 +4866,7 @@ async function amLoad(id, user, force){
         : 'Tab Bank Listing nggak kebaca (tabel rekening nggak muncul)';
       amStatus(why, true); return false;
     }
-    await amWait(()=>amFD().getElementById('account_name'), 8000);
+    await amTungguNama();
     am.providers = amCanAdd() ? await amHarvest(force) : [];
     am.loaded=true;
     amRefresh();
@@ -4858,6 +4878,7 @@ async function amLoad(id, user, force){
     return false;
   }finally{
     am.loading=false;
+    csWarm();   // Account Listing buat CS Tools disiapin sesudah data member tampil, biar nggak rebutan
   }
 }
 function amReady(){
@@ -4936,6 +4957,30 @@ $('#am-modes').addEventListener('click', e=>{
 });
 $('#am-quick-add').addEventListener('click', ()=>{ amSetMode('add'); if(am.loaded) amRefresh(); $('#am-add-no').focus(); });
 
+// v3.3.7: CEK REKENING (cekrekmega). Situsnya ditempel di sini; "BANK nomor" disalin, tinggal ditempel di kotak Tempel data -> otomatis dicek.
+const CEK_REK_URL='https://cekrekmega.netlify.app/';
+async function amCekRek(prov, no){
+  no=amCleanNo(no);
+  const teks=[no?prov:'', no].filter(Boolean).join(' ');
+  if(!$('#am-cek-fr').firstChild){
+    const f=document.createElement('iframe');
+    f.src=CEK_REK_URL; f.title='Cek rekening'; f.referrerPolicy='no-referrer';
+    f.setAttribute('sandbox','allow-scripts allow-same-origin allow-forms');
+    $('#am-cek-fr').style.cssText='height:600px;overflow:hidden;border:1px solid #2f5bb8;border-radius:10px;background:#0b0f14';
+    f.style.cssText='width:150%;height:900px;border:0;transform:scale(.6667);transform-origin:0 0';   // panelnya sempit -> dikecilin
+    $('#am-cek-fr').appendChild(f);
+  }
+  $('#am-cek-box').style.display='';
+  $('#am-cek-info').textContent = teks ? 'Disalin: '+teks+'. Klik kotak Tempel data di bawah, lalu Ctrl+V.' : 'Isi nomor rekening dulu, atau ketik langsung di bawah.';
+  $('#am-cek-box').scrollIntoView({block:'nearest', behavior:'smooth'});
+  if(teks){ await salin(teks); toast('Disalin: '+teks); }
+}
+$('#am-cek-go').addEventListener('click', ()=>{
+  const m=am.mode, old=m==='fix' ? amRows().find(r=>r.id===$('#am-fix-old').value) : null, p=am.pick[m];
+  amCekRek(old ? old.provider : (p ? p.text : ''), $('#am-'+m+'-no').value);
+});
+$('#am-cek-x').addEventListener('click', ()=>{ $('#am-cek-box').style.display='none'; });
+
 // tombol per baris rekening
 $('#am-acc-body').addEventListener('click', async e=>{
   const cp=e.target.closest('[data-cp]');
@@ -4943,6 +4988,7 @@ $('#am-acc-body').addEventListener('click', async e=>{
   const b=e.target.closest('button[data-act]'); if(!b || b.disabled) return;
   const r=amRows().find(x=>x.id===b.dataset.id); if(!r) return;
   const act=b.dataset.act;
+  if(act==='cek'){ amCekRek(r.provider, r.no); return; }
   if(act==='swap'){
     amSetMode('swap'); amRefresh(); amRowOptions($('#am-swap-old'), true, r.id);
     $('#am-swap-no').value=''; $('#am-swap-no').focus();

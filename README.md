@@ -28,6 +28,8 @@ Reset Password, Buka Kunci / Kunci, Reset PIN, Ganti Nama, Bank Helper.
 
 # WD Auto Manager (Dashboard)
 
+**v3.3.7:** Akun & rekening: search jauh lebih cepat (di GIGA dulu nunggu 8 detik buat kolom yang nggak ada), Account Name kebaca lagi, dan ada tombol **Cek rekening** (cekrekmega) di Ubah rekening + tiap baris rekening.
+
 **v3.3.6:** begitu cek WB100% kelar, WD yang lolos langsung di-confirm. Sebelumnya nunggu Search berikutnya (± 5 detik). Aturan confirm / reject nggak berubah.
 
 **v3.3.5:** klik Confirm / Reject langsung kelihatan di baris (Mengirim…) dan tombolnya dikunci selama diproses. Refresh tabel sesudahnya jalan di belakang, jadi WD berikutnya bisa langsung diklik. WD yang lagi di PG ada tulisan kenapa Reject dikunci. Aturan confirm / reject nggak berubah.
