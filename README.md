@@ -28,6 +28,8 @@ Reset Password, Buka Kunci / Kunci, Reset PIN, Ganti Nama, Bank Helper.
 
 # WD Auto Manager (Dashboard)
 
+**v3.3.6:** begitu cek WB100% kelar, WD yang lolos langsung di-confirm. Sebelumnya nunggu Search berikutnya (± 5 detik). Aturan confirm / reject nggak berubah.
+
 **v3.3.5:** klik Confirm / Reject langsung kelihatan di baris (Mengirim…) dan tombolnya dikunci selama diproses. Refresh tabel sesudahnya jalan di belakang, jadi WD berikutnya bisa langsung diklik. WD yang lagi di PG ada tulisan kenapa Reject dikunci. Aturan confirm / reject nggak berubah.
 
 **v3.3.4:** di tabel WD Beranda, baris WD 2 juta ke atas berwarna biru. Baris lain (pending, refund, dll) tanpa warna.
