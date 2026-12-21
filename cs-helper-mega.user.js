@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CS Helper MEGA (chatmegagroup.com)
 // @namespace    botmega-cs
-// @version      2.4.1
+// @version      2.4.2
 // @description  CS Helper buat panel MEGA Chat: sapaan otomatis, auto reply + centang per chat, Cek WD / Cek TO, Waiting biru/merah, auto clear, catat nama CS (Dibalas oleh), Export arsip ke Excel. Turunan cs-helper.user.js v2.12.4.
 // @match        https://*.chatmegagroup.com/*
 // @match        https://*/transaction*
@@ -587,8 +587,8 @@ html.csw-skin .info .side .cu-li{border:0!important;padding:5px 0}
 html.csw-skin .info .side .cu-li b{font-weight:500;color:var(--mut)}
 html.csw-skin .info .side .cu-li span{font-weight:700}
 @media (prefers-reduced-motion:no-preference){html.csw-skin #list .it{transition:background .12s,box-shadow .12s}}
-html.csw-skin #list .it .csw-ar[aria-checked=false]{opacity:0}
-html.csw-skin #list .it:hover .csw-ar,html.csw-skin #list .it .csw-ar:focus-visible{opacity:1}
+html.csw-skin #list .it .csw-ar{width:22px;height:22px;left:42px;top:40px;cursor:pointer}
+html.csw-skin #list .it .csw-ar[aria-checked=false]{background:var(--card);box-shadow:inset 0 0 0 1.5px var(--mut)}
 html.csw-skin #list .it .csw-ar[aria-checked=false]:hover{background:color-mix(in srgb,var(--ok) 35%,var(--soft))}
 html.csw-skin .info .side .cu-form{background:var(--card);border-radius:10px;padding:4px 10px}
 html.csw-skin #csw-wd-cek>*:not(.res){flex-shrink:0}html.csw-skin #csw-wd-cek .res{flex:1 1 0;min-width:0;white-space:nowrap}
@@ -1628,7 +1628,7 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
             </section>
             <section data-sec="daftar" hidden><h3>Daftar chat</h3>
               <label class="dk-c"><input type="checkbox" data-c="skin"> Tampilan baru</label>
-              <label class="dk-f"><span>Urutan chat</span><select data-c="urut"><option value="masuk">Sesuai masuk: chat baru di bawah, nomor tetap</option><option value="nunggu">Yang paling lama nunggu di atas (bisa pindah)</option><option value="mega">Ikut Sort panel MEGA</option></select></label>
+              <label class="dk-f"><span>Urutan chat</span><select data-c="urut"><option value="masuk">Sesuai masuk: chat baru di bawah, nomor tetap</option><option value="baru">Yang baru masuk di atas (dibalas tetap di tempatnya)</option><option value="nunggu">Yang paling lama nunggu di atas (bisa pindah)</option><option value="mega">Ikut Sort panel MEGA</option></select></label>
               <label class="dk-c"><input type="checkbox" data-c="blue"> Tandai biru yang belum dibalas</label>
               <div class="dk-row"><label class="dk-c"><input type="checkbox" data-c="red"> Merah setelah</label><label><input type="number" min="1" max="120" data-c="redMin"> menit</label></div>
               <label class="dk-c"><input type="checkbox" data-c="auto"> Bersihkan chat yang sudah selesai</label>
@@ -5711,7 +5711,7 @@ html[data-csw-dark] [data-csw="red"][data-csw-t]::after{background:#e5484d;color
       else clearOrder(box);
       if (MG) {                            // 2.0.0: urutan daftar chat, dipilih di Setting CS > Daftar chat
         const L = cfg.urut === 'nunggu' ? items.filter((it) => it.lastTs && !it.archived && !it.replied).sort((a, b) => a.lastTs - b.lastTs)
-          : cfg.urut === 'mega' ? [] : items.filter((it) => !it.archived).sort((a, b) => a.masuk - b.masuk || a.cid - b.cid);   // 2.2.0: urut jam masuk, dibalas pun tetap di tempatnya
+          : cfg.urut === 'mega' ? [] : items.filter((it) => !it.archived).sort((a, b) => cfg.urut === 'baru' ? b.masuk - a.masuk || b.cid - a.cid : a.masuk - b.masuk || a.cid - b.cid);   // 2.4.2: 'baru' = yang baru masuk di atas   // 2.2.0: urut jam masuk, dibalas pun tetap di tempatnya
         for (const it of items) {
           const i = L.indexOf(it), v = i < 0 ? '' : String(i - 1000);
           if (it.wrap.style.order !== v) it.wrap.style.order = v;
