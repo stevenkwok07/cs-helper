@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CS Helper MEGA (chatmegagroup.com)
 // @namespace    botmega-cs
-// @version      2.4.6
+// @version      2.4.7
 // @description  CS Helper buat panel MEGA Chat: sapaan otomatis, auto reply + centang per chat, Cek WD / Cek TO, Waiting biru/merah, auto clear, catat nama CS (Dibalas oleh), Export arsip ke Excel. Turunan cs-helper.user.js v2.12.4.
 // @match        https://*.chatmegagroup.com/*
 // @match        https://*/transaction*
@@ -2233,6 +2233,26 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
         }
         return [];
       }
+      // 2.4.7: nomor ini sudah dipakai ID mana? Cuma lewat No. rekening / e-wallet, satu permintaan, terus nomornya dicocokin PERSIS ke daftar rekening member.
+      //        [] = BO jawab kosong (belum terdaftar). pasti = false -> BO nemu, tapi nomor persisnya nggak kebaca di daftar rekening ID itu.
+      async function terdaftar(num, masih = () => true) {
+        const L = await listing('user_account_number', num);
+        if (!L) throw new Error('Pencarian No. rekening nggak ada di BO ini.');
+        const inti = (x) => String(x).replace(/\D/g, '').replace(/^(62|0)(?=8)/, '');
+        const out = [], U = [...new Set([...L.d.querySelectorAll('[id^="uname_"]')].map(tx))].filter(Boolean);
+        for (const [i, user] of U.entries()) {
+          if (!masih()) return out;
+          const x = { user, pasti: false, bank: '', nama: '', status: '' };
+          if (i < 5) {
+            try {
+              const c = (await rekening(baca(dariL(L, user)))).find((y) => inti(y.no) === inti(num));
+              if (c) Object.assign(x, { pasti: true, bank: c.bank || c.jenis, nama: c.nama, status: c.status });
+            } catch (e) { /* daftar rekening nggak kebaca -> tetap ditulis, tapi belum pasti */ }
+          }
+          out.push(x);
+        }
+        return out.some((x) => x.pasti) ? out.filter((x) => x.pasti) : out;
+      }
       // cari member yang username-nya PERSIS sama
       async function baris(user) {
         const L = await listing('user_name', user);
@@ -2406,7 +2426,7 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
         if (K && z.nama !== s.nama) throw new Error('NAMA MEMBER IKUT BERUBAH, cek langsung di BO sekarang.');
         return { m: z };
       }
-      return { cari: async (u) => baca(await baris(u)), pemilik, detail, trx, opsiTrx, rekening, transaksi, sandi, pin, ubah, url: (m) => alamat() + '/member_details/' + encodeURIComponent(m.detail) };
+      return { cari: async (u) => baca(await baris(u)), pemilik, terdaftar, detail, trx, opsiTrx, rekening, transaksi, sandi, pin, ubah, url: (m) => alamat() + '/member_details/' + encodeURIComponent(m.detail) };
     })();
 
     const keys = (q) => GM_listValues().filter((k) => k.startsWith(P + q + '|')).sort();
@@ -3816,7 +3836,8 @@ ewallet|MAXIM|MAXIM`.split('\n').map((l) => { const a = l.split('|'); return { t
       <button class="dk-btn dk-full">Cek nomor</button></form><div id="dk-rk-h" role="status"></div>`;
     const rkIn = rk.querySelector('#dk-rk-in'), rkP = rk.querySelector('#dk-rk-p'), rkN = rk.querySelector('#dk-rk-n'), rkH = rk.querySelector('#dk-rk-h');
     const rkSimpan = new Map();              // ID chat -> isian & hasil terakhir, biar nggak ketuker waktu pindah chat
-    let rkChat = null, rkKe = 0;
+    const rkTok = new Map();                 // ID chat -> cek yang lagi jalan / terakhir
+    let rkChat = null;
     const idNow = () => (MG.cur() ? String(MG.cur().id) : '');
     const rkKet = (t, bad) => { rkH.innerHTML = t ? `<p class="${bad ? 'dk-err' : 'dk-kosong'}">${escD(t)}</p>` : ''; };
     const rkIsi = (b) => { if (b.p) rkP.value = b.p.key; if (b.num) rkN.value = b.p ? REK.rapi(b.p.type, b.num) : b.num; return !!(b.p && b.num); };
@@ -3824,25 +3845,51 @@ ewallet|MAXIM|MAXIM`.split('\n').map((l) => { const a = l.split('|'); return { t
       const id = idNow();
       if (id === rkChat) return;
       if (rkChat !== null) rkSimpan.set(rkChat, [rkIn.value, rkP.value, rkN.value, rkH.innerHTML]);
-      rkChat = id; rkKe++;
+      rkChat = id;
       const s = rkSimpan.get(id) || ['', '', '', ''];
       [rkIn.value, rkP.value, rkN.value] = s; rkH.innerHTML = /dk-load/.test(s[3]) ? '' : s[3];
     }
     async function rkCek(ulang) {
       const p = REK.P.find((x) => x.key === rkP.value), num = REK.rapi(p && p.type, rkN.value), er = REK.salah(p, num);
       if (num) rkN.value = num;
-      if (er) { rkKet(er, true); return; }
-      const ke = ++rkKe, id = rkChat;
-      rkH.innerHTML = `<p class="dk-kosong dk-load">Mengecek ${escD(p.label)} ${escD(num)}…</p>`;
-      let h;
+      if (er) { rkTok.delete(rkChat); rkKet(er, true); return; }
+      const id = rkChat, kunci = p.key + '|' + num, lama = rkTok.get(id);
+      if (lama && lama.jalan && lama.kunci === kunci) return;                  // diklik berkali-kali -> cukup satu, biar BO nggak antre
+      const T = { kunci, jalan: true }, masih = () => rkTok.get(id) === T, t0 = Date.now();
+      rkTok.set(id, T);
+      let nama = null, er1 = '', L = null, er2 = '';
+      const cp = (v, t) => `<button type="button" class="dk-btn2" data-r="copy" data-v="${escD(v)}">${t}</button>`;
+      const gambar = () => {
+        if (!masih()) return;
+        const dtk = Math.round((Date.now() - t0) / 1000), nunggu = (t) => `<p class="dk-kosong dk-load">${t}…${dtk >= 2 ? ' ' + dtk + ' dtk' : ''}</p>`;
+        let h = `<section><h4>${escD(p.label)} <b>${escD(num)}</b></h4>`
+          + (nama !== null ? `<p class="dk-big ok">${escD(nama)}</p>` : er1 ? `<p class="dk-err">${escD(er1)}</p>` : nunggu('Mengecek nama'));
+        // 2.4.7: sudah terdaftar di BO atau belum
+        if (er2) h += `<p class="dk-err">Belum tahu sudah terdaftar atau belum: ${escD(er2)}</p>`;
+        else if (!L) h += nunggu('Cek di BO, nunggu BO jawab');
+        else if (L.length) {
+          const pasti = L[0].pasti, t = 'Nomor sudah terdaftar pada id ( ' + L.map((x) => x.user).join(', ') + ' )';
+          h += pasti ? `<p class="dk-big bad">${escD(t)}</p>` + L.map((x) => `<p class="dk-kosong">${escD([x.user, x.bank, x.nama, x.status].filter(Boolean).join(' · '))}</p>`).join('') + `<div class="dk-row">${cp(t, 'Copy tulisan')}${L.length === 1 ? cp(L[0].user, 'Copy ID') : ''}</div>`
+            : `<p class="dk-err">BO nemu nomor ini / yang mirip di id ( ${escD(L.slice(0, 5).map((x) => x.user).join(', '))}${L.length > 5 ? ', …' : ''} ), tapi nomor persisnya nggak kebaca di daftar rekeningnya. Cek dulu di BO.</p>`;
+        } else {
+          h += '<p class="dk-big ok">Nomor belum terdaftar</p>';
+          if (nama !== null) {
+            const f = 'Nama Rekening / E-wallet : ' + nama + '\nNo. Rekening / E-wallet : ' + num + '\nBank / E-wallet : ' + p.label;
+            h += `<pre class="dk-prev">${escD(f)}</pre><div class="dk-row" style="margin-top:10px">${cp(f, 'Copy format')}<button type="button" class="dk-btn2" data-r="balas" data-v="${escD(f)}">Masukkan ke balasan</button></div>`;
+          } else if (er1) h += '<p class="dk-kosong">Format belum dibuat karena nama rekeningnya belum kebaca.</p>';
+        }
+        h += `<div class="dk-row">${nama !== null ? cp(nama, 'Copy nama') : ''}<button type="button" class="dk-btn2" data-r="ulang">Cek ulang</button></div></section>`;
+        if (id === rkChat) rkH.innerHTML = h;
+        else if (rkSimpan.has(id)) rkSimpan.get(id)[3] = h;                    // udah pindah chat: hasil disimpan di chat asalnya
+      };
+      gambar();
+      const jam = setInterval(() => { if (id === rkChat) gambar(); }, 1000);
       try {
-        const nama = await REK.cek(p, num, ulang);
-        h = `<section><h4>${escD(p.label)} <b>${escD(num)}</b></h4><p class="dk-big ok">${escD(nama)}</p><div class="dk-row"><button type="button" class="dk-btn2" data-r="copy" data-v="${escD(nama)}">Copy nama</button><button type="button" class="dk-btn2" data-r="ulang">Cek ulang</button></div></section>`;
-      } catch (e) {
-        h = `<section><h4>${escD(p.label)} <b>${escD(num)}</b></h4><p class="dk-err">${escD(e.message)}</p><button type="button" class="dk-btn2" data-r="ulang">Cek ulang</button></section>`;
-      }
-      if (ke === rkKe) rkH.innerHTML = h;
-      else if (id !== rkChat && rkSimpan.has(id)) rkSimpan.get(id)[3] = h;      // udah pindah chat: hasil disimpan di chat asalnya
+        await Promise.all([
+          REK.cek(p, num, ulang).then((x) => { nama = x; }, (e) => { er1 = e.message; }).then(gambar),
+          WDQ.bo.terdaftar(num, masih).then((x) => { L = x; }, (e) => { er2 = e.message; }).then(gambar),
+        ]);
+      } finally { window.clearInterval(jam); T.jalan = false; }
     }
     // cari dari pesan member paling baru ke atas; nomor & jenis boleh kepisah di beberapa pesan beruntun
     function dariChat() {
@@ -3864,16 +3911,18 @@ ewallet|MAXIM|MAXIM`.split('\n').map((l) => { const a = l.split('|'); return { t
     function rkAmbil() {
       rkGanti();
       const b = dariChat();
-      if (!b.num) { rkKet('Nomor nggak ketemu di chat member. Tempel atau ketik di atas.', true); return; }
+      if (!b.num) { rkTok.delete(rkChat); rkKet('Nomor nggak ketemu di chat member. Tempel atau ketik di atas.', true); return; }
       rkIn.value = b.teks; rkP.value = ''; rkN.value = '';
-      if (rkIsi(b)) rkCek(false); else rkKet('Nomor ketemu, jenis bank / e-wallet belum. Pilih jenisnya terus klik Cek nomor.', true);
+      if (rkIsi(b)) { rkCek(false); return; }
+      rkTok.delete(rkChat);
+      rkKet('Nomor ketemu, jenis bank / e-wallet belum. Pilih jenisnya terus klik Cek nomor.', true);
     }
     MG.cekNomor = () => { buka('rk'); rkAmbil(); };
     let rkPaste = false;
     rkIn.addEventListener('paste', () => { rkPaste = true; });
     rkIn.addEventListener('input', () => {
       const tempel = rkPaste; rkPaste = false;
-      rkP.value = ''; rkN.value = ''; rkKe++; rkKet('');
+      rkP.value = ''; rkN.value = ''; rkTok.delete(rkChat); rkKet('');
       if (rkIsi(REK.baca(rkIn.value)) && tempel) rkCek(false);
     });
     rkIn.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); rkCek(false); } });
@@ -3883,7 +3932,8 @@ ewallet|MAXIM|MAXIM`.split('\n').map((l) => { const a = l.split('|'); return { t
       if (!b) return;
       if (b.dataset.r === 'chat') rkAmbil();
       if (b.dataset.r === 'ulang') rkCek(true);
-      if (b.dataset.r === 'copy') navigator.clipboard.writeText(b.dataset.v).then(() => { b.textContent = 'Nama ke-copy'; }, () => { b.textContent = 'Gagal copy'; });
+      if (b.dataset.r === 'balas') b.textContent = keBalas(b.dataset.v) ? 'Sudah masuk' : 'Buka chat yang aktif dulu';
+      if (b.dataset.r === 'copy') navigator.clipboard.writeText(b.dataset.v).then(() => { b.textContent = 'Ke-copy'; }, () => { b.textContent = 'Gagal copy'; });
     });
 
     // ---------- Response manager (kolom kanan & halaman Setting) ----------
