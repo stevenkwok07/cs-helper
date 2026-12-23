@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CS Helper MEGA (chatmegagroup.com)
 // @namespace    botmega-cs
-// @version      2.4.3
+// @version      2.4.4
 // @description  CS Helper buat panel MEGA Chat: sapaan otomatis, auto reply + centang per chat, Cek WD / Cek TO, Waiting biru/merah, auto clear, catat nama CS (Dibalas oleh), Export arsip ke Excel. Turunan cs-helper.user.js v2.12.4.
 // @match        https://*.chatmegagroup.com/*
 // @match        https://*/transaction*
@@ -2194,21 +2194,23 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
         if (!ada) body.append(jenis, nilai);
         let d;
         try { d = dok(await hal(f.getAttribute('action') || '/account_listing', body)); } catch (e) {
-          if (segar) throw e;
+          if (segar || /kelamaan jawab|nggak bisa dihubungi/.test(e.message)) throw e;   // 2.4.4: BO lagi lambat -> jangan ditambahin beban
           return listing(jenis, nilai, true);          // form simpanan basi (sesi ganti) -> ambil yang baru, sekali
         }
         return { d, d0, f };
       }
       // 2.2.1: nomor rekening / HP -> daftar username pemiliknya
-      async function pemilik(nomor) {
+      // 2.4.4: satu per satu, berhenti begitu ketemu. Dulu 2-4 pencarian barengan: BO ngerjainnya antre, dan cari lewat No. HP +-4,5 dtk.
+      //        masih() = false -> user sudah cari yang lain, sisanya nggak usah dikirim
+      async function pemilik(nomor, masih = () => true) {
         let n = String(nomor).replace(/\D/g, '');
         const coba = [n];
         if (/^62\d{8,}$/.test(n)) coba.unshift('0' + n.slice(2)); else if (/^8\d{8,12}$/.test(n)) coba.unshift('0' + n);
         await formAL(alamat());
-        const tugas = ['user_account_number', 'user_mobile'].flatMap((jenis) => coba.map((c) => listing(jenis, c)));   // barengan, urutan hasil tetap
-        tugas.forEach((x) => x.catch(() => {}));
+        const tugas = ['user_account_number', 'user_mobile'].flatMap((jenis) => coba.map((c) => () => listing(jenis, c)));   // No. rekening dulu (cepat), baru No. HP
         for (const x of tugas) {
-          const r = await x;
+          if (!masih()) return [];
+          const r = await x();
           if (!r) continue;
           const out = new Map();
           for (const e of r.d.querySelectorAll('[id^="uname_"]')) out.set(tx(e), tx(r.d.getElementById('firstname_' + e.id.slice(6) + '_display')));
@@ -4026,17 +4028,20 @@ ewallet|MAXIM|MAXIM`.split('\n').map((l) => { const a = l.split('|'); return { t
       WDQ.bo.rekening(m).then((r) => r, (e) => e.message).then((r) => { if (ke === bKe) { bRek = r; if (!bTanya) bGambar(); } });
       WDQ.bo.detail(m).then((r) => r, (e) => 'Detail nggak kebaca: ' + e.message).then((r) => { if (ke === bKe) { bDet = r; if (!bTanya) bGambar(); } });
     };
+    let bCariNow = '';
     async function bCari(user) {
       user = String(user || '').trim();
       if (!user) { bSt('Isi username atau nomor dulu.', 'bad'); bq('[name=u]').focus(); return; }
       if (bSibuk) { bSt('Tunggu, aksi sebelumnya masih jalan.', 'bad'); return; }
+      if (bCariNow === user) return;                 // 2.4.4: Cari / Enter diklik berkali-kali -> cukup satu pencarian
       const ke = ++bKe;
+      bCariNow = user;
       bm = null; bRek = null; bDet = null; bTanya = ''; bTab = 'detail'; bHasil = null; bq('[name=u]').value = user;
       bq('.bo-isi').innerHTML = '<div class="bo-kosong"><p>Mencari…</p></div>'; bSt('Mencari ' + user + '…');
       try {
         let lewat = '', siap = null;
         if (/^\+?[\d\s.\-]+$/.test(user) && user.replace(/\D/g, '').length >= 5) {      // angka semua = nomor; ada hurufnya = username
-          const P = await WDQ.bo.pemilik(user);
+          const P = await WDQ.bo.pemilik(user, () => ke === bKe);
           if (ke !== bKe) return;
           if (P.length > 1) {
             bSt(P.length + ' member pakai nomor ini, pilih satu.');
@@ -4050,6 +4055,7 @@ ewallet|MAXIM|MAXIM`.split('\n').map((l) => { const a = l.split('|'); return { t
         if (ke !== bKe) return;
         bm = m; bSt(lewat, 'ok'); bGambar(); muat(ke, m);
       } catch (e) { if (ke === bKe) { bSt(e.message, 'bad'); bGambar(); } }
+      finally { if (ke === bKe) bCariNow = ''; }
     }
     async function bAksi(a, v) {
       if (!bm || bSibuk) return;
