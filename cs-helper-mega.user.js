@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CS Helper MEGA (chatmegagroup.com)
 // @namespace    botmega-cs
-// @version      2.4.2
+// @version      2.4.3
 // @description  CS Helper buat panel MEGA Chat: sapaan otomatis, auto reply + centang per chat, Cek WD / Cek TO, Waiting biru/merah, auto clear, catat nama CS (Dibalas oleh), Export arsip ke Excel. Turunan cs-helper.user.js v2.12.4.
 // @match        https://*.chatmegagroup.com/*
 // @match        https://*/transaction*
@@ -1202,7 +1202,7 @@ Selamat malam, ada yang bisa kami bantu?`
     // =================== SETTING ===================
     const DEF = {
       on: true,              // saklar utama auto-reply
-      onlyMine: true,        // cuma balas chat yang lagi dipegang akun gw (aman kalau dipakai bareng partner)
+      onlyMine: SITE !== 'mega',   // cuma balas chat yang lagi dipegang akun gw. 2.4.3: MEGA default mati, agent lain ikut chat -> auto reply tetap jalan
       filterIds: '',         // ID yang dibalas (diisi otomatis lewat centang di daftar chat)
       phrases: `1
 Mohon maaf bossku.. menang kalahnya anda dalam permainan semua tergantung bagaimana cara anda memainkan permainan tersebut ya bossku..semua murni dari keberuntungan masing-masing pemain bossku 🙏😉
@@ -1226,6 +1226,8 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
     };
     const S = Object.assign({}, DEF, siteGet('settings', {}));
     const saveS = () => GM_setValue(siteKey('settings'), S);
+    // 2.4.3: setelan lama masih nyimpan onlyMine = true -> dimatikan SEKALI. Sesudah itu ikut pilihan di Setting CS.
+    if (SITE === 'mega' && !S.agentLain) { S.agentLain = true; S.onlyMine = false; saveS(); }
     // 2.12.3: penanda balasan sekarang angka saja (1, 2, dst); tulisan lama **1** otomatis dirapikan
     S.phrases = String(S.phrases).replace(/^[ \t]*\*\*[ \t]*(\d+)[ \t]*\*\*[ \t]*$/gm, '$1');
     // 2.12.3: centang / setelan yang diubah di tab lain (situs sama) ikut kebaca di tab pengirim
@@ -1598,7 +1600,7 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
             </section>
             <section data-sec="ar" hidden><h3>Auto reply</h3>
               <label class="dk-c"><input type="checkbox" data-k="on"> Auto reply aktif</label>
-              <label class="dk-c"><input type="checkbox" data-k="onlyMine"> Cuma chat yang gw pegang</label>
+              <label class="dk-c"><input type="checkbox" data-k="onlyMine"> Cuma chat yang gw pegang (nyala = berhenti kalau agent lain ikut balas)</label>
               <label class="dk-f"><span>ID yang dibalas</span><textarea data-k="filterIds" rows="3" placeholder="Centang kotak di samping nama chat, atau tulis satu ID per baris"></textarea></label>
               <label class="dk-c"><input type="checkbox" data-k="autoRemove"> Hapus ID setelah chat selesai</label>
               <label class="dk-f"><span>Isi balasan, dipilih acak</span><textarea data-k="phrases" rows="10"></textarea></label>
@@ -1621,6 +1623,7 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
                 <p class="dk-ket">Cookies sama kuatnya dengan password: siapa pun yang pegang bisa masuk BO lo. Disimpan cuma di browser ini dan cuma dikirim ke alamat BO di atas. Jangan kirim lewat chat.</p>
               </div>
               <div class="dk-row"><button type="button" class="dk-btn" id="dk-bo-tes">Tes koneksi</button><span id="dk-bo-st" role="status"></span></div>
+              <details id="dk-bo-cepat"><summary>Kecepatan BO (30 terakhir)</summary><pre></pre></details>
               <h4 class="dk-sub">Reset password member</h4>
               <label class="dk-f"><span>Password default</span><input type="password" id="dk-sandi" autocomplete="new-password" spellcheck="false" placeholder="Belum diisi"></label>
               <div class="dk-row"><button type="button" class="dk-btn" id="dk-sandi-save">Simpan</button><button type="button" class="dk-btn2" id="dk-sandi-lihat">Lihat</button><button type="button" class="dk-btn2" id="dk-sandi-del">Hapus</button><span id="dk-sandi-st" role="status"></span></div>
@@ -1969,7 +1972,18 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
     // 2.5.0: xhr=false -> kirim kayak form biasa (tanpa X-Requested-With), dipakai search Account List
     // 2.2.2: batas waktu sendiri (kadang GM_xmlhttpRequest nyangkut tanpa kabar)
     const batas = (p) => Promise.race([p, new Promise((r, rej) => setTimeout(() => rej(new Error('BO kelamaan jawab, coba lagi')), 16000))]);
-    const gt = (method, url, data, xhr) => batas(gt0(method, url, data, xhr));
+    // 2.4.3: lama tiap permintaan ke BO dicatat (Setting CS > Koneksi BO). Cuma nama halaman, tanpa ID / isi. Nggak disimpan.
+    const cepat = [];
+    function ukur(method, url, p) {
+      const t0 = Date.now(), hal = new URL(url).pathname.replace(/\/\d[^/]*/g, '/…');
+      const beres = (st) => {
+        cepat.unshift(new Date(t0).toTimeString().slice(0, 8) + '  ' + ((Date.now() - t0) / 1000).toFixed(1) + ' dtk  ' + method + ' ' + hal + '  ' + st);
+        cepat.length = Math.min(cepat.length, 30);
+      };
+      p.then((r) => beres(r.status), () => beres('GAGAL'));
+      return p;
+    }
+    const gt = (method, url, data, xhr) => ukur(method, url, batas(gt0(method, url, data, xhr)));
     const gt0 = (method, url, data, xhr = true) => new Promise((res, rej) => GM_xmlhttpRequest({
       method, url, data, timeout: 15000, ...login(url),
       headers: data ? Object.assign({ 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' }, xhr ? { 'X-Requested-With': 'XMLHttpRequest' } : {}) : {},
@@ -2122,12 +2136,12 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
       }
       const pPromo = gt('GET', base + '/member_details/promotion_turnover/' + id);      // barengan sama status TO
       pPromo.catch(() => {});
-      const rs = await batas(new Promise((res, rej) => GM_xmlhttpRequest({
+      const rs = await ukur('POST', base + '/check_withdraw_status', batas(new Promise((res, rej) => GM_xmlhttpRequest({
         method: 'POST', url: base + '/check_withdraw_status', data: 'player_id=' + encodeURIComponent(id), timeout: 15000, ...login(base + '/check_withdraw_status'),
         headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', 'X-Requested-With': 'XMLHttpRequest',
           'Accept': 'application/json', 'X-CSRF-TOKEN': csrf },
         onload: res, onerror: () => rej(new Error('BO nggak bisa dihubungi')), ontimeout: () => rej(new Error('BO kelamaan jawab')),
-      })));
+      }))));
       if (rs.status === 419 && !ulang) { al = null; return toLookup(user, true); }      // sesi ganti -> sekali lagi pakai yang baru
       let j;
       try { j = JSON.parse(rs.responseText); } catch (e) {
@@ -2386,7 +2400,7 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
 
     const keys = (q) => GM_listValues().filter((k) => k.startsWith(P + q + '|')).sort();
     return {
-      bo, toLookup, mode, setCookie, cookieInfo,
+      bo, toLookup, mode, setCookie, cookieInfo, cepat: () => cepat.join('\n') || 'Belum ada permintaan ke BO.',
       setMode: (v) => { GM_setValue('boMode', v); tok = ''; al = null; },
       reset: () => { tok = ''; al = null; },
       tes: async () => { const b = GM_getValue('wdPanelUrl', ''); if (!b) throw new Error('Isi alamat BO dulu.'); await token(b); },
@@ -4245,8 +4259,12 @@ ewallet|MAXIM|MAXIM`.split('\n').map((l) => { const a = l.split('|'); return { t
       q('#dk-ck-del').addEventListener('click', () => { WDQ.setCookie(null); kata('Cookies dihapus.'); isi(); });
       q('#dk-bo-tes').addEventListener('click', async () => {
         kata('Mengetes…');
-        try { await WDQ.tes(); kata('Tersambung. BO kebaca.', 'ok'); } catch (e) { kata(e.message, 'bad'); }
+        const t0 = Date.now();
+        try { await WDQ.tes(); kata('Tersambung. BO kebaca (' + ((Date.now() - t0) / 1000).toFixed(1) + ' dtk).', 'ok'); } catch (e) { kata(e.message, 'bad'); }
+        gambarCepat();
       });
+      const gambarCepat = () => { q('#dk-bo-cepat pre').textContent = WDQ.cepat(); };
+      q('#dk-bo-cepat').addEventListener('toggle', gambarCepat);
 
       // password default reset member
       const sd = q('#dk-sandi'), sdK = (t, c) => { const e = q('#dk-sandi-st'); e.textContent = t; e.className = c || ''; };
