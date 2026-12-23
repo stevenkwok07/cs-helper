@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CS Helper MEGA (chatmegagroup.com)
 // @namespace    botmega-cs
-// @version      2.4.4
+// @version      2.4.5
 // @description  CS Helper buat panel MEGA Chat: sapaan otomatis, auto reply + centang per chat, Cek WD / Cek TO, Waiting biru/merah, auto clear, catat nama CS (Dibalas oleh), Export arsip ke Excel. Turunan cs-helper.user.js v2.12.4.
 // @match        https://*.chatmegagroup.com/*
 // @match        https://*/transaction*
@@ -552,6 +552,8 @@ html.csw-skin #chat .gnm{font-size:12px;font-weight:700;color:var(--mut);margin-
 html.csw-skin #chat .gnm.member{color:var(--brand)}
 html.csw-skin #chat .msg{position:relative;border-radius:18px;line-height:1.45;box-shadow:var(--sh1);max-width:min(560px,76%);padding:8px 12px 8px 14px;font-size:14.5px;margin-top:3px}
 html.csw-skin #chat .msg .mt{display:inline-flex!important;align-items:center;gap:3px;float:right;margin:7px -2px -3px 12px;font-size:11px;opacity:.65;position:static!important;visibility:visible!important;background:none!important;color:inherit!important;padding:0!important}
+/* 2.4.5: double-click / blok isi pesan -> jam nggak ikut keblok & ke-copy */
+html.csw-skin #chat .msg .mt{-webkit-user-select:none;user-select:none}
 html.csw-skin #chat .msg .mt .tk svg{width:14px;height:14px}
 html.csw-skin #chat .msg.member{background:var(--card);border:0;color:var(--themfg)}
 html.csw-skin #chat .msg.member.g-one,html.csw-skin #chat .msg.member.g-last{border-bottom-left-radius:5px}
