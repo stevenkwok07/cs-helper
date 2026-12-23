@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CS Helper MEGA (chatmegagroup.com)
 // @namespace    botmega-cs
-// @version      2.4.5
+// @version      2.4.6
 // @description  CS Helper buat panel MEGA Chat: sapaan otomatis, auto reply + centang per chat, Cek WD / Cek TO, Waiting biru/merah, auto clear, catat nama CS (Dibalas oleh), Export arsip ke Excel. Turunan cs-helper.user.js v2.12.4.
 // @match        https://*.chatmegagroup.com/*
 // @match        https://*/transaction*
@@ -2190,7 +2190,7 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
         }
         return o;
       };
-      async function listing(jenis, nilai, segar) {          // jenis: user_name / user_account_number / user_mobile
+      async function listing(jenis, nilai, segar) {          // jenis: user_name / user_account_number
         const { d: d0, f } = await formAL(alamat(), segar);
         const body = new URLSearchParams();
         let ada = false;
@@ -2208,15 +2208,15 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
         if (!adaTabel(d)) { if (segar) throw new Error(TANPA_TABEL); return listing(jenis, nilai, true); }
         return { d, d0, f };
       }
-      // 2.2.1: nomor rekening / HP -> daftar username pemiliknya
-      // 2.4.4: satu per satu, berhenti begitu ketemu. Dulu 2-4 pencarian barengan: BO ngerjainnya antre, dan cari lewat No. HP +-4,5 dtk.
+      // 2.2.1: nomor rekening / e-wallet -> daftar username pemiliknya. 2.4.6: cari lewat No. HP dibuang (lambat, +-4,5 dtk)
+      // 2.4.4: satu per satu, berhenti begitu ketemu. Dulu 2-4 pencarian barengan: BO ngerjainnya antre.
       //        masih() = false -> user sudah cari yang lain, sisanya nggak usah dikirim
       async function pemilik(nomor, masih = () => true, tahap = () => {}) {
         let n = String(nomor).replace(/\D/g, '');
         const coba = [n];
         if (/^62\d{8,}$/.test(n)) coba.unshift('0' + n.slice(2)); else if (/^8\d{8,12}$/.test(n)) coba.unshift('0' + n);
         await formAL(alamat());
-        const tugas = ['user_account_number', 'user_mobile'].flatMap((jenis) => coba.map((c) => () => { tahap(jenis); return listing(jenis, c); }));   // No. rekening dulu (cepat), baru No. HP
+        const tugas = coba.map((c) => () => { tahap(); return listing('user_account_number', c); });
         for (const x of tugas) {
           if (!masih()) return [];
           const r = await x();
@@ -3962,7 +3962,7 @@ ewallet|MAXIM|MAXIM`.split('\n').map((l) => { const a = l.split('|'); return { t
 
     // =================== BO: member ===================
     const BX = kotak('dk-box-bo', 'BO member'), BW = BX.firstChild;
-    BW.innerHTML = `<header class="bo-hd"><b class="bo-judul">BO</b><form class="bo-cari"><input name="u" placeholder="Username, nomor rekening, atau nomor HP" aria-label="Username, nomor rekening, atau nomor HP" autocomplete="off" spellcheck="false"><button class="dk-btn">Cari</button></form>
+    BW.innerHTML = `<header class="bo-hd"><b class="bo-judul">BO</b><form class="bo-cari"><input name="u" placeholder="Username atau nomor rekening / e-wallet" aria-label="Username atau nomor rekening / e-wallet" autocomplete="off" spellcheck="false"><button class="dk-btn">Cari</button></form>
         <button type="button" class="bo-saran" data-saran hidden></button><span class="bo-st" role="status"></span><button type="button" class="dk-x" data-tutup aria-label="Tutup">✕</button></header>
       <div class="bo-isi"></div>`;
     const bq = (s) => BW.querySelector(s), bSt = (t, c) => { const e = bq('.bo-st'); e.textContent = t || ''; e.className = 'bo-st ' + (c || ''); };
@@ -3984,7 +3984,7 @@ ewallet|MAXIM|MAXIM`.split('\n').map((l) => { const a = l.split('|'); return { t
     function bGambar() {
       const e = bq('.bo-isi');
       if (!bm) {
-        e.innerHTML = `<div class="bo-kosong"><h3>Cari member</h3><p>Ketik <b>username</b>, <b>nomor rekening</b>, atau <b>nomor HP</b>, terus Enter.</p><p class="dk-ket">Angka semua dibaca sebagai nomor. Ada hurufnya dibaca sebagai username.</p></div>`;
+        e.innerHTML = `<div class="bo-kosong"><h3>Cari member</h3><p>Ketik <b>username</b> atau <b>nomor rekening / e-wallet</b>, terus Enter.</p><p class="dk-ket">Angka semua dibaca sebagai nomor. Ada hurufnya dibaca sebagai username.</p></div>`;
         return;
       }
       const sus = /^(suspended|yes|1)$/i.test(bm.suspend), off = /^off$/i.test(bm.status), lv = cariDet(/^member level$/i), log1 = bDet && bDet.log && bDet.log[0];
@@ -4054,7 +4054,7 @@ ewallet|MAXIM|MAXIM`.split('\n').map((l) => { const a = l.split('|'); return { t
       try {
         let lewat = '', siap = null;
         if (/^\+?[\d\s.\-]+$/.test(user) && user.replace(/\D/g, '').length >= 5) {      // angka semua = nomor; ada hurufnya = username
-          const P = await WDQ.bo.pemilik(user, () => ke === bKe, (j) => { tahap = j === 'user_mobile' ? 'No. rekening nggak ada, lagi cek No. HP' : 'Cek No. rekening'; tunggu(); });
+          const P = await WDQ.bo.pemilik(user, () => ke === bKe, () => { tahap = 'Cek No. rekening'; tunggu(); });
           if (ke !== bKe) return;
           if (P.length > 1) {
             bSt(P.length + ' member pakai nomor ini, pilih satu.');
@@ -4064,7 +4064,7 @@ ewallet|MAXIM|MAXIM`.split('\n').map((l) => { const a = l.split('|'); return { t
           if (P.length) { lewat = 'Ketemu dari nomor ' + user + '.'; user = P[0].user; siap = P[0].m; }
         }
         let m;
-        if (!siap) { if (angka && !lewat) tahap = 'No. rekening & No. HP nggak ada, lagi cek username'; m = await WDQ.bo.cari(user); } else m = siap;
+        if (!siap) { if (angka && !lewat) tahap = 'No. rekening nggak ada, lagi cek username'; m = await WDQ.bo.cari(user); } else m = siap;
         if (ke !== bKe) return;
         bm = m; bSt(lewat, 'ok'); bGambar(); muat(ke, m);
       } catch (e) {
@@ -4072,7 +4072,7 @@ ewallet|MAXIM|MAXIM`.split('\n').map((l) => { const a = l.split('|'); return { t
         // 2.4.4: "nggak ada" cuma kalau BO beneran jawab kosong. BO nggak respon = ditulis nggak respon, bukan nggak ada.
         bSt(e.kosong ? 'Nggak ada di BO.' : e.message, 'bad');
         bq('.bo-isi').innerHTML = e.kosong
-          ? `<div class="bo-kosong"><h3>Nggak ada di BO</h3><p><b>${escD(cari)}</b> sudah dicek${angka ? ' sebagai No. rekening, No. HP, dan username' : ''}. BO jawab: datanya kosong.</p></div>`
+          ? `<div class="bo-kosong"><h3>Nggak ada di BO</h3><p><b>${escD(cari)}</b> sudah dicek${angka ? ' sebagai No. rekening dan username' : ''}. BO jawab: datanya kosong.</p></div>`
           : `<div class="bo-kosong"><h3>Belum dapat jawaban dari BO</h3><p>${escD(e.message)}</p><p class="dk-ket">Ini belum berarti <b>${escD(cari)}</b> nggak ada.</p><button type="button" class="dk-btn" data-saran data-u="${escD(cari)}">Coba lagi</button></div>`;
       }
       finally { window.clearInterval(jam); if (ke === bKe) bCariNow = ''; }
