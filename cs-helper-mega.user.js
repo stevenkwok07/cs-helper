@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CS Helper MEGA (chatmegagroup.com)
 // @namespace    botmega-cs
-// @version      2.4.8
+// @version      2.4.9
 // @description  CS Helper buat panel MEGA Chat: sapaan otomatis, auto reply + centang per chat, Cek WD / Cek TO, Waiting biru/merah, auto clear, catat nama CS (Dibalas oleh), Export arsip ke Excel. Turunan cs-helper.user.js v2.12.4.
 // @match        https://*.chatmegagroup.com/*
 // @match        https://*/transaction*
@@ -2126,20 +2126,31 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
     const TANPA_TABEL = 'BO nggak ngasih tabel, jadi belum tentu datanya nggak ada. Coba lagi';
     const loginPage = (d) => !!d.querySelector('input[type="password"], input[name="p"]');
 
-    // 2.2.2: halaman Account List berat (+-1 dtk) -> form-nya disimpan 10 menit, nggak dibuka ulang tiap cek
+    // 2.2.2: halaman Account List berat -> form-nya disimpan selama panel kebuka (2.4.9, dulu 10 menit), nggak dibuka ulang tiap cek
     let al = null;
     async function formAL(base, segar) {
       const k = base + '|' + mode();
-      if (!segar && al && al.k === k && Date.now() - al.at < 10 * 60000) return al.p;
-      const p = (async () => {
-        const r = await gt('GET', base + '/account_listing'), d = parse(r.responseText), f = d.getElementById('member_search_form');
-        if (f) return { d, f };
-        if (loginPage(d)) throw new Error(mode() === 'cookie' ? 'BO minta login lagi: cookies sudah habis, ambil yang baru' : 'BO belum login di profil Chrome ini. Login dulu di tab lain');
-        throw new Error('form Account List ga ketemu (HTTP ' + r.status + ')');
-      })();
-      const ini = al = { k, at: Date.now(), p };
-      p.catch(() => { if (al === ini) al = null; });
-      return p;
+      if (!segar && al && al.k === k) return al.p;
+      const ini = al = { k, at: Date.now(), p: ambilAL(base) };
+      ini.p.catch(() => { if (al === ini) al = null; });
+      return ini.p;
+    }
+    async function ambilAL(base) {
+      const r = await gt('GET', base + '/account_listing'), d = parse(r.responseText), f = d.getElementById('member_search_form');
+      if (f) return { d, f };
+      if (loginPage(d)) throw new Error(mode() === 'cookie' ? 'BO minta login lagi: cookies sudah habis, ambil yang baru' : 'BO belum login di profil Chrome ini. Login dulu di tab lain');
+      throw new Error('form Account List ga ketemu (HTTP ' + r.status + ')');
+    }
+    // 2.4.9: halaman Account List (+-5 dtk) dibuka duluan di belakang layar, jadi Cek nomor / BO langsung nyari.
+    //        Umur > 45 menit -> diganti diam-diam, yang lama tetap dipakai sampai yang baru datang. Sesi ganti -> jalur ulang yang sudah ada.
+    function siapAL() {
+      const base = GM_getValue('wdPanelUrl', '');
+      if (!base) return;
+      const lama = al, k = base + '|' + mode();
+      if (!lama || lama.k !== k) { formAL(base).catch(() => {}); return; }
+      if (lama.ganti || Date.now() - lama.at < 45 * 60000) return;
+      lama.ganti = true;
+      ambilAL(base).then((x) => { if (al === lama) al = { k, at: Date.now(), p: Promise.resolve(x) }; }, () => { lama.ganti = false; });
     }
     const idMember = new Map();           // username -> ID member (nggak pernah berubah)
     // isi form Search Account List persis kayak klik Search (Search Criteria = Username)
@@ -2513,7 +2524,7 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
         if (K && z.nama !== s.nama) throw new Error('NAMA MEMBER IKUT BERUBAH, cek langsung di BO sekarang.');
         return { m: z };
       }
-      return { cari: async (u) => baca(await baris(u)), pemilik, terdaftar, detail, trx, opsiTrx, rekening, transaksi, sandi, pin, ubah, url: (m) => alamat() + '/member_details/' + encodeURIComponent(m.detail) };
+      return { siap: siapAL, cari: async (u) => baca(await baris(u)), pemilik, terdaftar, detail, trx, opsiTrx, rekening, transaksi, sandi, pin, ubah, url: (m) => alamat() + '/member_details/' + encodeURIComponent(m.detail) };
     })();
 
     const keys = (q) => GM_listValues().filter((k) => k.startsWith(P + q + '|')).sort();
@@ -3851,11 +3862,14 @@ ewallet|MAXIM|MAXIM`.split('\n').map((l) => { const a = l.split('|'); return { t
     // panel menutup kolom ini kalau ada klik "di luar"; isi tab digambar ulang waktu diklik, jadi kliknya ditahan di sini
     [tabs, bo, rk, rs].forEach((e) => e.addEventListener('click', (x) => x.stopPropagation()));
     let tab = GM_getValue('dkTab', 'member');
+    const siapT = window.setTimeout(() => WDQ.bo.siap(), 3000), siapI = window.setInterval(() => { if (!document.hidden) WDQ.bo.siap(); }, 5 * 60000);
+    onStop(() => { window.clearTimeout(siapT); window.clearInterval(siapI); });
     const pilih = (t) => {
       tab = t; GM_setValue('dkTab', t);
       info.dataset.tab = t;
       tabs.querySelectorAll('[data-t]').forEach((b) => b.setAttribute('aria-selected', b.dataset.t === t ? 'true' : 'false'));
       if (t === 'rs') gambarRs(rs);
+      if (t === 'rk' || t === 'bo') WDQ.bo.siap();
       boKey = ''; gambarBo();
     };
     const buka = (t) => {
