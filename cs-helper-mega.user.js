@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CS Helper MEGA (chatmegagroup.com)
 // @namespace    botmega-cs
-// @version      2.4.7
+// @version      2.4.8
 // @description  CS Helper buat panel MEGA Chat: sapaan otomatis, auto reply + centang per chat, Cek WD / Cek TO, Waiting biru/merah, auto clear, catat nama CS (Dibalas oleh), Export arsip ke Excel. Turunan cs-helper.user.js v2.12.4.
 // @match        https://*.chatmegagroup.com/*
 // @match        https://*/transaction*
@@ -724,6 +724,93 @@ html.csw-skin #csw-wd-cek .dk-wal{margin-left:auto}
 @media (max-width:760px){.bo-ov{padding:8px}.bo-top{flex-wrap:wrap}.bo-ak{flex-direction:row}.bo-kpi{grid-template-columns:1fr 1fr}}
 .dk-sub{margin:18px 0 6px;font-size:14px}
 .bo-hasil{margin-top:12px;padding:14px 16px;border-radius:12px;background:color-mix(in srgb,var(--ok) 10%,var(--panel));border:1.5px solid color-mix(in srgb,var(--ok) 45%,transparent)}.bo-hasil>div:first-child{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:baseline}.bo-hasil>div:first-child span{color:var(--ok);font-weight:600;font-size:13.5px}.bo-hasil pre{margin:10px 0;padding:10px 12px;border-radius:8px;background:var(--panel);border:1px solid var(--line);font:600 15px/1.5 inherit;font-family:inherit;white-space:pre-wrap}#dk-fmt{width:100%;font:inherit;border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:var(--panel);color:var(--fg)}
+/* ==== 2.4.8 susunan baru layar chat: chat jadi lembar utama, profil member di tengah, tab jadi pil. Cuma tampilan ==== */
+html.csw-skin{--wall:#f1e9ec;--cv:#fff;--lst:#f1e9ec;--card:#fff;--soft:#f6f0f2;--line:#e6dade;--fill:#f5eff1;--edge:rgba(52,16,26,.08);--rail:#3a0f1c;--lift:0 1px 2px rgba(52,16,26,.05),0 14px 40px rgba(52,16,26,.09)}
+html.csw-skin.csw-skin-d{--wall:#120d10;--bg:#120d10;--panel:#1c1519;--cv:#1c1519;--lst:#120d10;--card:#241b20;--fill:#2a2025;--soft:#2a2025;--hov:#221a1e;--line:#372a30;--fg:#f6f0f2;--mut:#ab9ba2;--tint:#2b2118;--edge:rgba(255,235,225,.07);--rail:#1d0a11;--lift:0 18px 50px rgba(0,0,0,.45);--ag1:#8c2745;--ag2:#7a203b}
+@media (min-width:761px){
+  /* tengah = lembar utama, kiri & kanan menyatu dengan latar */
+  html.csw-skin #v-chat{background:var(--wall)}
+  html.csw-skin #v-chat>.main{box-sizing:border-box;padding:10px 10px 10px 0;grid-template-columns:300px minmax(0,1fr) 312px}
+  html.csw-skin #v-chat>.main.noinfo{grid-template-columns:300px minmax(0,1fr)}
+  html.csw-skin #v-chat .col{border:0}
+  html.csw-skin #v-chat .listc{background:none}
+  html.csw-skin #v-chat .chatc{background:var(--cv)!important;border:1px solid var(--edge);border-radius:24px;box-shadow:var(--lift)}
+}
+@media (min-width:761px) and (max-width:1100px){html.csw-skin #v-chat>.main,html.csw-skin #v-chat>.main.noinfo{grid-template-columns:270px minmax(0,1fr)}}
+@media (min-width:1101px){html.csw-skin #v-chat .info,html.csw-skin #v-chat .info>#dk-tabs,html.csw-skin #v-chat .info>.side,html.csw-skin #v-chat .info>.dk-pane{background:none}}
+/* daftar chat */
+html.csw-skin #v-chat #q.search{height:44px;border-radius:15px;background:var(--card);border:1px solid var(--edge);padding:0 16px}
+html.csw-skin #v-chat #q.search:focus{border-color:var(--brand)}
+html.csw-skin #v-chat .listc .grp{font-size:15px;font-weight:700;color:var(--fg);padding:12px 18px 10px}
+html.csw-skin #v-chat #list .lbody{padding:0 12px 12px!important}
+html.csw-skin #v-chat #list .it{border-radius:18px!important;min-height:72px;padding:12px!important;margin:0 0 4px!important}
+html.csw-skin #v-chat #list .it:hover{background:color-mix(in srgb,var(--card) 55%,transparent)}
+html.csw-skin #v-chat #list .it.on{background:var(--card)!important;box-shadow:0 0 0 1px var(--edge),0 8px 22px rgba(0,0,0,.12)!important}
+html.csw-skin #v-chat #list .it.on::after{left:0;top:22px;bottom:22px;width:3px;border-radius:0 3px 3px 0}
+html.csw-skin #v-chat #list .it .av{border-radius:50%!important}
+html.csw-skin #v-chat #list .it .nm{font-size:15px}
+html.csw-skin #v-chat .lsec.mine>.lbody:empty::after{content:"Belum ada chat masuk\\A Chat baru otomatis muncul di sini.";white-space:pre-line;display:block;padding:26px 16px;border-radius:18px;background:color-mix(in srgb,var(--card) 60%,transparent);color:var(--mut);font-size:13px;line-height:1.6;text-align:center}
+html.csw-skin #v-chat .lsec.fold>.lbody:empty::after{display:none}
+/* kepala chat + baris alat */
+html.csw-skin #v-chat .chatc>#head{height:76px;min-height:76px;background:none;border:0;padding:12px 18px 8px 20px}
+html.csw-skin #v-chat .chatc>#head .av{width:46px;height:46px;border-radius:50%!important}
+html.csw-skin #v-chat .chatc>#head .hnm{font-size:19px}
+html.csw-skin #v-chat .chatc>#head .btn:not(.back){background:var(--fill);border-color:transparent;border-radius:14px;min-width:40px;height:40px}
+html.csw-skin #v-chat #csw-wd-cek{margin:0 16px 6px;padding:5px!important;gap:4px!important;border:0;border-radius:16px;background:var(--fill)!important}
+html.csw-skin #v-chat #csw-wd-cek button[data-act],html.csw-skin #v-chat #csw-wd-cek button[data-a]{border:0!important;border-radius:12px!important;background:none!important;padding:8px 12px!important}
+html.csw-skin #v-chat #csw-wd-cek button[data-act]:hover{background:var(--card)!important;color:var(--fg)!important}
+html.csw-skin #v-chat #csw-wd-cek .dk-wal,html.csw-skin #v-chat #csw-wd-cek .dk-wal:hover{color:var(--bad)!important}
+html.csw-skin #v-chat #csw-wd-id{border-color:transparent!important;border-radius:12px!important;width:108px!important}
+/* isi chat */
+html.csw-skin #v-chat #chat{background:none;padding:14px 24px}
+html.csw-skin #v-chat #chat .msg{box-shadow:none;border-radius:20px;padding:10px 14px 10px 16px;line-height:1.5}
+html.csw-skin #v-chat #chat .msg.member:not(.gone){background:var(--fill)}
+html.csw-skin #v-chat #chat .msg.agent:not(.auto):not(.bot):not(.gone){background:var(--ag1)}
+html.csw-skin #v-chat #chat .msg.member.g-one,html.csw-skin #v-chat #chat .msg.member.g-last{border-bottom-left-radius:6px}
+html.csw-skin #v-chat #chat .msg.agent.g-one,html.csw-skin #v-chat #chat .msg.agent.g-last{border-bottom-right-radius:6px}
+html.csw-skin #v-chat #chat .gnm.member{color:var(--mut)}
+html.csw-skin #v-chat #chat .dday::before,html.csw-skin #v-chat #chat .dday::after{border-color:transparent}
+html.csw-skin #v-chat #chat .dday span{background:var(--fill);box-shadow:none}
+/* kotak balas */
+html.csw-skin #v-chat .comp{background:none;padding:6px 16px 16px}
+html.csw-skin #v-chat .comp:not(.notem) #cbox{background:var(--fill);border-color:transparent;box-shadow:none}
+html.csw-skin #v-chat .comp #cbox{padding:6px 8px 8px}
+html.csw-skin #v-chat .comp:not(.notem) #cbox:focus-within{border-color:color-mix(in srgb,var(--brand) 55%,transparent);box-shadow:0 0 0 4px color-mix(in srgb,var(--brand) 10%,transparent)}
+html.csw-skin #v-chat #send{height:42px;border-radius:15px!important;box-shadow:none}
+html.csw-skin #v-chat .mdb{height:36px;border-color:transparent;background:var(--card);border-radius:13px!important}
+/* kolom kanan: tab pil, profil di tengah, isian lega */
+html.csw-skin #v-chat .info>#dk-tabs{margin:12px 14px 4px;padding:4px;gap:2px;border:0;border-radius:16px;background:var(--card)}
+html.csw-skin #v-chat #dk-tabs [data-t]{flex:1 1 auto;margin:0;padding:9px 6px;border:0;border-radius:12px;font-size:13px;text-align:center}
+html.csw-skin #v-chat #dk-tabs [aria-selected=true]{background:var(--fill);color:var(--fg);box-shadow:inset 0 0 0 1px var(--edge)}
+html.csw-skin #v-chat .info .side{padding:14px}
+html.csw-skin #v-chat .info .side .cu-hd{margin:0 0 14px;padding:14px 8px 6px;flex-direction:column;align-items:center;gap:12px;text-align:center;background:none}
+html.csw-skin #v-chat .info .side .cu-hd .av{width:76px;height:76px;border-radius:50%!important;font-size:30px;box-shadow:0 0 0 6px color-mix(in srgb,var(--card) 80%,transparent)}
+html.csw-skin #v-chat .info .side .cu-nm{font-size:20px}
+html.csw-skin #v-chat .info .side .cu-cd{justify-content:center}
+html.csw-skin #v-chat .info .side .cu-sec{background:var(--card)!important;border-radius:18px;padding:14px 16px!important}
+html.csw-skin #v-chat .info .side .cu-form{background:none;padding:0}
+html.csw-skin #v-chat .info .dk-pane input:not([type=checkbox]):not([type=radio]),html.csw-skin #v-chat .info .dk-pane select,html.csw-skin #v-chat .info .dk-pane textarea{background:var(--card);border-color:var(--edge);border-radius:14px;padding:10px 13px}
+html.csw-skin #v-chat .info .dk-pane .dk-btn,html.csw-skin #v-chat .info .dk-pane .dk-btn2{border-radius:14px;padding:11px 16px}
+/* belum ada chat yang dibuka */
+html.csw-skin #v-chat .nochat{color:var(--mut);font-size:15px;line-height:1.55}
+html.csw-skin #v-chat .nochat>svg{box-sizing:border-box;width:104px;height:104px;padding:31px;border-radius:36px;color:var(--brand);stroke:currentColor;fill:none;background:var(--fill);margin-bottom:22px}
+html.csw-skin #v-chat .nochat>b{font-size:24px;font-weight:800;letter-spacing:-.02em;color:var(--fg)}
+html.csw-skin #v-chat .nochat .btn{border-radius:15px;padding:12px 24px;font-size:14.5px;font-weight:700;margin-top:16px}
+html.csw-skin #v-chat .nochat::after{content:"Alt + \\2191  \\2193  pindah chat      #  panggil hashtag";white-space:pre;margin-top:24px;font-size:12.5px;color:var(--mut)}
+/* baris alat (Cek WD dll) di bawah: pas di atas kotak balas */
+html.csw-skin #v-chat .chatc>#csw-wd-cek{order:1;margin:6px 16px 0}
+html.csw-skin #v-chat .chatc>#comp{order:2;padding-top:8px}
+html.csw-skin #v-chat .chatc>#bmFt{order:3}
+/* menu tetap di atas, bentuknya disamakan */
+@media (min-width:761px){
+  html.csw-skin .snav,html.csw-skin .snav.min{height:64px;background:var(--rail);padding:0 16px}
+  html.csw-skin #app{grid-template-rows:64px minmax(0,1fr)}
+  html.csw-skin .nlogo .logo{width:42px;height:42px;border-radius:14px}
+  html.csw-skin .tabs{gap:4px!important}
+  html.csw-skin .snav button.ni{height:42px;border-radius:14px}
+  html.csw-skin #dk-acc{height:42px;border-radius:14px;padding:0 16px}
+  html.csw-skin .mecard{top:62px!important}
+}
 `;
   const skinOn = () => GM_getValue('skin', true);
   function skinApply() {
