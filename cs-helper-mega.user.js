@@ -2030,6 +2030,11 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
     // ---------- 2.5.0 CEK TO: Account List -> ID member -> Member Detail (Total Target TO + Promotion Turnover) ----------
     const numOf = (s) => { const v = parseFloat(String(s || '').replace(/[^\d.\-]/g, '')); return isNaN(v) ? 0 : v; };
     const tx = (e) => ((e && e.textContent) || '').replace(/\s+/g, ' ').trim();
+    // 2.4.4: tabel Account List kebaca tapi isinya kosong ("No data available in table") = datanya memang nggak ada.
+    //        Tabelnya nggak ada sama sekali = BO belum jawab bener, JANGAN dibilang nggak ada.
+    const adaTabel = (d) => !!d.querySelector('[id^="uname_"]') || /no data available in table/i.test(tx(d.body))
+      || [...d.querySelectorAll('table th')].some((h) => /^(account name|user\s*name)$/i.test(tx(h)));
+    const TANPA_TABEL = 'BO nggak ngasih tabel, jadi belum tentu datanya nggak ada. Coba lagi';
     const loginPage = (d) => !!d.querySelector('input[type="password"], input[name="p"]');
 
     // 2.2.2: halaman Account List berat (+-1 dtk) -> form-nya disimpan 10 menit, nggak dibuka ulang tiap cek
@@ -2088,6 +2093,7 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
       const a = links.find((l) => tx(l).toLowerCase() === user.toLowerCase());
       if (!a) {
         if (loginPage(d1)) throw new Error('BO belum login / sesi habis');
+        if (!adaTabel(d1)) throw new Error(TANPA_TABEL);
         console.log('%c[TO] hasil search ga ada link member:', 'color:#c00', links.map(tx));
         return {};
       }
@@ -2197,17 +2203,18 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
           if (segar || /kelamaan jawab|nggak bisa dihubungi/.test(e.message)) throw e;   // 2.4.4: BO lagi lambat -> jangan ditambahin beban
           return listing(jenis, nilai, true);          // form simpanan basi (sesi ganti) -> ambil yang baru, sekali
         }
+        if (!adaTabel(d)) { if (segar) throw new Error(TANPA_TABEL); return listing(jenis, nilai, true); }
         return { d, d0, f };
       }
       // 2.2.1: nomor rekening / HP -> daftar username pemiliknya
       // 2.4.4: satu per satu, berhenti begitu ketemu. Dulu 2-4 pencarian barengan: BO ngerjainnya antre, dan cari lewat No. HP +-4,5 dtk.
       //        masih() = false -> user sudah cari yang lain, sisanya nggak usah dikirim
-      async function pemilik(nomor, masih = () => true) {
+      async function pemilik(nomor, masih = () => true, tahap = () => {}) {
         let n = String(nomor).replace(/\D/g, '');
         const coba = [n];
         if (/^62\d{8,}$/.test(n)) coba.unshift('0' + n.slice(2)); else if (/^8\d{8,12}$/.test(n)) coba.unshift('0' + n);
         await formAL(alamat());
-        const tugas = ['user_account_number', 'user_mobile'].flatMap((jenis) => coba.map((c) => () => listing(jenis, c)));   // No. rekening dulu (cepat), baru No. HP
+        const tugas = ['user_account_number', 'user_mobile'].flatMap((jenis) => coba.map((c) => () => { tahap(jenis); return listing(jenis, c); }));   // No. rekening dulu (cepat), baru No. HP
         for (const x of tugas) {
           if (!masih()) return [];
           const r = await x();
@@ -2232,7 +2239,7 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
       }
       function dariL(L, user) {
         const { d, d0, f } = L, el = [...d.querySelectorAll('[id^="uname_"]')].filter((e) => tx(e).toLowerCase() === user.toLowerCase());
-        if (!el.length) throw new Error('Username ' + user + ' nggak ketemu di BO.');
+        if (!el.length) throw Object.assign(new Error('Username ' + user + ' nggak ada di BO.'), { kosong: true });
         if (el.length > 1) throw new Error('Ada lebih dari satu username ' + user + ', buka langsung di BO.');
         const id = el[0].id.slice(6), tr = el[0].closest('tr');
         const csrf = ((d.querySelector('meta[name="csrf-token"]') || d0.querySelector('meta[name="csrf-token"]') || {}).content) || (f.querySelector('[name="_token"]') || {}).value || '';
@@ -2663,7 +2670,7 @@ Terima kasih atas pengertian dan kesabarannya, bossku ❤️`;
     const escH = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
     function wdLabel(r) {
       if (r.error) return { html: `<span style="color:#ff6b6b">⚠️ ${escH(r.error)}</span>`, title: '' };
-      if (!r.found) return { html: '<span style="color:#aaa">❓ tidak ada withdraw</span>', title: '' };
+      if (!r.found) return { html: '<span style="color:#aaa">Nggak ada WD (kemarin & hari ini)</span>', title: '' };
       const s = r.status || '-';
       const title = [r.debit && 'Debit: ' + r.debit, r.date && 'Tgl: ' + r.date, r.by && 'Oleh: ' + r.by, r.note && 'Note: ' + r.note].filter(Boolean).join('\n');
       // 2.4.1: note dari panel selalu ikut tampil kalau ada (status apa pun); "-" dianggap kosong
@@ -2866,7 +2873,7 @@ Terima kasih atas pengertian dan kesabarannya, bossku ❤️`;
         if (!r) throw new Error('worker ga jawab (tab worker kebuka? bridge.py jalan & versi baru?)');
       } else r = await WDQ.toLookup(user);
       if (r.error) throw new Error(r.error);
-      if (!r.found) throw new Error(user + ' ga ketemu di Account List');
+      if (!r.found) throw new Error(user + ' nggak ada di BO');
       return r;
     }
 
@@ -4037,11 +4044,15 @@ ewallet|MAXIM|MAXIM`.split('\n').map((l) => { const a = l.split('|'); return { t
       const ke = ++bKe;
       bCariNow = user;
       bm = null; bRek = null; bDet = null; bTanya = ''; bTab = 'detail'; bHasil = null; bq('[name=u]').value = user;
-      bq('.bo-isi').innerHTML = '<div class="bo-kosong"><p>Mencari…</p></div>'; bSt('Mencari ' + user + '…');
+      const cari = user, angka = /^\+?[\d\s.\-]+$/.test(user) && user.replace(/\D/g, '').length >= 5, t0 = Date.now();
+      let tahap = 'Mencari ' + cari;
+      const tunggu = () => { const n = Math.round((Date.now() - t0) / 1000); if (ke === bKe) bSt(tahap + '…' + (n >= 2 ? ' nunggu BO jawab, ' + n + ' dtk' : '')); };
+      bq('.bo-isi').innerHTML = '<div class="bo-kosong"><p>Mencari…</p></div>'; tunggu();
+      const jam = setInterval(tunggu, 1000);
       try {
         let lewat = '', siap = null;
         if (/^\+?[\d\s.\-]+$/.test(user) && user.replace(/\D/g, '').length >= 5) {      // angka semua = nomor; ada hurufnya = username
-          const P = await WDQ.bo.pemilik(user, () => ke === bKe);
+          const P = await WDQ.bo.pemilik(user, () => ke === bKe, (j) => { tahap = j === 'user_mobile' ? 'No. rekening nggak ada, lagi cek No. HP' : 'Cek No. rekening'; tunggu(); });
           if (ke !== bKe) return;
           if (P.length > 1) {
             bSt(P.length + ' member pakai nomor ini, pilih satu.');
@@ -4051,11 +4062,18 @@ ewallet|MAXIM|MAXIM`.split('\n').map((l) => { const a = l.split('|'); return { t
           if (P.length) { lewat = 'Ketemu dari nomor ' + user + '.'; user = P[0].user; siap = P[0].m; }
         }
         let m;
-        try { m = siap || await WDQ.bo.cari(user); } catch (e) { throw !lewat && /^\+?[\d\s.\-]+$/.test(user) && /nggak ketemu/.test(e.message) ? new Error('Nomor ' + user + ' nggak ketemu di BO.') : e; }
+        if (!siap) { if (angka && !lewat) tahap = 'No. rekening & No. HP nggak ada, lagi cek username'; m = await WDQ.bo.cari(user); } else m = siap;
         if (ke !== bKe) return;
         bm = m; bSt(lewat, 'ok'); bGambar(); muat(ke, m);
-      } catch (e) { if (ke === bKe) { bSt(e.message, 'bad'); bGambar(); } }
-      finally { if (ke === bKe) bCariNow = ''; }
+      } catch (e) {
+        if (ke !== bKe) return;
+        // 2.4.4: "nggak ada" cuma kalau BO beneran jawab kosong. BO nggak respon = ditulis nggak respon, bukan nggak ada.
+        bSt(e.kosong ? 'Nggak ada di BO.' : e.message, 'bad');
+        bq('.bo-isi').innerHTML = e.kosong
+          ? `<div class="bo-kosong"><h3>Nggak ada di BO</h3><p><b>${escD(cari)}</b> sudah dicek${angka ? ' sebagai No. rekening, No. HP, dan username' : ''}. BO jawab: datanya kosong.</p></div>`
+          : `<div class="bo-kosong"><h3>Belum dapat jawaban dari BO</h3><p>${escD(e.message)}</p><p class="dk-ket">Ini belum berarti <b>${escD(cari)}</b> nggak ada.</p><button type="button" class="dk-btn" data-saran data-u="${escD(cari)}">Coba lagi</button></div>`;
+      }
+      finally { window.clearInterval(jam); if (ke === bKe) bCariNow = ''; }
     }
     async function bAksi(a, v) {
       if (!bm || bSibuk) return;
