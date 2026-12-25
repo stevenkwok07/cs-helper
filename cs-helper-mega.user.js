@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CS Helper MEGA (chatmegagroup.com)
 // @namespace    botmega-cs
-// @version      2.5.2
+// @version      2.5.3
 // @description  CS Helper buat panel MEGA Chat: sapaan otomatis, auto reply + centang per chat, Cek WD / Cek TO, Waiting biru/merah, auto clear, catat nama CS (Dibalas oleh), Export arsip ke Excel. Turunan cs-helper.user.js v2.12.4.
 // @match        https://*.chatmegagroup.com/*
 // @match        https://*/transaction*
@@ -2584,19 +2584,26 @@ Hasil setiap putaran bergantung pada keberuntungan dan nggak ada kemenangan yang
       async function formSandi(m) {
         const b = await pas(m);
         if (!baca(b).bisa.sandi) throw new Error('Akun BO ini nggak punya izin ganti password / PIN.');
-        const d = dok(await hal('/account_password_edit?id=' + encodeURIComponent(m.id)), true), p = d.querySelector('input[type="password"][name="password"]'), f = p && p.closest('form');
-        if (!f || (f.querySelector('[name="id"]') || {}).value !== m.id) throw new Error('Form password di BO nggak kebaca (sesi habis?).');
-        return { b, d, f };
+        // 2.5.3: UG   -> ?id=<ID member>, kolom password
+        //        GIGA -> ?id=<ID dalam, 24 huruf/angka dari link Edit Password>&agent_id=<ID member>, kolom player_password
+        const G = !b.d.getElementById('refid_' + b.id) && !!b.d.getElementById('ref_id_' + b.id);
+        const dalam = G ? (((b.tr.querySelector('[onclick*="account_password_edit"]') || { getAttribute: () => '' }).getAttribute('onclick') || '').match(/\b[a-f0-9]{24}\b/) || [])[0] : m.id;
+        if (!dalam) throw new Error('Link Edit Password di BO nggak kebaca.');
+        const d = dok(await hal('/account_password_edit?' + new URLSearchParams(G ? { id: dalam, agent_id: m.id } : { id: m.id })), true);
+        const p = d.querySelector('input[type="password"][name="' + (G ? 'player_password' : 'password') + '"]'), f = p && p.closest('form'), v = (k) => (f.querySelector('[name="' + k + '"]') || {}).value;
+        if (!f || v('id') !== dalam || (G && v('agent_id') !== m.id)) throw new Error('Form password di BO nggak kebaca (sesi habis?).');
+        return { b, d, f, G, kolom: p.name };
       }
       async function sandi(m, baru) {
-        const { f } = await formSandi(m), body = new URLSearchParams();
-        for (const [k, v] of isi(f)) body.append(k, k === 'password' ? baru : v);
+        const { f, kolom } = await formSandi(m), body = new URLSearchParams();
+        for (const [k, v] of isi(f)) body.append(k, k === kolom ? baru : v);
         return jawab(await hal('/account_password_edit', body));
       }
       async function pin(m) {
-        const { b, d } = await formSandi(m);
+        const { b, d, G } = await formSandi(m);
         if (!d.querySelector('[onclick*="reset_pin"]')) throw new Error('Tombol Reset PIN nggak ada di BO buat akun ini.');
-        return jawab(await hal('/_reset_pin/' + encodeURIComponent(m.id), new URLSearchParams({ _token: b.csrf, id: m.id })));
+        return jawab(G ? await hal('/_reset_pin', new URLSearchParams({ _token: b.csrf, player_id: m.id }))
+          : await hal('/_reset_pin/' + encodeURIComponent(m.id), new URLSearchParams({ _token: b.csrf, id: m.id })));
       }
       // ubah = { kunci: true/false, alasan } atau { nama }. Isian lain dikirim apa adanya (sama dengan Kunci Member 1.0.0)
       async function ubah(m, u) {
