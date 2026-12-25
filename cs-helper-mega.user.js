@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CS Helper MEGA (chatmegagroup.com)
 // @namespace    botmega-cs
-// @version      2.4.9
+// @version      2.5.0
 // @description  CS Helper buat panel MEGA Chat: sapaan otomatis, auto reply + centang per chat, Cek WD / Cek TO, Waiting biru/merah, auto clear, catat nama CS (Dibalas oleh), Export arsip ke Excel. Turunan cs-helper.user.js v2.12.4.
 // @match        https://*.chatmegagroup.com/*
 // @match        https://*/transaction*
@@ -2003,6 +2003,12 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
     { key: 'wal', test: r => /gangguan\s*wd|metode\s*bank\s*atau\s*e-?wallet\s*lain/i.test(r.note) },
   ];
   const cellTxt = (c) => ((c && (c.innerText || c.textContent)) || '').trim();
+  // 2.5.0: GIGA nempelin badge di dalam link username -> ambil tulisan username-nya aja
+  const cellUser = (c) => {
+    const a = c && c.querySelector('a');
+    const t = a ? [...a.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join(' ').replace(/\s+/g, ' ').trim() : '';
+    return t || cellTxt(c).replace(/\s+/g, ' ');
+  };
   function scrapeRows(root, user) {
     for (const t of root.querySelectorAll('table')) {
       const heads = [...t.querySelectorAll('thead th')].map(cellTxt);
@@ -2010,7 +2016,7 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
       for (const k in COLS) idx[k] = heads.findIndex(h => COLS[k].test(h));
       if (idx.username < 0 || idx.status < 0) continue;
       return [...t.querySelectorAll('tbody tr')]
-        .filter(tr => tr.cells.length > 1 && cellTxt(tr.cells[idx.username]).toLowerCase() === user.toLowerCase())
+        .filter(tr => tr.cells.length > 1 && cellUser(tr.cells[idx.username]).toLowerCase() === user.toLowerCase())
         .map(tr => {
           const get = k => idx[k] >= 0 ? cellTxt(tr.cells[idx[k]]) : '';
           return { status: get('status'), by: get('by'), note: get('note'), debit: get('debit'), date: get('date').replace(/^Game Wallet\s*/i, '').slice(0, 19) };
@@ -2079,11 +2085,53 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
       onload: res, onerror: () => rej(new Error('BO nggak bisa dihubungi')), ontimeout: () => rej(new Error('BO kelamaan jawab')),
     }));
     const parse = (html) => new DOMParser().parseFromString(html || '', 'text/html');
-    async function token(base) {
-      const r = await gt('GET', base + '/transaction');
-      const d = parse(r.responseText);
-      const t = d.querySelector('input[name="_token"]');
-      if (t && d.getElementById('lahanat_member')) return (tok = t.value);
+    // ---------- 2.5.0: halaman Transaksi BO UG dan GIGA dipisah (alamat + isian form beda) ----------
+    // jenis: '' semua, '1' debit (withdraw), '2' credit (deposit). by: user_name / transaction_id / acc_num / Search (semua member)
+    const TRX_BO = {
+      UG: {
+        form: '/transaction', ajax: '/transaction_ajax',
+        kenal: (d) => !!d.getElementById('lahanat_member'),
+        isi(f) {
+          const o = [['promo_data', '1'], ['show_subsidi', '0'], ['_token', tok], ['daterange', rentang(f)], ['_token', tok],
+            ['recordType', f.jenis || ''], ['all', '0'], ['form_option', f.by || 'Search'], ['agent_id', '']];
+          for (const k of ['user_name', 'acc_name', 'acc_num', 'transaction_id', 'ref_id', 'ref_no']) o.push([k, k === f.by ? f.q : '']);
+          o.push(['status', f.status || 'all']);
+          for (const m of f.metode || []) o.push(['fund_methods[]', m]);
+          o.push(['approved_user', ''], ['show_promotion', 'on']);
+          return o;
+        },
+      },
+      GIGA: {
+        form: '/transactions/transaction_new_record', ajax: '/transactions/transaction_new_record_ajax',
+        kenal: (d) => !!d.querySelector('#searchForm [name="search_criteria"]'),
+        isi(f) {
+          const semua = !f.by || f.by === 'Search';
+          const o = [['_token', tok], ['daterange', rentang(f)], ['_token', tok],
+            ['recordType', { 1: '2', 2: '1' }[f.jenis] || '0'],          // GIGA kebalik dari UG: 1 = Credit, 2 = Debit
+            ['search_criteria', semua ? '0' : f.by], ['search_field', semua ? '' : f.q], ['player_remark', '0'], ['status', f.status || 'all']];
+          for (const m of f.metode || []) o.push(['fund_methods[]', m]);
+          o.push(['approved_by', '0'], ['show_promotion', 'on']);
+          return o;
+        },
+      },
+    };
+    const rentang = (f) => f.dari + '  00:00:00 - ' + f.sampai + '  23:59:59';
+    // jenis BO diingat per alamat. Belum tahu -> coba UG dulu, 404 -> GIGA
+    const jenisBO = (base) => ((GM_getValue('boJenis', {}) || {})[base] === 'GIGA' ? 'GIGA' : 'UG');
+    async function formTrx(base) {
+      const awal = jenisBO(base);
+      let r, d;
+      for (const j of [awal, awal === 'UG' ? 'GIGA' : 'UG']) {
+        r = await gt('GET', base + TRX_BO[j].form);
+        d = parse(r.responseText);
+        const t = d.querySelector('input[name="_token"]');
+        if (t && TRX_BO[j].kenal(d)) {
+          if (j !== awal) GM_setValue('boJenis', Object.assign({}, GM_getValue('boJenis', {}), { [base]: j }));
+          tok = t.value;
+          return d;
+        }
+        if (r.status !== 404) break;
+      }
       // 2.3.1: diagnosa - panel ngasih apa sebenarnya
       let path = '';
       try { const u = new URL(r.finalUrl || base); path = (u.origin !== base ? u.host : '') + u.pathname; } catch (e) { /* */ }
@@ -2098,13 +2146,10 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
     // isi persis kayak form Search panel (rentang default panel: kemarin 00:00 - hari ini 23:59)
     async function cari(base, user, recordType) {
       for (let i = 0; i < 2; i++) {
-        if (!tok || i) await token(base);
-        const now = new Date(), kmrn = new Date(Date.now() - 86400000);
-        const body = new URLSearchParams([['promo_data', '1'], ['show_subsidi', '0'], ['_token', tok],
-          ['daterange', ymd(kmrn) + '  00:00:00 - ' + ymd(now) + '  23:59:59'], ['_token', tok], ['recordType', recordType],
-          ['all', '0'], ['form_option', 'user_name'], ['agent_id', ''], ['user_name', user], ['acc_name', ''], ['acc_num', ''],
-          ['transaction_id', ''], ['ref_id', ''], ['ref_no', ''], ['status', 'all'], ['approved_user', ''], ['show_promotion', 'on']]);
-        const rows = scrapeRows(parse((await gt('POST', base + '/transaction_ajax', body.toString())).responseText), user);
+        if (!tok || i) await formTrx(base);
+        const now = new Date(), kmrn = new Date(Date.now() - 86400000), B = TRX_BO[jenisBO(base)];
+        const body = new URLSearchParams(B.isi({ by: 'user_name', q: user, jenis: recordType, dari: ymd(kmrn), sampai: ymd(now) }));
+        const rows = scrapeRows(parse((await gt('POST', base + B.ajax, body.toString())).responseText), user);
         if (rows) return rows;   // tabel ga ada -> token basi / sesi habis: ambil token baru, coba sekali lagi
       }
       throw new Error('panel UG ga ngasih tabel (sesi habis? login ulang di panel)');
@@ -2419,31 +2464,25 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
       // 2.3.0: halaman Transaksi. by: user_name / transaction_id / acc_num / Search (semua member)
       let opsi = null;
       async function opsiTrx() {
-        if (opsi && Date.now() - opsi.at < 30 * 60000) return opsi;
-        const d = dok(await hal('/transaction')), f = d.querySelector('[name="fund_methods[]"]'), k = d.querySelector('input[name="_token"]');
-        if (!k) throw HABIS();
-        tok = k.value;
-        opsi = { at: Date.now(), metode: f ? [...f.options].filter((o) => o.value && o.value !== 'all').map((o) => [o.value, tx(o)]) : [] };
+        const b = alamat();
+        if (opsi && opsi.b === b && Date.now() - opsi.at < 30 * 60000) return opsi;
+        const f = (await formTrx(b)).querySelector('[name="fund_methods[]"]');
+        opsi = { b, at: Date.now(), metode: f ? [...f.options].filter((o) => o.value && o.value !== 'all').map((o) => [o.value, tx(o)]) : [] };
         return opsi;
       }
       async function trx(f) {
         const b = alamat();
         for (let i = 0; i < 2; i++) {
-          if (!tok || i) await token(b);
-          const body = new URLSearchParams([['promo_data', '1'], ['show_subsidi', '0'], ['_token', tok], ['daterange', f.dari + '  00:00:00 - ' + f.sampai + '  23:59:59'], ['_token', tok],
-            ['recordType', f.jenis || ''], ['all', '0'], ['form_option', f.by || 'Search'], ['agent_id', '']]);
-          for (const k of ['user_name', 'acc_name', 'acc_num', 'transaction_id', 'ref_id', 'ref_no']) body.append(k, k === f.by ? f.q : '');
-          body.append('status', f.status || 'all');
-          for (const m of f.metode || []) body.append('fund_methods[]', m);
-          body.append('approved_user', ''); body.append('show_promotion', 'on');
-          const d = parse(await hal('/transaction_ajax', body));
+          if (!tok || i) await formTrx(b);
+          const B = TRX_BO[jenisBO(b)];
+          const d = parse(await hal(B.ajax, new URLSearchParams(B.isi(f))));
           const t = [...d.querySelectorAll('table')].find((x) => { const h = [...x.querySelectorAll('thead th')].map(tx); return h.some((y) => /user\s*name/i.test(y)) && h.some((y) => /^status/i.test(y)); });
           if (!t) { if (loginPage(d)) throw HABIS(); continue; }
           const H = [...t.querySelectorAll('thead th')].map(tx), ix = (re) => H.findIndex((h) => re.test(h));
           const K = { tgl: ix(/transaction\s*date/i), trx: ix(/transaction\s*id/i), nama: ix(/account\s*name/i), user: ix(/user\s*name/i), refno: ix(/^ref\s*no/i), via: ix(/fund\s*method/i),
             bank: ix(/bank\s*detail/i), status: ix(/^status/i), debit: ix(/^debit/i), kredit: ix(/^credit/i), oleh: ix(/(confirm|comfirm|reject|approv).*by/i), waktu: ix(/(confirm|comfirm|reject).*time/i), note: ix(/note|remark/i) };
           const L = [...t.querySelectorAll('tbody tr')].filter((r) => r.cells.length > 5)
-            .map((r) => Object.fromEntries(Object.entries(K).map(([k, n]) => [k, n >= 0 && r.cells[n] ? tx(r.cells[n]).slice(0, 300) : ''])));
+            .map((r) => Object.fromEntries(Object.entries(K).map(([k, n]) => [k, n >= 0 && r.cells[n] ? (k === 'user' ? cellUser(r.cells[n]) : tx(r.cells[n])).slice(0, 300) : ''])));
           return f.by === 'user_name' ? L.filter((r) => r.user.toLowerCase() === f.q.toLowerCase()) : L;
         }
         throw new Error('BO nggak ngasih tabel transaksi (sesi habis? login ulang di BO)');
@@ -2458,25 +2497,6 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
           out.push({ jenis: h.some((x) => /e-?wallet/i.test(x)) ? 'E-wallet' : h.some((x) => /pulsa|phone/i.test(x)) ? 'Pulsa' : 'Bank', bank: g('acc_code_'), nama: g('acc_name_'), no: tx(e), status: g('acc_status_') });
         }
         return out;
-      }
-      // Transaction New Record. jenis: '' semua · '1' debit (withdraw) · '2' credit (deposit)
-      async function transaksi(user, jenis, dari, sampai) {
-        const b = alamat();
-        for (let i = 0; i < 2; i++) {
-          if (!tok || i) await token(b);
-          const body = new URLSearchParams([['promo_data', '1'], ['show_subsidi', '0'], ['_token', tok], ['daterange', dari + '  00:00:00 - ' + sampai + '  23:59:59'], ['_token', tok],
-            ['recordType', jenis], ['all', '0'], ['form_option', 'user_name'], ['agent_id', ''], ['user_name', user], ['acc_name', ''], ['acc_num', ''], ['transaction_id', ''], ['ref_id', ''],
-            ['ref_no', ''], ['status', 'all'], ['approved_user', ''], ['show_promotion', 'on']]);
-          const d = parse(await hal('/transaction_ajax', body));
-          const t = [...d.querySelectorAll('table')].find((x) => { const h = [...x.querySelectorAll('thead th')].map(tx); return h.some((y) => /user\s*name/i.test(y)) && h.some((y) => /^status/i.test(y)); });
-          if (!t) continue;                     // token basi / sesi habis -> ambil token baru, coba sekali lagi
-          const H = [...t.querySelectorAll('thead th')].map(tx), ix = (re) => H.findIndex((h) => re.test(h));
-          const K = { tgl: ix(/transaction\s*date/i), trx: ix(/transaction\s*id/i), user: ix(/user\s*name/i), via: ix(/fund\s*method/i), bank: ix(/bank\s*detail/i), status: ix(/^status/i),
-            debit: ix(/^debit/i), kredit: ix(/^credit/i), oleh: ix(/(confirm|reject|approv).*by/i), note: ix(/note|remark/i) };
-          return [...t.querySelectorAll('tbody tr')].filter((r) => r.cells.length > 5 && tx(r.cells[K.user]).toLowerCase() === user.toLowerCase())
-            .map((r) => Object.fromEntries(Object.entries(K).map(([k, n]) => [k, n >= 0 ? tx(r.cells[n]).slice(0, 300) : ''])));
-        }
-        throw new Error('BO nggak ngasih tabel transaksi (sesi habis? login ulang di BO)');
       }
       function jawab(t) {
         let j = null;
@@ -2506,6 +2526,8 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
       }
       // ubah = { kunci: true/false, alasan } atau { nama }. Isian lain dikirim apa adanya (sama dengan Kunci Member 1.0.0)
       async function ubah(m, u) {
+        // 2.5.0: isian & alamat simpan GIGA beda dan belum dites -> jangan kirim apa-apa
+        if (jenisBO(alamat()) === 'GIGA') throw new Error('Kunci / buka / ganti nama belum bisa dari sini buat BO GIGA. Ubah langsung di BO.');
         const b = await pas(m), s = baca(b);
         if (!s.bisa.edit) throw new Error('Akun BO ini nggak punya izin edit member.');
         const el = (k) => b.d.getElementById(k + b.id), nilai = (k) => { const e = el(k); return e ? e.value || '' : ''; };
@@ -2524,7 +2546,7 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
         if (K && z.nama !== s.nama) throw new Error('NAMA MEMBER IKUT BERUBAH, cek langsung di BO sekarang.');
         return { m: z };
       }
-      return { siap: siapAL, cari: async (u) => baca(await baris(u)), pemilik, terdaftar, detail, trx, opsiTrx, rekening, transaksi, sandi, pin, ubah, url: (m) => alamat() + '/member_details/' + encodeURIComponent(m.detail) };
+      return { siap: siapAL, cari: async (u) => baca(await baris(u)), pemilik, terdaftar, detail, trx, opsiTrx, rekening, sandi, pin, ubah, url: (m) => alamat() + '/member_details/' + encodeURIComponent(m.detail) };
     })();
 
     const keys = (q) => GM_listValues().filter((k) => k.startsWith(P + q + '|')).sort();
@@ -2532,7 +2554,7 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
       bo, toLookup, mode, setCookie, cookieInfo, cepat: () => cepat.join('\n') || 'Belum ada permintaan ke BO.',
       setMode: (v) => { GM_setValue('boMode', v); tok = ''; al = null; },
       reset: () => { tok = ''; al = null; },
-      tes: async () => { const b = GM_getValue('wdPanelUrl', ''); if (!b) throw new Error('Isi alamat BO dulu.'); await token(b); },
+      tes: async () => { const b = GM_getValue('wdPanelUrl', ''); if (!b) throw new Error('Isi alamat BO dulu.'); await formTrx(b); },
       jalur,
       setJalur: (v) => GM_setValue('wdJalur', v),
       // q: '' = antrean cari di panel, 'dc' / 'wal' = antrean balasan
