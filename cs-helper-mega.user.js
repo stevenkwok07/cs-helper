@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CS Helper MEGA (chatmegagroup.com)
 // @namespace    botmega-cs
-// @version      2.5.0
+// @version      2.5.1
 // @description  CS Helper buat panel MEGA Chat: sapaan otomatis, auto reply + centang per chat, Cek WD / Cek TO, Waiting biru/merah, auto clear, catat nama CS (Dibalas oleh), Export arsip ke Excel. Turunan cs-helper.user.js v2.12.4.
 // @match        https://*.chatmegagroup.com/*
 // @match        https://*/transaction*
@@ -1294,13 +1294,64 @@ Selamat malam, ada yang bisa kami bantu?`
       onlyMine: SITE !== 'mega',   // cuma balas chat yang lagi dipegang akun gw. 2.4.3: MEGA default mati, agent lain ikut chat -> auto reply tetap jalan
       filterIds: '',         // ID yang dibalas (diisi otomatis lewat centang di daftar chat)
       phrases: `1
-Mohon maaf bossku.. menang kalahnya anda dalam permainan semua tergantung bagaimana cara anda memainkan permainan tersebut ya bossku..semua murni dari keberuntungan masing-masing pemain bossku 🙏😉
+Mohon maaf atas hasilnya ya bossku 🙏 Menang atau kalah murni keberuntungan, jadi hasilnya memang nggak bisa dipastikan.
 
 2
-Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kalah ataupun menang, semoga selalu diberi keberuntungan, rezeki yang lancar, dan pikiran yang tenang. Jangan lupa, yang terpenting tetap bermain dengan bijak dan tahu batas. Semoga hari-hari berikutnya membawa kabar baik dan rezeki yang lebih besar. Aamiin 🤲💫
+Semoga Bosku tetap kuat dan tenang ya, apa pun hasil hari ini 🙏✨ Tetap bermain bijak dan tahu batas ya bossku.
 
 3
-✨ SETIAP PUTARAN MEMBAWA CERITA BARU, BOSKU! 🎰🌟 Nikmati setiap permainan dengan santai dan jangan biarkan emosi menguasai diri. 🔄💫 Siapa tahu hari ini menjadi momen yang menyenangkan, tetapi ingat bahwa hasil setiap putaran tetap bergantung pada keberuntungan dan tidak ada kemenangan yang bisa dijamin. 🍀🔥 Tetapkan batas permainan dan bermainlah sesuai kemampuan. Jika mendapatkan hasil yang bagus, syukuri dan gunakan dengan bijak. Jika belum beruntung, jangan mengejar kekalahan dan jangan memaksakan diri. 💪✨ Yang terpenting adalah tetap tenang, bermain dengan tanggung jawab, serta tahu kapan waktunya berhenti. 🌈🎉 Semoga hari Bosku dipenuhi keberuntungan, rezeki, dan keputusan yang bijaksana. 🤲💖`,
+Kami paham rasanya kecewa bossku 🙏 Istirahat dulu nggak apa-apa ya, jangan dipaksakan.
+
+4
+Terima kasih sudah cerita ke kami bossku. Kalau lagi kurang enak hati, lebih baik jeda dulu ya 😊
+
+5
+Mohon maaf hasilnya belum sesuai harapan bossku 🙏 Mohon jangan mengejar kekalahan ya.
+
+6
+Kami mengerti bossku. Pakai dana hiburan saja ya, jangan sampai kebutuhan sehari-hari terganggu 🙏
+
+7
+Sabar ya bossku 🙏 Setiap putaran hasilnya acak, jadi kekalahan sebelumnya nggak bikin putaran berikutnya lebih mudah menang.
+
+8
+Kami ikut prihatin bossku. Tarik napas dulu, minum dulu, santai sejenak ya 😊
+
+9
+Mohon maaf bossku, kami di CS tidak bisa mengatur atau menjanjikan hasil permainan 🙏
+
+10
+Kalau ada kendala deposit, withdraw, atau akun, kabari kami ya bossku. Kami bantu cek 🙏
+
+11
+Terima kasih masukannya bossku 🙏 Kalau ada permainan yang error, kirim nama game dan jam kejadiannya ya.
+
+12
+Kami paham kekesalannya bossku 🙏 Kalau sudah mencapai batas hari ini, lebih baik berhenti dulu ya.
+
+13
+Semoga harinya tetap baik ya bossku 🤲 Kesehatan dan keluarga tetap nomor satu.
+
+14
+Mohon maaf atas rasa kecewanya bossku 🙏 Jangan pakai uang pinjaman untuk bermain ya.
+
+15
+Kami dengar keluhannya bossku. Ada kendala di akun atau transaksinya yang bisa kami bantu cek? 🙏
+
+16
+Tetap tenang ya bossku 🙏 Keputusan yang diambil saat emosi biasanya bikin menyesal.
+
+17
+Terima kasih sudah menghubungi kami bossku 😊 Nggak perlu buru-buru main lagi, santai saja dulu.
+
+18
+Kami mengerti bossku, kalah memang nggak enak 🙏 Coba tentukan batas waktu dan dana sebelum bermain ya.
+
+19
+Kalau permainan mulai terasa jadi beban, berhenti dulu dan cerita ke orang terdekat ya bossku 🙏
+
+20
+Hasil setiap putaran bergantung pada keberuntungan dan nggak ada kemenangan yang dijamin ya bossku 🍀 Tetap tenang dan tahu kapan waktunya berhenti 🙏`,
       delayMode: 'random',   // instant | random
       delayMin: 3,
       delayMax: 8,
@@ -1317,6 +1368,8 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
     const saveS = () => GM_setValue(siteKey('settings'), S);
     // 2.4.3: setelan lama masih nyimpan onlyMine = true -> dimatikan SEKALI. Sesudah itu ikut pilihan di Setting CS.
     if (SITE === 'mega' && !S.agentLain) { S.agentLain = true; S.onlyMine = false; saveS(); }
+    // 2.5.1: masih pakai 3 balasan bawaan lama -> diganti 20 balasan bawaan baru. Yang sudah diubah sendiri nggak disentuh.
+    if (/^\s*\**1\**\s+Mohon maaf bossku\.\. menang kalahnya/.test(S.phrases) && /^\s*\**3\**\s*\n✨ SETIAP PUTARAN MEMBAWA CERITA BARU/m.test(S.phrases) && !/^\s*\**4\**\s*$/m.test(S.phrases)) { S.phrases = DEF.phrases; saveS(); }
     // 2.12.3: penanda balasan sekarang angka saja (1, 2, dst); tulisan lama **1** otomatis dirapikan
     S.phrases = String(S.phrases).replace(/^[ \t]*\*\*[ \t]*(\d+)[ \t]*\*\*[ \t]*$/gm, '$1');
     // 2.12.3: centang / setelan yang diubah di tab lain (situs sama) ikut kebaca di tab pengirim
@@ -2118,6 +2171,7 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
     const rentang = (f) => f.dari + '  00:00:00 - ' + f.sampai + '  23:59:59';
     // jenis BO diingat per alamat. Belum tahu -> coba UG dulu, 404 -> GIGA
     const jenisBO = (base) => ((GM_getValue('boJenis', {}) || {})[base] === 'GIGA' ? 'GIGA' : 'UG');
+    const ingatBO = (base, j) => GM_setValue('boJenis', Object.assign({}, GM_getValue('boJenis', {}), { [base]: j }));
     async function formTrx(base) {
       const awal = jenisBO(base);
       let r, d;
@@ -2126,7 +2180,7 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
         d = parse(r.responseText);
         const t = d.querySelector('input[name="_token"]');
         if (t && TRX_BO[j].kenal(d)) {
-          if (j !== awal) GM_setValue('boJenis', Object.assign({}, GM_getValue('boJenis', {}), { [base]: j }));
+          if (j !== awal) ingatBO(base, j);
           tok = t.value;
           return d;
         }
@@ -2197,6 +2251,22 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
       lama.ganti = true;
       ambilAL(base).then((x) => { if (al === lama) al = { k, at: Date.now(), p: Promise.resolve(x) }; }, () => { lama.ganti = false; });
     }
+    // 2.5.1: isi tab Member Details (details / bank_listing / promotion_turnover)
+    //   UG   : GET  /member_details/<tab>/<ID>
+    //   GIGA : POST /member_details/<tab>  (player_id)
+    async function tabMember(base, tab, id, csrf) {
+      const awal = jenisBO(base);
+      let r;
+      for (const j of [awal, awal === 'UG' ? 'GIGA' : 'UG']) {
+        r = j === 'GIGA' ? await gt('POST', base + '/member_details/' + tab, new URLSearchParams({ _token: csrf, player_id: id }).toString())
+          : await gt('GET', base + '/member_details/' + tab + '/' + encodeURIComponent(id));
+        if (r.status === 404 || r.status === 405) continue;
+        if (j !== awal && r.status === 200 && !loginPage(parse(r.responseText))) ingatBO(base, j);
+        return r;
+      }
+      return r;
+    }
+    const csrfAL = async (base) => { const { d, f } = await formAL(base); return (d.querySelector('meta[name="csrf-token"]') || {}).content || (f.querySelector('[name="_token"]') || {}).value || ''; };
     const idMember = new Map();           // username -> ID member (nggak pernah berubah)
     // isi form Search Account List persis kayak klik Search (Search Criteria = Username)
     async function memberIdOf(base, user, segar) {
@@ -2243,7 +2313,7 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
         return {};
       }
       const csrf = ((d1.querySelector('meta[name="csrf-token"]') || d0.querySelector('meta[name="csrf-token"]') || {}).content) || '';
-      return { id: (a.getAttribute('href').match(/member_details\/(\d+)/) || [])[1] || '', csrf };
+      return { id: (a.getAttribute('href').match(/member_details\/([^/?#"']+)/) || [])[1] || '', csrf };
     }
 
     // Promotion Turnover & Freebet Turnover (isi tab "Promotion Turnover"): baris yang Remaining Turnover-nya masih > 0
@@ -2285,7 +2355,7 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
         const dm = parse((await gt('GET', base + '/member_details/' + id)).responseText);
         csrf = ((dm.querySelector('meta[name="csrf-token"]') || {}).content) || '';
       }
-      const pPromo = gt('GET', base + '/member_details/promotion_turnover/' + id);      // barengan sama status TO
+      const pPromo = tabMember(base, 'promotion_turnover', id, csrf);      // barengan sama status TO
       pPromo.catch(() => {});
       const rs = await ukur('POST', base + '/check_withdraw_status', batas(new Promise((res, rej) => GM_xmlhttpRequest({
         method: 'POST', url: base + '/check_withdraw_status', data: 'player_id=' + encodeURIComponent(id), timeout: 15000, ...login(base + '/check_withdraw_status'),
@@ -2318,7 +2388,10 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
       async function hal(path, data) {
         const b = alamat(), url = new URL(path, b + '/');
         if (url.origin !== b) throw new Error('BO mengarah ke alamat lain');
-        const r = await gt(data ? 'POST' : 'GET', url.href, data && data.toString());
+        return cekJawab(await gt(data ? 'POST' : 'GET', url.href, data && data.toString()));
+      }
+      const tab = async (nama, m) => cekJawab(await tabMember(alamat(), nama, m.detail, await csrfAL(alamat())));
+      function cekJawab(r) {
         if (r.status === 419) { al = null; throw new Error('sesi BO habis, coba lagi'); }
         if (r.status !== 200) throw new Error('BO menjawab HTTP ' + r.status);
         return r.responseText || '';
@@ -2432,7 +2505,7 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
       }
       // 2.3.0: halaman Member Details (Basic Information, Level, Saldo, Status WD, riwayat Status/Suspend, Catatan)
       async function detail(m) {
-        const d = dok(await hal('/member_details/details/' + encodeURIComponent(m.detail)));
+        const d = dok(await tab('details', m));
         const nilai = (td) => {
           const s = [...td.querySelectorAll('select')].map((e) => (e.options[e.selectedIndex] ? tx(e.options[e.selectedIndex]) : '')).filter(Boolean);
           if (s.length) return s.join(' / ');
@@ -2441,7 +2514,7 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
           const i = [...td.querySelectorAll('input:not([type=hidden]):not([type=radio]),textarea')].map((e) => String(e.value || e.textContent || '').trim()).filter(Boolean);
           return i.length ? i.join(' / ') : bersih(td);
         };
-        const JUDUL = /^(basic information|account information|member level|member deposit bank group|member turnover withdraw status|balance information|rewards program.*|status|notes information)$/i;
+        const JUDUL = /^(basic information|account information|member level|member deposit bank group|member turnover withdraw status|balance information|rewards program.*|status|(internal )?notes information)$/i;
         const sek = [];
         let cur = null;
         for (const tr of d.querySelectorAll('tr')) {
@@ -2489,10 +2562,10 @@ Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kal
       }
 
       async function rekening(m) {
-        const d = dok(await hal('/member_details/bank_listing/' + encodeURIComponent(m.detail))), out = [];
+        const d = dok(await tab('bank_listing', m)), out = [];
         for (const e of d.querySelectorAll('[id^="acc_no_"]')) {
           const id = e.id.slice(7);
-          if (!/^\d+$/.test(id)) continue;
+          if (!/^[a-f0-9]+$/i.test(id)) continue;          // UG angka, GIGA huruf + angka; acc_no_edit_... dilewati
           const g = (p) => tx(d.getElementById(p + id)), h = [...e.closest('table').querySelectorAll('th')].map(tx);
           out.push({ jenis: h.some((x) => /e-?wallet/i.test(x)) ? 'E-wallet' : h.some((x) => /pulsa|phone/i.test(x)) ? 'Pulsa' : 'Bank', bank: g('acc_code_'), nama: g('acc_name_'), no: tx(e), status: g('acc_status_') });
         }
