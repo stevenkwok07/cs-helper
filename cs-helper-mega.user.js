@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CS Helper MEGA (chatmegagroup.com)
 // @namespace    botmega-cs
-// @version      2.5.1
+// @version      2.5.2
 // @description  CS Helper buat panel MEGA Chat: sapaan otomatis, auto reply + centang per chat, Cek WD / Cek TO, Waiting biru/merah, auto clear, catat nama CS (Dibalas oleh), Export arsip ke Excel. Turunan cs-helper.user.js v2.12.4.
 // @match        https://*.chatmegagroup.com/*
 // @match        https://*/transaction*
@@ -2493,7 +2493,8 @@ Hasil setiap putaran bergantung pada keberuntungan dan nggak ada kemenangan yang
           nama: tampil('firstname') || kol(/^account name$/), status: tampil('status'), suspend: tampil('suspend'),
           saldo: kol(/^(credit )?balance$/), ref: kol(/^referral balance$/), terakhir: kol(/^last deposit date$/), masuk: kol(/^last login time$/), daftar: kol(/^created date$/),
           remark: kol(/^player remark$/), info: heads.map((h, i) => [tx(tr.closest('table').querySelectorAll('thead th')[i]), tr.cells[i] ? bersih(tr.cells[i]) : '']).filter(([h, v]) => h && v && !/^(#|edit|status|suspend)$/i.test(h)),
-          bisa: { edit: !!tr.querySelector('[onclick*="edit_button"]'), sandi: !!tr.querySelector('[onclick*="account_password_edit"]') } };
+          // GIGA: kolom Account Name dimatiin BO kalau akunnya nggak punya izin ganti nama
+          bisa: { edit: !!tr.querySelector('[onclick*="edit_button"]'), nama: !!tr.querySelector('[onclick*="edit_button"]') && !(d.getElementById('ref_id_' + id) && (d.getElementById('firstname_' + id) || {}).disabled), sandi: !!tr.querySelector('[onclick*="account_password_edit"]') } };
       }
       // isi sel tanpa pilihan dropdown / tombol (dulu "On" kebaca "On On Off")
       function bersih(td) {
@@ -2599,24 +2600,27 @@ Hasil setiap putaran bergantung pada keberuntungan dan nggak ada kemenangan yang
       }
       // ubah = { kunci: true/false, alasan } atau { nama }. Isian lain dikirim apa adanya (sama dengan Kunci Member 1.0.0)
       async function ubah(m, u) {
-        // 2.5.0: isian & alamat simpan GIGA beda dan belum dites -> jangan kirim apa-apa
-        if (jenisBO(alamat()) === 'GIGA') throw new Error('Kunci / buka / ganti nama belum bisa dari sini buat BO GIGA. Ubah langsung di BO.');
         const b = await pas(m), s = baca(b);
         if (!s.bisa.edit) throw new Error('Akun BO ini nggak punya izin edit member.');
+        if ('nama' in u && !s.bisa.nama) throw new Error('Akun BO ini nggak punya izin ganti nama (kolomnya dimatiin BO).');
         const el = (k) => b.d.getElementById(k + b.id), nilai = (k) => { const e = el(k); return e ? e.value || '' : ''; };
         const on = /^on$/i.test(s.status) ? '1' : /^off$/i.test(s.status) ? '0' : null, sus = /^no$/i.test(s.suspend) ? '0' : /^(suspended|yes)$/i.test(s.suspend) ? '1' : null;
-        const ref = tx(b.d.getElementById('refid_' + b.id + '_display'));
+        // 2.5.2: GIGA -> kolom ref_id_, simpan ke /update_account_listing (sudah dites di akun tes). UG -> refid_, /_account_listing/<ID>
+        const G = !el('refid_') && !!el('ref_id_'), R = G ? 'ref_id_' : 'refid_';
+        const ref = tx(b.d.getElementById(R + b.id + '_display'));
         // pengaman: ada isian yang nggak kebaca -> jangan simpan, biar data member nggak ikut berubah
-        if (on === null || sus === null || !el('firstname_') || !el('refid_') || nilai('firstname_') !== s.nama || (ref && !nilai('refid_'))) throw new Error('Data member di BO nggak kebaca lengkap, nggak jadi disimpan.');
+        if (on === null || sus === null || !el('firstname_') || !el(R) || nilai('firstname_') !== s.nama || (ref && !nilai(R))) throw new Error('Data member di BO nggak kebaca lengkap, nggak jadi disimpan.');
         const K = 'kunci' in u;
         if (K && on === (u.kunci ? '0' : '1') && sus === (u.kunci ? '1' : '0')) return { m: s, sama: true };
-        const t = await hal('/_account_listing/' + encodeURIComponent(b.id), new URLSearchParams({ _token: b.csrf, ref_id: nilai('refid_'), firstname: K ? nilai('firstname_') : u.nama, lastname: nilai('lastname_'), lock: nilai('lock_'),
-          suspend: K ? (u.kunci ? '1' : '0') : sus, status: K ? (u.kunci ? '0' : '1') : on, password: '', selected_social_handle: nilai('social_handles_'), selected_social_handle_val: nilai('social_input_'),
-          pin: '', subscription: nilai('subscription_'), _2fa: '', reason: K ? u.alasan : '' }));
+        const inti = { _token: b.csrf, ref_id: nilai(R), firstname: K ? nilai('firstname_') : u.nama, suspend: K ? (u.kunci ? '1' : '0') : sus, status: K ? (u.kunci ? '0' : '1') : on, reason: K ? u.alasan : '' };
+        const t = G ? await hal('/update_account_listing', new URLSearchParams({ ...inti, player_id: b.id }))
+          : await hal('/_account_listing/' + encodeURIComponent(b.id), new URLSearchParams({ ...inti, lastname: nilai('lastname_'), lock: nilai('lock_'), password: '', selected_social_handle: nilai('social_handles_'), selected_social_handle_val: nilai('social_input_'),
+          pin: '', subscription: nilai('subscription_'), _2fa: '' }));
         jawab(t);
-        const z = baca(await pas(m));
+        const b2 = await pas(m), z = baca(b2);
         if (K ? !(/^(suspended|yes)$/i.test(z.suspend) === u.kunci && /^off$/i.test(z.status) === u.kunci) : z.nama.toUpperCase() !== u.nama.toUpperCase()) throw new Error('BO belum berubah (Status ' + z.status + ', Suspend ' + z.suspend + ', nama ' + z.nama + '). Cek langsung di BO.');
         if (K && z.nama !== s.nama) throw new Error('NAMA MEMBER IKUT BERUBAH, cek langsung di BO sekarang.');
+        if (tx(b2.d.getElementById(R + b.id + '_display')) !== ref) throw new Error('UPLINE REF MEMBER IKUT BERUBAH, cek langsung di BO sekarang.');
         return { m: z };
       }
       return { siap: siapAL, cari: async (u) => baca(await baris(u)), pemilik, terdaftar, detail, trx, opsiTrx, rekening, sandi, pin, ubah, url: (m) => alamat() + '/member_details/' + encodeURIComponent(m.detail) };
@@ -4251,7 +4255,7 @@ ewallet|MAXIM|MAXIM`.split('\n').map((l) => { const a = l.split('|'); return { t
         ${sus || off ? `<p class="bo-ban">Akun ini ${sus ? 'di-suspend' : ''}${sus && off ? ' dan ' : ''}${off ? 'statusnya Off' : ''}.${log1 ? ` Terakhir: ${escD(log1[0])} oleh ${escD(log1[2])}, ${escD(log1[1])}${log1[3] ? ', alasan "' + escD(log1[3]) + '"' : ''}.` : ''}</p>` : ''}
         <div class="bo-kpi">${kpi.map(([k, v]) => `<div><span>${k}</span><b>${v ? escD(rpF(v)) : bDet === null ? '…' : '-'}</b></div>`).join('')}
           <div><span>Status WD game</span><b class="${/off|inactive|disable/i.test(wdG) ? 'bad' : wdG ? 'ok' : ''}">${escD(wdG || (bDet === null ? '…' : '-'))}</b></div></div>
-        <div class="bo-a">${tb('sandi', bm.bisa.sandi)}${tb('pin', bm.bisa.sandi)}${kunci(bm) ? tb('buka', bm.bisa.edit) : tb('kunci', bm.bisa.edit)}${tb('nama', bm.bisa.edit)}</div>
+        <div class="bo-a">${tb('sandi', bm.bisa.sandi)}${tb('pin', bm.bisa.sandi)}${kunci(bm) ? tb('buka', bm.bisa.edit) : tb('kunci', bm.bisa.edit)}${tb('nama', bm.bisa.nama)}</div>
         ${bHasil ? `<div class="bo-hasil"><div><b>Password ${escD(bHasil.user)} sudah direset</b><span>${bHasil.cp ? 'ID-nya udah ke-copy, tinggal paste.' : 'Gagal copy otomatis, klik Copy.'}</span></div><pre>${escD(bHasil.t)}</pre><div class="dk-row"><button type="button" class="dk-btn" data-b="tx">Taruh di kotak balas</button><button type="button" class="dk-btn2" data-b="cp">Copy</button><button type="button" class="dk-btn2" data-b="tutupH">Tutup</button></div></div>` : ''}
         ${bTanya ? `<form class="bo-y"><h4>${AKSI[bTanya].t} <b>${escD(bm.user)}</b>?</h4>${AKSI[bTanya].f()}<div class="dk-row"><button class="dk-btn">${AKSI[bTanya].t}</button><button type="button" class="dk-btn2" data-b="batal">Batal</button></div></form>` : ''}
         <nav class="bo-tabs" role="tablist">${[['detail', 'Detail'], ['rek', 'Rekening' + (nRek !== '' ? ' (' + nRek + ')' : '')], ['log', 'Riwayat status' + (bDet && bDet.log ? ' (' + bDet.log.length + ')' : '')], ['note', 'Catatan'], ['riw', 'Aksi di sini']]
