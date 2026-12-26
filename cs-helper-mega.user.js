@@ -1294,64 +1294,87 @@ Selamat malam, ada yang bisa kami bantu?`
       onlyMine: SITE !== 'mega',   // cuma balas chat yang lagi dipegang akun gw. 2.4.3: MEGA default mati, agent lain ikut chat -> auto reply tetap jalan
       filterIds: '',         // ID yang dibalas (diisi otomatis lewat centang di daftar chat)
       phrases: `1
-Mohon maaf atas hasilnya ya bossku 🙏 Menang atau kalah murni keberuntungan, jadi hasilnya memang nggak bisa dipastikan.
+
+Mohon maaf bossku.. menang kalahnya anda dalam permainan semua tergantung bagaimana cara anda memainkan permainan tersebut ya bossku..semua murni dari keberuntungan masing-masing pemain bossku 🙏😉
 
 2
-Semoga Bosku tetap kuat dan tenang ya, apa pun hasil hari ini 🙏✨ Tetap bermain bijak dan tahu batas ya bossku.
+
+Semoga apa pun hasil hari ini, Bosku tetap kuat, sabar, dan optimis. 🙏✨ Kalah ataupun menang, semoga selalu diberi keberuntungan, rezeki yang lancar, dan pikiran yang tenang. Jangan lupa, yang terpenting tetap bermain dengan bijak dan tahu batas. Semoga hari-hari berikutnya membawa kabar baik dan rezeki yang lebih besar. Aamiin 🤲💫
 
 3
-Kami paham rasanya kecewa bossku 🙏 Istirahat dulu nggak apa-apa ya, jangan dipaksakan.
+
+yang sabar ya bossku, semoga di kesempatan kali ini bisa mendapatkan kemenangan anda bersama kami bossku ^^
 
 4
-Terima kasih sudah cerita ke kami bossku. Kalau lagi kurang enak hati, lebih baik jeda dulu ya 😊
+
+Silakan dicoba bermain kembali bosku, dengan semangat ya bosku. Kami disini selalu mendoakan anda menang banyak disitus kami bossku, jangan mudah menyerah untuk mencoba bermain dengan menang banyak bosku:)
 
 5
-Mohon maaf hasilnya belum sesuai harapan bossku 🙏 Mohon jangan mengejar kekalahan ya.
+
+semoga di kesempatan lain hari bosku ada peluang menang di situs kami juga ya bosku jangan cepat patah semangat bosku 🙏
 
 6
-Kami mengerti bossku. Pakai dana hiburan saja ya, jangan sampai kebutuhan sehari-hari terganggu 🙏
+
+Semangat terus ya, Bosku! Kami yakin, ID akun Anda berpeluang besar meraih jackpot! Di sini, kami selalu mendoakan yang terbaik untuk Anda. Semoga ke depannya Bosku menang besar dan hoki terus, ya! 💥🎉
 
 7
-Sabar ya bossku 🙏 Setiap putaran hasilnya acak, jadi kekalahan sebelumnya nggak bikin putaran berikutnya lebih mudah menang.
+
+🔥 SEMANGAT TERUS YA BOSKU! 🔥
+Jangan pernah biarkan kekalahan sementara membuat hati Bosku lemah! 💪 Kekalahan itu bukan akhir segalanya ❌, justru itulah batu loncatan menuju kemenangan yang lebih besar dan lebih manis di masa depan! 🌟 Ingat, keberuntungan itu seperti roda yang selalu berputar ⚡️, tidak ada yang tahu kapan ia akan berpihak kepada kita 🍀. Selama Bosku tetap berusaha dan pantang menyerah, peluang itu akan selalu ada! 🙌
 
 8
-Kami ikut prihatin bossku. Tarik napas dulu, minum dulu, santai sejenak ya 😊
+
+Setiap kali Bosku melangkah, sekecil apa pun langkah itu 👣, berarti Bosku sedang semakin dekat menuju jackpot besar yang ditunggu-tunggu 💥. Teruslah melangkah ke depan 🏃‍♂️🔥, jangan terburu-buru 😎, tetap tenang 🧘‍♂️, dan bermainlah dengan penuh kesabaran 🌱. Kita tidak pernah tahu kapan rezeki besar akan datang menghampiri, tapi yang pasti: orang yang sabar dan konsisten akan menuai hasil luar biasa! 🚀
 
 9
-Mohon maaf bossku, kami di CS tidak bisa mengatur atau menjanjikan hasil permainan 🙏
+
+✨ PERCAYA DIRI ADALAH SENJATA TERKUAT BOSKU! ✨
+Jangan pernah ragu untuk mencoba kembali 🔄. Ingat, setiap kali Bosku berani melangkah 💪, itu artinya Bosku sedang membuka pintu peluang baru 🚪✨. Keberuntungan bisa saja sudah sangat dekat 💫, dan kemenangan besar mungkin hanya tinggal satu langkah lagi di depan mata 👀. Dengan keyakinan penuh dan tekad yang membara 🔥, jalan menuju kemenangan akan semakin terbuka lebar! 💥
 
 10
-Kalau ada kendala deposit, withdraw, atau akun, kabari kami ya bossku. Kami bantu cek 🙏
+
+Kami di sini selalu ada mendukung Bosku sepenuhnya 🤝. Setiap usaha yang Bosku lakukan kami doakan bisa membawa hasil yang luar biasa 🏆 dan memberi kebahagiaan yang lebih besar dari sebelumnya 🌈. Memang perjalanan menuju kemenangan sejati kadang penuh rintangan ⛰️, tapi dengan hati yang kuat 🦾, mental yang tangguh ⚡️, dan kesabaran yang terjaga 🌱, Bosku pasti akan sampai di puncak keberhasilan! 🏔️
 
 11
-Terima kasih masukannya bossku 🙏 Kalau ada permainan yang error, kirim nama game dan jam kejadiannya ya.
+
+🔥 JANGAN PERNAH TAKUT KEKALAHAN! 🔥
+Jadikan setiap kekalahan kecil sebagai bahan bakar untuk bangkit lebih kuat 💣. Jangan biarkan rasa kecewa menguasai hati 💔. Bosku punya potensi besar untuk jadi pemenang sejati 🏅, dan semua itu akan terwujud selama Bosku tetap berjuang tanpa kenal lelah 💪🔥.
 
 12
-Kami paham kekesalannya bossku 🙏 Kalau sudah mencapai batas hari ini, lebih baik berhenti dulu ya.
+
+💰 Semoga ke depannya Bosku menang banyak 💰💰, membawa pulang hasil yang memuaskan 🎉, dan bisa menikmati setiap kemenangan dengan penuh rasa syukur 🙏. Kami percaya 💫, keberuntungan besar sudah menunggu Bosku di depan sana. Tinggal sedikit lagi Bosku, teruskan langkah itu dan jangan pernah berhenti! 🚀
 
 13
-Semoga harinya tetap baik ya bossku 🤲 Kesehatan dan keluarga tetap nomor satu.
+
+✨ Tetap semangat 🔥, tetap fokus 🎯, dan jangan pernah menyerah 💪. Keberuntungan besar bisa datang kapan saja ⏳, dan ketika waktunya tiba, Bosku akan menjadi pemenang yang luar biasa! 💎🔥 AYO BOSKU! JACKPOT BESAR SUDAH DI DEPAN MATA! 🚀🍀
 
 14
-Mohon maaf atas rasa kecewanya bossku 🙏 Jangan pakai uang pinjaman untuk bermain ya.
+
+💎 TERUS MELANGKAH TANPA RAGU, BOSKU! 💎 Sekecil apa pun langkah yang Bosku ambil hari ini 👣, itu berarti Bosku sudah lebih dekat dengan jackpot besar yang dinanti 💥. Jangan terburu-buru 😌, nikmati setiap prosesnya, dan tetap jaga emosi agar permainan tetap nyaman 🎯.Kami yakin, dengan konsistensi dan keyakinan penuh 💪, keberuntungan besar akan segera berpihak kepada Bosku 🍀🔥.
 
 15
-Kami dengar keluhannya bossku. Ada kendala di akun atau transaksinya yang bisa kami bantu cek? 🙏
+
+🚀 AYO BOSKU, KEMENANGAN BESAR SUDAH MENUNGGU! 🚀 Tetap semangat 🔥, tetap fokus 🎯, dan jangan pernah menyerah 💪 dalam keadaan apa pun. Setiap perjuangan yang Bosku jalani hari ini sedang menumpuk menjadi satu hasil luar biasa di kemudian hari 💰✨. Kami selalu mendoakan yang terbaik untuk Bosku 🤝, semoga hari ini penuh hoki 🍀 dan membawa kemenangan yang membuat Bosku tersenyum bangga 🎉🏆.
 
 16
-Tetap tenang ya bossku 🙏 Keputusan yang diambil saat emosi biasanya bikin menyesal.
+
+Kami selalu mendukung Bosku! 🤝💖 Semoga setiap usaha hari ini berubah menjadi hasil manis yang membanggakan 🏆🎉
 
 17
-Terima kasih sudah menghubungi kami bossku 😊 Nggak perlu buru-buru main lagi, santai saja dulu.
+
+Bosku punya potensi besar! 🌟💪 Tinggal menunggu waktu yang tepat untuk bersinar dan menang besar 💥🍀
 
 18
-Kami mengerti bossku, kalah memang nggak enak 🙏 Coba tentukan batas waktu dan dana sebelum bermain ya.
+
+Tetap yakin dan konsisten! 💎💪 Keberuntungan selalu berpihak pada mereka yang tidak menyerah 🍀🌟, Bosku sudah sejauh ini, jangan berhenti! 🏃‍♂️🔥 Satu langkah lagi bisa menjadi momen kemenangan terbesar 🎉💥
 
 19
-Kalau permainan mulai terasa jadi beban, berhenti dulu dan cerita ke orang terdekat ya bossku 🙏
+
+Setiap putaran adalah harapan! 🔄🌟 Terus berjuang, karena jackpot tidak akan salah alamat 💥🚀 Kami percaya pada Bosku! 💖✨ Keberuntungan besar sedang menunggu waktu yang tepat untuk menghampiri 🍀🎉
 
 20
-Hasil setiap putaran bergantung pada keberuntungan dan nggak ada kemenangan yang dijamin ya bossku 🍀 Tetap tenang dan tahu kapan waktunya berhenti 🙏`,
+
+✨ SETIAP PUTARAN MEMBAWA CERITA BARU, BOSKU! 🎰🌟 Nikmati setiap permainan dengan santai dan jangan biarkan emosi menguasai diri. 🔄💫 Siapa tahu hari ini menjadi momen yang menyenangkan, tetapi ingat bahwa hasil setiap putaran tetap bergantung pada keberuntungan dan tidak ada kemenangan yang bisa dijamin. 🍀🔥 Tetapkan batas permainan dan bermainlah sesuai kemampuan. Jika mendapatkan hasil yang bagus, syukuri dan gunakan dengan bijak. Jika belum beruntung, jangan mengejar kekalahan dan jangan memaksakan diri. 💪✨ Yang terpenting adalah tetap tenang, bermain dengan tanggung jawab, serta tahu kapan waktunya berhenti. 🌈🎉 Semoga hari Bosku dipenuhi keberuntungan, rezeki, dan keputusan yang bijaksana. 🤲💖`,
       delayMode: 'random',   // instant | random
       delayMin: 3,
       delayMax: 8,
